@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.134",
+ "version": "1.5.0.135",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.134: Fix Continue Watching title identity collisions, episode replay ordering, 1500-entry performance, and tighten short-title movie link matching",
+ "notes": "Aura TV 1.5.0.135: Prevent stale Next Episode popup at start of next episode and fix Back/tap dismissal of Next Episode card",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.134",
+   "package": "1.5.0.135",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
@@ -102,7 +102,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "310072e220d6766863e1a792a68569ead38706bcc953264439295d1aaa169e81",
+  "js/player.js": "36d408f193400ad56e513cce9e8371644e757054c95ce09779f55365b8d8014f",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "0e4883e07c9808a1a365de76f1fd26b0c7df18c57f7967f8eca749300021dc0e",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -126,12 +126,12 @@
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "2386c6fa9938a5e34a7efc034782facf46089e9644a75799d3a5af3989ae23c9",
+  "js/osd.js": "1f8883eb5b9803a0b5028030350ed6fdfc65c91e55575dac40da5c9ef3377c3d",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
-  "js/touch.js": "4265ff24563ca2800fc788ec34c3787d612fe493dbb6434f82d5a041f159c713",
+  "js/touch.js": "bdd32a7c9dfbc66a913d4440a74a272ce87b64587f51b2875fbc0171ae2cfc70",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
   "css/tv.css": "87416d065a57a54b1104da53ce4fff3bef46e6d7da3d0c7015b522edfd930a05",
   "css/tv2.css": "3721512e6b5ae045a55541bc5570dfb4f2fa9ce911ca355c2b24fa5f3cdfe747"

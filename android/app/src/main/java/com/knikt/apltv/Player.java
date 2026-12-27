@@ -1490,6 +1490,8 @@ final class Player {
         final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
         openMonoMs = android.os.SystemClock.elapsedRealtime();
         readyMonoMs = 0L;
+        durationMs = 0;
+        positionMs = 0;
         loggedPostReadyStats = false;
         lastLoggedDecoderKey = "";
         VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr
@@ -1552,6 +1554,8 @@ final class Player {
     void pause() { ui.post(() -> { wantPlay = false; applyPlayback(); }); }
     void stop() { ui.post(() -> { traceOutput("stop"); wantPlay = false; if (exo != null) exo.stop(); }); }
     void close() {
+        durationMs = 0;
+        positionMs = 0;
         ui.post(() -> {
             if (wantPlay || prepared) traceOutput("close");
             wantPlay = false; url = null; prepared = false;

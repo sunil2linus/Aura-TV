@@ -131,7 +131,8 @@
         } catch (e) {}
         errBox.classList.remove("is-on");
         subsBox.innerHTML = "";
-        nextEl.classList.remove("is-on");
+        clearInterval(nextTimer); nextTimer = null; nextShown = false;
+        nextEl.classList.remove("is-on"); nextEl.innerHTML = "";
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
         rateOpen = false; rateIndex = 0; clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
         tickClock(); clearInterval(clockTimer);
@@ -229,7 +230,9 @@
         hideCast();
         clearTrickCache();
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
-        stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
+        stopExt(); clearInterval(nextTimer); nextTimer = null; clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
+        nextShown = false;
+        if (nextEl) { nextEl.classList.remove("is-on"); nextEl.innerHTML = ""; }
         clearSkipPill();
         rateOpen = false;
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
@@ -1411,7 +1414,8 @@
         if (root.classList.contains("has-list")) { closeList(); return true; }
         if (zone === "icons" || zone === "tabs") { zone = mode === "live" ? "live" : "track"; drawBar(); show(); return true; }
         if (rateOpen) return true;
-        return zone === "next";
+        if (zone === "next") { dismissNext(); return true; }
+        return false;
     }
     /* A tap on the picture while the controls are hidden (phones): the controls, and nothing else */
     function touchShow() {
@@ -2597,9 +2601,9 @@
         cb(target.ep);
     }
     function checkNextCard() {
-        if (!vod.next || nextShown || scrub) return;
-        var dur = TV.player.duration(), pos = TV.player.position();
-        if (!dur || dur < 300 || dur - pos > 40) return;
+        if (!vod || !vod.next || nextShown || scrub || pipActive || skipPosition === null || TV.player.state() !== "PLAYING") return;
+        var dur = TV.player.duration(), pos = skipPosition;
+        if (!dur || dur < 300 || pos < 60 || dur - pos > 40) return;
         nextShown = true;
         nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + esc(TV.cssUrl ? TV.cssUrl(vod.art) : String(vod.art).replace(/['"\\()]/g, "")) + "')\"" : "") + "></div>" +
             "<div class='osd__nexttxt'><small>" + esc(T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
@@ -2618,7 +2622,14 @@
             }, 1000);
         }
     }
-    function dismissNext() { clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track"; drawVod(); show(); }
+    function dismissNext() {
+        clearInterval(nextTimer);
+        nextTimer = null;
+        nextEl.classList.remove("is-on");
+        if (zone === "next") zone = "track";
+        drawVod();
+        hideBar();
+    }
 
     /* ---------- End-of-movie front-and-center Like / Dislike prompt ---------- */
     function drawRatePrompt() {
@@ -3073,7 +3084,8 @@
             if (root.classList.contains("is-shown")) hideBar(); else touchShow();
             return;
         }
-        if (zone === "err" || zone === "next" || scrub) { screen.ok(); return; }
+        if (zone === "next") { dismissNext(); return; }
+        if (zone === "err" || scrub) { screen.ok(); return; }
         togglePlay();
     }
     function onRestore() {

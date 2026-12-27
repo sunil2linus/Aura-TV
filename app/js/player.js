@@ -265,6 +265,7 @@
         opts = opts || {};
         loggedTracks = false;
         if (!cur || cur.url !== url) noteLeft();
+        lastTime = 0;
         // A Stalker portal's channel or movie, a media server's (Jellyfin, Emby, Plex), a Stremio title or a public
         // domain movie: its real link is asked first (a portal's lasts a short time only; a server's carries its key;
         // Stremio's addons are asked for their streams, chosen in a list)
@@ -538,6 +539,7 @@
             try { video.pause(); video.removeAttribute("src"); while (video.firstChild) video.removeChild(video.firstChild); video.load(); } catch (e) {}
         }
         cur = null;
+        lastTime = 0;
         buffering = false;
         setVideoState();
     }
