@@ -145,15 +145,28 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
             }
 
+            // Convert linear BT.709 primaries to the active output gamut (Display-P3 or BT.2020)
+            // so SDR colors and skin tones are never oversaturated on wide-gamut surfaces.
+            vec3 outLin = (uMode == 4 || uMode == 5)
+                ? mat3( 0.822462,  0.033194,  0.017083,
+                        0.177538,  0.966806,  0.072397,
+                        0.000000,  0.000000,  0.910520) * lin
+                : (uMode == 1 || uMode == 3)
+                    ? mat3( 0.627404,  0.069097,  0.016391,
+                            0.329283,  0.919540,  0.088013,
+                            0.043313,  0.011362,  0.895595) * lin
+                    : lin;
+            outLin = clamp(outLin, 0.0, 1.0);
+
             vec3 outColor;
             if (uMode == 1) {
-                outColor = sdr2020(lin);
+                outColor = sdr2020(outLin);
             } else if (uMode == 3 || uMode == 5) {
-                outColor = lin;
+                outColor = outLin;
             } else if (uMode == 4) {
-                outColor = srgbOetf(lin);
+                outColor = srgbOetf(outLin);
             } else {
-                outColor = safePow(lin, 1.0 / 2.2);
+                outColor = safePow(outLin, 1.0 / 2.2);
             }
             if (uDitherSteps > 0.5) {
                 float n2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));

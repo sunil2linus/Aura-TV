@@ -501,7 +501,10 @@ final class Player {
         if (!sdrRequested || sdrOutput == null || f == null) return;
         boolean accepts = sdrOutput.accepts(f);
         applyWindowColorMode(accepts);
-        if (!requestUhd) return;
+        // 4K SDR routed through SDR Cinema Enhancement must keep a 4K SurfaceHolder buffer
+        // on a physical 4K display so 4K SDR never silently drops to 1080p.
+        boolean isSdrEnhance = accepts && !sdrOutput.evidence.get(f).convert;
+        if (!requestUhd && !isSdrEnhance) return;
         android.view.SurfaceView v = surfaceView();
         android.view.Display d = v != null && v.getDisplay() != null ? v.getDisplay() : act.getWindowManager().getDefaultDisplay();
         android.view.Display.Mode mode = d == null ? null : d.getMode();

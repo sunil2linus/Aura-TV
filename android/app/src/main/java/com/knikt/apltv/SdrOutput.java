@@ -96,10 +96,15 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         if (c != null && (c.colorTransfer == C.COLOR_TRANSFER_ST2084 || c.colorTransfer == C.COLOR_TRANSFER_HLG)) {
             return false;
         }
+        // Never hijack HEVC streams with missing color info before in-band SPS / decoder PQ probing.
+        HdrEvidence e = HdrEvidence.inspect(f);
+        if (e.convert || e.canProbe) return false;
         return true;
     }
     boolean accepts(Format f) {
-        if (evidence.get(f).convert) return true;
+        HdrEvidence e = evidence.get(f);
+        if (e.convert) return true;
+        if (e.canProbe) return false;
         return controls != null && controls.sdrEnhanceActive() && isEnhanceableSdr(f);
     }
 

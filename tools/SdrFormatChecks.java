@@ -138,7 +138,14 @@ public final class SdrFormatChecks {
                 .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
                         .setColorSpace(C.COLOR_SPACE_BT2020)
                         .setColorTransfer(C.COLOR_TRANSFER_HLG).build()).build()), "HLG is not routed to SDR enhance");
+        assertTrue(!SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265).build()), "Untagged HEVC (potential hidden HDR10) must probe before SDR enhance");
+        assertTrue(SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT709)
+                        .setColorTransfer(C.COLOR_TRANSFER_SDR).build()).build()), "Explicit BT.709 SDR HEVC is enhanceable");
 
-        System.out.println("76 SDR format, gamut, resolution, FP16, dither, dataspace & SDR cinema checks passed");
+        System.out.println("78 SDR format, gamut, resolution, FP16, dither, dataspace & SDR cinema checks passed");
     }
 }
