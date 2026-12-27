@@ -101,8 +101,8 @@
         bgPoster = poster;
         bgUrl = url;
         TV.uncalm(bgTimer);
-        clearTimeout(bgClearTimer);
         if (!url) {
+            clearTimeout(bgClearTimer);
             clearBgSlot(TV.$("bgImgA"));
             clearBgSlot(TV.$("bgImgB"));
             TV.clearAmbientTint();

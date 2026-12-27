@@ -853,7 +853,13 @@
             if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 150);
         }
         function artRowsSoon() {
-            if (!artRowTimer) artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, 60);
+            if (artRowTimer) return;
+            var wait = 60;
+            if ((!glide || glide.tap) && !isMobile() && !TV.SMALL && cfg.id === "home" && TV.shelfBusyUntil) {
+                var rem = TV.shelfBusyUntil - Date.now();
+                if (rem > wait) wait = rem + 10;
+            }
+            artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, wait);
         }
         // Use live row positions near the viewport. Distant rows can still have their
         // placeholder height under content-visibility:auto.

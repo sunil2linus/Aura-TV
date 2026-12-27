@@ -1231,7 +1231,7 @@ body:not(.is-light):not(.is-mobile):not(.reduce-motion) .wgrid:not(.is-level) .c
 @keyframes cardSettle { 0% { transform: perspective(900px) rotateX(0deg); } 38% { transform: perspective(900px) rotateX(4deg); } 100% { transform: perspective(900px) rotateX(0deg); } }
 body .home.is-gliding .card.is-focused .card__art { animation: none !important; }
 body:not(.is-light):not(.is-mobile) .card.is-focused .card__art::before { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 1;
-    border-radius: inherit; pointer-events: none; box-shadow: inset 0 2px 1px -1px rgba(255,255,255,0.6), inset 0 0 0 1px rgba(255,255,255,0.10); }
+    border-radius: inherit; pointer-events: none; box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.48), inset 0 0 0 1px rgba(255,255,255,0.10); }
 /* ---------- 12b. Poster depth: end ---------- */
 
 /* ---------- 13. Phones: menus that fit, overlays that scroll ---------- */
@@ -2481,19 +2481,18 @@ body.is-light #bg .bg__img, .reduce-motion #bg .bg__img {
     transform: none !important;
 }
 
-/* 20c. Liquid Glass surfaces & 1px specular top rim (Light Mode OFF) vs. crisp matte (Light Mode ON) */
+/* 20c. Liquid Glass surfaces & 1px specular top rim (Light Mode OFF) vs. crisp matte (Light Mode ON)
+   Scrolling chrome (.tab, .hero__btns, .detail__btns) uses specular translucent gradients without backdrop-filter
+   so Chromium never stalls the first vertical scroll compiling/allocating a readback blur pass over moving rows.
+   Static overlays (.osd__pop, .osd__nextcard, .menu__panel, .alert__box) keep real frosted backdrop-filter. */
 body:not(.is-light) .tab.is-current:not(.is-focused) {
-    background: rgba(255,255,255,0.16);
-    -webkit-backdrop-filter: blur(22px) saturate(1.55);
-    backdrop-filter: blur(22px) saturate(1.55);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), inset 0 0 0 1px rgba(255,255,255,0.14), 0 8px 22px rgba(0,0,0,0.32);
+    background: linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.12) 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.32), inset 0 0 0 1px rgba(255,255,255,0.16), 0 8px 22px rgba(0,0,0,0.32);
 }
 body:not(.is-light) .hero__btns .btn:not(.is-focused),
 body:not(.is-light) .detail__btns .btn:not(.is-focused) {
-    background: linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.08) 100%);
-    -webkit-backdrop-filter: blur(24px) saturate(1.5);
-    backdrop-filter: blur(24px) saturate(1.5);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), inset 0 0 0 1px rgba(255,255,255,0.12), 0 10px 26px rgba(0,0,0,0.34);
+    background: linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.09) 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.26), inset 0 0 0 1px rgba(255,255,255,0.13), 0 10px 26px rgba(0,0,0,0.34);
 }
 body:not(.is-light) .osd:not(.osd--vod) .osd__bar,
 body:not(.is-light) .osd__pop,
@@ -2545,10 +2544,6 @@ body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__logo   { an
 body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__meta   { animation: heroFadeUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both; }
 body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__desc   { animation: heroFadeUp 340ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both; }
 body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__btns   { animation: heroFadeUp 340ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
-
-body:not(.is-light):not(.is-mobile):not(.reduce-motion) .row:not(.is-cruising):not(.is-level) .card.is-focused .card__art::before {
-    background: linear-gradient(128deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.04) 26%, transparent 52%);
-}
 
 /* 20e. Refined typography, IMDb / Rotten Tomatoes & quality badge hierarchy (BOTH Light Mode ON & OFF) */
 .imdb, .rt {
