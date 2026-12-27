@@ -107,9 +107,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 vec3 mx = max(c, max(max(n, s), max(e, w2)));
                 vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
                 amp = sqrt(amp);
-                vec3 peak = -1.0 / mix(8.0, 5.0, detail);
-                vec3 wt = amp * peak * detail;
-                vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), 1.0 + 4.0 * wt);
+                float peak = -1.0 / mix(8.0, 5.0, detail);
+                vec3 wt = amp * (peak * detail);
+                vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), vec3(1.0) + 4.0 * wt);
                 c = clamp(sharpened, 0.0, 1.0);
             }
 
