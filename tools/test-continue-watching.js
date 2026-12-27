@@ -1,4 +1,5 @@
-// Unit tests for Continue Watching completion reconciliation across sibling IDs, episode aliases, and D.finished export.
+// Unit tests for Continue Watching completion reconciliation across sibling IDs, non-Latin titles,
+// conflicting TMDB IDs, episode replay ordering (S1E5 vs S1E1), D.finished export, and 1,500-entry performance.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,12 +29,13 @@ const win = {
         load: (k, d) => (("apltv." + k) in store ? JSON.parse(store["apltv." + k]) : d),
         pref: () => "",
         uid: () => "u1",
-        smart: { fold: s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "") },
         meta: { known: () => null },
         stremio: { account: () => ({ id: "st0" }), knownHas: () => true, wantHas() {} }
     }
 };
 win.window = win;
+// Load the REAL smart.js (never a simplified stub) so non-Latin fold() behavior is exercised faithfully.
+vm.runInNewContext(fs.readFileSync(path.join(root, "app/js/smart.js"), "utf8"), win);
 vm.runInNewContext(fs.readFileSync(path.join(root, "app/js/data.js"), "utf8"), win);
 
 const D = win.TV.data;
@@ -44,24 +46,74 @@ assert.equal(D.finished(1080, 5400, true), false, "Movie at 20% is not finished"
 assert.equal(D.finished(2600, 3000, false), true, "Episode >85% is finished");
 assert.equal(D.finished(600, 3000, false), false, "Episode at 20% is not finished");
 
-// Seed catalog with two sibling movie IDs (same TMDB & title+year) and one series
+// Seed virtual catalog items
 const m1 = { id: "xt1|100", src: "xt1", kind: "movie", name: "Inception", title: "Inception", year: 2010, tmdb: "27205" };
 const m1Alt = { id: "xt2|200", src: "xt2", kind: "movie", name: "Inception", title: "Inception", year: 2010, tmdb: "27205" };
+const mSameA = { id: "xt1|301", src: "xt1", kind: "movie", name: "Home", title: "Home", year: 2024, tmdb: "111001" };
+const mSameB = { id: "xt2|302", src: "xt2", kind: "movie", name: "Home", title: "Home", year: 2024, tmdb: "222002" };
+const mTeA = { id: "xt1|401", src: "xt1", kind: "movie", name: "సూర్యుడు", title: "సూర్యుడు", year: 2025, tmdb: "333001" };
+const mTeB = { id: "xt2|402", src: "xt2", kind: "movie", name: "వర్షం", title: "వర్షం", year: 2025, tmdb: "333002" };
+const mTeNoIdA = { id: "xt1|403", src: "xt1", kind: "movie", name: "సూర్యుడు", title: "సూర్యుడు", year: 2025 };
+const mTeNoIdB = { id: "xt2|404", src: "xt2", kind: "movie", name: "వర్షం", title: "వర్షం", year: 2025 };
+const mJaA = { id: "xt1|501", src: "xt1", kind: "movie", name: "太陽", title: "太陽", year: 2025, tmdb: "444001" };
+const mJaB = { id: "xt2|502", src: "xt2", kind: "movie", name: "月光", title: "月光", year: 2025, tmdb: "444002" };
 const s1 = { id: "xt1|s50", src: "xt1", kind: "series", name: "My Name", title: "My Name", year: 2021, tmdb: "110356" };
 const s1Alt = { id: "st0|st110356", src: "st0", kind: "series", name: "My Name", title: "My Name", year: 2021, tmdb: "110356" };
-D.addVirtual(m1);
-D.addVirtual(m1Alt);
-D.addVirtual(s1);
-D.addVirtual(s1Alt);
+[m1, m1Alt, mSameA, mSameB, mTeA, mTeB, mTeNoIdA, mTeNoIdB, mJaA, mJaB, s1, s1Alt].forEach(x => D.addVirtual(x));
 
-// 1. Movie stopped at 20% under m1, then completed directly under sibling ID m1Alt -> disappears from CW immediately
+// 1. Same movie & TMDB ID across sources -> one card, then none after completion
 D.setResume(m1.id, { pos: 1080, dur: 5400, item: m1.id, ep: null });
 assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [m1.id], "m1 at 20% enters CW");
 D.setResume(m1Alt.id, { pos: 5400, dur: 5400, item: m1Alt.id, ep: null, done: true });
 assert.deepEqual(Array.from(D.continueWatching()), [], "Completing sibling movie m1Alt removes m1 from CW immediately");
 assert.equal(D.resumeOf(m1.id).done, true, "Original sibling movie resume record is marked done");
 
-// 2a. Episode stopped at 20% under Trakt alias s1|s1e1 -> completed directly via s1|ep1 -> s1|s1e1 marked done & CW cleared
+// 2. P0: Same English title and year, DIFFERENT TMDB IDs -> must remain independent
+win.TV.save("resume", {});
+D.setResume(mSameA.id, { pos: 1080, dur: 5400, item: mSameA.id, ep: null });
+D.setResume(mSameB.id, { pos: 1080, dur: 5400, item: mSameB.id, ep: null });
+assert.equal(D.continueWatching().length, 2, "Two distinct movies sharing title+year but different TMDB IDs both appear in CW");
+D.setResume(mSameB.id, { pos: 5400, dur: 5400, item: mSameB.id, ep: null, done: true });
+assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [mSameA.id], "Completing mSameB preserves mSameA in CW");
+assert.equal(D.resumeOf(mSameA.id).pos, 1080, "mSameA playhead untouched");
+assert.equal(!!D.resumeOf(mSameA.id).done, false, "mSameA not marked done");
+
+// 3. P0: Telugu titles సూర్యుడు & వర్షం, same year (with AND without TMDB IDs) -> must remain independent
+win.TV.save("resume", {});
+D.setResume(mTeA.id, { pos: 1080, dur: 5400, item: mTeA.id, ep: null });
+D.setResume(mTeB.id, { pos: 1080, dur: 5400, item: mTeB.id, ep: null });
+assert.equal(D.continueWatching().length, 2, "Distinct Telugu films (with TMDB) both appear in CW");
+D.setResume(mTeB.id, { pos: 5400, dur: 5400, item: mTeB.id, ep: null, done: true });
+assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [mTeA.id], "Completing వర్షం preserves సూర్యుడు");
+assert.equal(D.resumeOf(mTeA.id).pos, 1080);
+
+win.TV.save("resume", {});
+D.setResume(mTeNoIdA.id, { pos: 1080, dur: 5400, item: mTeNoIdA.id, ep: null });
+D.setResume(mTeNoIdB.id, { pos: 1080, dur: 5400, item: mTeNoIdB.id, ep: null });
+assert.equal(D.continueWatching().length, 2, "Distinct Telugu films (without TMDB) both appear in CW");
+D.setResume(mTeNoIdB.id, { pos: 5400, dur: 5400, item: mTeNoIdB.id, ep: null, done: true });
+assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [mTeNoIdA.id], "Without TMDB IDs, Telugu films still stay distinct");
+
+// 4. P0: Japanese titles 太陽 & 月光, same year, different IDs -> must remain independent
+win.TV.save("resume", {});
+D.setResume(mJaA.id, { pos: 1080, dur: 5400, item: mJaA.id, ep: null });
+D.setResume(mJaB.id, { pos: 1080, dur: 5400, item: mJaB.id, ep: null });
+assert.equal(D.continueWatching().length, 2, "Distinct Japanese films both appear in CW");
+D.setResume(mJaB.id, { pos: 5400, dur: 5400, item: mJaB.id, ep: null, done: true });
+assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [mJaA.id], "Completing 月光 preserves 太陽");
+assert.equal(D.resumeOf(mJaA.id).pos, 1080);
+
+// 5. P1: Partway through S1E5 (650 s) on provider A, finish S1E1 on provider B -> S1E5 must stay visible & retain 650 s
+win.TV.save("resume", {});
+D.setResume(s1.id + "|ep5", { pos: 650, dur: 3000, item: s1.id, ep: "ep5", s: 1, e: 5, epLabel: "S1 E5" },
+    s1.id, { pos: 650, dur: 3000, item: s1.id, ep: "ep5", s: 1, e: 5, epLabel: "S1 E5", series: true });
+D.setResume(s1Alt.id + "|ep1", { pos: 3000, dur: 3000, item: s1Alt.id, ep: "ep1", s: 1, e: 1, done: true },
+    s1Alt.id, { pos: 3000, dur: 3000, item: s1Alt.id, ep: "ep1", s: 1, e: 1, epLabel: "S1 E1", series: true, done: true });
+assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [s1.id], "Replaying S1E1 on provider B keeps S1E5 visible in CW");
+assert.equal(D.resumeOf(s1.id).pos, 650, "S1E5 summary playhead preserved");
+assert.equal(!!D.resumeOf(s1.id).done, false, "S1E5 summary not marked done");
+
+// 6a. Episode stopped at 20% under Trakt alias s1|s1e1 -> completed directly via s1|ep1 -> s1|s1e1 marked done & CW cleared
 win.TV.save("resume", {});
 D.setResume(s1.id + "|s1e1", { pos: 600, dur: 3000, item: s1.id, ep: "s1e1", s: 1, e: 1, epLabel: "S1 E1" });
 assert.equal(D.continueWatching().length, 1, "Trakt s1e1 alias at 20% enters CW");
@@ -70,7 +122,7 @@ D.setResume(s1.id + "|ep1", { pos: 3000, dur: 3000, item: s1.id, ep: "ep1", s: 1
 assert.deepEqual(Array.from(D.continueWatching()), [], "Stale s1|s1e1 alias does not resurrect completed series in CW");
 assert.equal(D.resumeOf(s1.id + "|s1e1").done, true, "Trakt s1e1 alias marked done alongside ep1");
 
-// 2b. Episode stopped at 20% under s1|s1e1, resumed via s1|ep1 (deduplicates stale unfinished alias), then completed -> CW empty
+// 6b. Episode stopped at 20% under s1|s1e1, resumed via s1|ep1 (deduplicates stale unfinished alias), then completed -> CW empty
 win.TV.save("resume", {});
 D.setResume(s1.id + "|s1e1", { pos: 600, dur: 3000, item: s1.id, ep: "s1e1", s: 1, e: 1, epLabel: "S1 E1" });
 D.setResume(s1.id + "|ep1", { pos: 900, dur: 3000, item: s1.id, ep: "ep1", s: 1, e: 1, epLabel: "S1 E1" },
@@ -81,13 +133,28 @@ D.setResume(s1.id + "|ep1", { pos: 3000, dur: 3000, item: s1.id, ep: "ep1", s: 1
     s1.id, { pos: 3000, dur: 3000, item: s1.id, ep: "ep1", s: 1, e: 1, epLabel: "S1 E1", series: true, done: true });
 assert.deepEqual(Array.from(D.continueWatching()), [], "Completed series clears CW cleanly");
 
-// 3. Episode 1 stopped at 20% on s1, completed directly under sibling series s1Alt -> s1 removed from CW
+// 7. Same episode completed directly under sibling series s1Alt -> s1 removed from CW
 win.TV.save("resume", {});
 D.setResume(s1.id + "|ep1", { pos: 600, dur: 3000, item: s1.id, ep: "ep1", s: 1, e: 1, epLabel: "S1 E1" },
     s1.id, { pos: 600, dur: 3000, item: s1.id, ep: "ep1", s: 1, e: 1, epLabel: "S1 E1", series: true });
 assert.deepEqual(Array.from(D.continueWatching().map(x => x.item.id)), [s1.id]);
 D.setResume(s1Alt.id + "|ep_alt1", { pos: 3000, dur: 3000, item: s1Alt.id, ep: "ep_alt1", s: 1, e: 1, done: true },
     s1Alt.id, { pos: 3000, dur: 3000, item: s1Alt.id, ep: "ep_alt1", s: 1, e: 1, epLabel: "S1 E1", series: true, done: true });
-assert.deepEqual(Array.from(D.continueWatching()), [], "Completing sibling series s1Alt removes s1 from CW immediately");
+assert.deepEqual(Array.from(D.continueWatching()), [], "Completing same episode on sibling series s1Alt removes s1 from CW immediately");
 
-console.log("ALL continue watching completion reconciliation unit checks passed");
+// 8. P1 performance: 1,500 active entries should build Continue Watching cleanly without quadratic/double-fold blowup
+win.TV.save("resume", {});
+const bulk = {};
+for (let i = 0; i < 1500; i++) {
+    const id = "st0|mt" + (800000 + i);
+    D.addVirtual({ id, src: "st0", kind: "movie", name: "Movie " + i, title: "Movie " + i, year: 2024, tmdb: String(800000 + i) });
+    bulk[id] = { pos: 600, dur: 5400, item: id, ep: null, at: 1000000 + i };
+}
+win.TV.save("resume", bulk);
+const t0 = Date.now();
+const cwBulk = D.continueWatching();
+const elapsed = Date.now() - t0;
+assert.equal(cwBulk.length, 20, "1,500-entry CW capped at 20 items");
+assert.ok(elapsed < 100, "1,500-entry CW stays fast (" + elapsed + " ms)");
+
+console.log("ALL continue watching identity, episode replay, and performance checks passed (" + elapsed + " ms for 1,500 entries)");

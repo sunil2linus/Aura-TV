@@ -152,6 +152,18 @@ eq("safety: rejects untagged undated Jackettio fuzzy hit on Telugu movie", X.mat
 eq("safety: rejects Jackettio [Fansub] bracket pack even with matching year", X.matchesTitle(st("Jackettio", "[Fansub] Alcohol (2026) [1080p].mkv"), "movie", alcoholInfo), false);
 eq("safety: allows legitimate Telugu movie on Jackettio with Telugu tag", X.matchesTitle(st("Jackettio", "Alcohol.2026.1080p.Telugu.WEB-DL.mkv"), "movie", alcoholInfo), true);
 eq("safety: allows legitimate Telugu movie on Jackettio with matching year", X.matchesTitle(st("Jackettio", "Alcohol.2026.1080p.WEB-DL.x264.mkv"), "movie", alcoholInfo), true);
+eq("safety: rejects wrong English film on Telugu Alcohol (Love and Alcohol)", X.matchesTitle(st("Torrentio", "Love.and.Alcohol.2026.1080p.WEB-DL.x264.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects previous-year English film on Telugu Alcohol 2026", X.matchesTitle(st("Torrentio", "Alcohol.2025.1080p.WEB-DL.x264.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects explicit English-tagged stream on Telugu Alcohol", X.matchesTitle(st("Torrentio", "Alcohol.2026.1080p.English.WEB-DL.x264.mkv"), "movie", alcoholInfo), false);
+// Short single-word Hindi movie (e.g. "King" 2026 where origTitle === title) must reject wrong English films
+var kingInfo = { title: "King", origTitle: "King", year: 2026, lang: "hi" };
+eq("safety: rejects The King of Kings 2025 on Hindi King 2026", X.matchesTitle(st("Torrentio", "The.King.of.Kings.2025.1080p.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: rejects King Ivory 2025 on Hindi King 2026", X.matchesTitle(st("Torrentio", "King.Ivory.2025.1080p.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: rejects The King 2026 on Hindi King 2026", X.matchesTitle(st("Torrentio", "The.King.2026.1080p.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: rejects King 2025 untagged on Hindi King 2026", X.matchesTitle(st("Torrentio", "King.2025.1080p.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: rejects explicit English King 2026 on Hindi King 2026", X.matchesTitle(st("Torrentio", "King.2026.1080p.English.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: rejects undated Aura Scrapers hit on Hindi King 2026", X.matchesTitle(st("Aura Scrapers", "King.1080p.WEB-DL.x264.mkv"), "movie", kingInfo), false);
+eq("safety: allows legitimate Hindi King 2026 release", X.matchesTitle(st("Torrentio", "King.2026.1080p.Hindi.WEB-DL.x264.mkv"), "movie", kingInfo), true);
 eq("safety: allows Vin Diesel xXx movie", X.matchesTitle(st("Torrentio", "xXx.2002.1080p.BluRay.x264"), "movie", { title: "xXx", origTitle: "xXx", year: 2002, lang: "en" }), true);
 
 // smart step-down ladder: big 4K -> lighter 4K (<=65% size) -> 1080p -> 720p

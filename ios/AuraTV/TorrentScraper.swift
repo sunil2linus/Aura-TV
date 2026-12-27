@@ -810,25 +810,59 @@ enum TorrentScraper {
         return 0
     }
 
+    private static let releaseCutRe = try! NSRegularExpression(
+        pattern: "(?:^|[\\s._(\\[\\-]+)(?:19\\d{2}|20\\d{2}|2160p|1080p|720p|480p|576p|4k|uhd|web[-_. ]?(?:dl|rip)|blu[-_. ]?ray|bdrip|brrip|hdrip|dvdrip|hdts|hdcam|camrip|telesync|remux|x264|x265|h\\.?264|h\\.?265|hevc|av1)(?:$|[\\s._)\\]\\-])",
+        options: .caseInsensitive)
+    private static let leadingBracketTagRe = try! NSRegularExpression(pattern: "^\\s*(?:\\[[^\\]]+\\]|\\([^)]+\\))\\s*", options: [])
+    private static let shortTitleExtras: Set<String> = [
+        "hindi", "telugu", "tamil", "malayalam", "kannada", "indian", "indonesian", "korean", "japanese",
+        "spanish", "french", "german", "italian", "dual", "multi", "audio", "dubbed", "dub", "org",
+        "original", "uncut", "unrated", "extended", "directors", "director", "cut", "repack", "proper",
+        "remastered", "hd", "hq", "full", "movie", "esub", "esubs", "msubs", "hc", "v2"
+    ]
+
     private static func isAcceptableMovieHit(_ name: String, expectedTitle: String, expectedYear: Int) -> Bool {
         guard !name.isEmpty, !matches(seRe, name), !matches(seasonOnlyRe, name) else { return false }
+        let exactTokens = expectedTitle.lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
+            .split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        let isSingleWord = exactTokens.count == 1
         if expectedYear > 0 {
             let ym = yearRe.matches(in: name, range: NSRange(location: 0, length: name.utf16.count))
-            var saw = false, matched = false
+            var saw = false, matched = false, exact = false
             for m in ym {
                 if let r = Range(m.range(at: 1), in: name), let y = Int(name[r]), y >= 1920 && y <= 2035 {
                     saw = true
-                    if abs(y - expectedYear) <= 1 { matched = true; break }
+                    if y == expectedYear { exact = true; matched = true; break }
+                    if abs(y - expectedYear) <= 1 { matched = true }
                 }
             }
-            if saw && !matched { return false }
+            if isSingleWord {
+                if !saw || !exact { return false }
+            } else if saw && !matched {
+                return false
+            }
         }
-        guard !expectedTitle.isEmpty else { return true }
+        guard !exactTokens.isEmpty else { return true }
+        if exactTokens.count <= 2 {
+            let stripped = leadingBracketTagRe.stringByReplacingMatches(in: name, range: NSRange(location: 0, length: name.utf16.count), withTemplate: "")
+            let prefix: String
+            if let cut = releaseCutRe.firstMatch(in: stripped, range: NSRange(location: 0, length: stripped.utf16.count)),
+               let r = Range(cut.range, in: stripped) {
+                prefix = String(stripped[..<r.lowerBound])
+            } else {
+                prefix = stripped
+            }
+            let expSet = Set(exactTokens)
+            let relTokens = prefix.lowercased()
+                .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
+                .split(separator: " ").map(String.init)
+                .filter { !$0.isEmpty && (expSet.contains($0) || !shortTitleExtras.contains($0)) }
+            return relTokens == exactTokens
+        }
         let normName = " " + name.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) + " "
-        let rawTokens = expectedTitle.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression).split(separator: " ").map(String.init)
-        var tokens = rawTokens.filter { $0.count >= 3 }
-        if tokens.isEmpty { tokens = rawTokens.filter { !$0.isEmpty } }
-        guard !tokens.isEmpty else { return true }
+        var tokens = exactTokens.filter { $0.count >= 3 }
+        if tokens.isEmpty { tokens = exactTokens }
         let hits = tokens.filter { normName.contains(" \($0) ") }.count
         let needed = tokens.count <= 2 ? tokens.count : Int(ceil(Double(tokens.count) * 0.75))
         return hits >= needed

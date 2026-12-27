@@ -771,35 +771,67 @@ final class Scraper {
     }
 
     private static final Pattern YEAR_PATTERN = Pattern.compile("(?:^|[^0-9])(19\\d{2}|20\\d{2})(?:$|[^0-9])");
+    private static final Pattern RELEASE_CUT_PATTERN = Pattern.compile(
+            "(?i)(?:^|[\\s._(\\[\\-]+)(?:19\\d{2}|20\\d{2}|2160p|1080p|720p|480p|576p|4k|uhd|web[-_. ]?(?:dl|rip)|blu[-_. ]?ray|bdrip|brrip|hdrip|dvdrip|hdts|hdcam|camrip|telesync|remux|x264|x265|h\\.?264|h\\.?265|hevc|av1)(?:$|[\\s._)\\]\\-])");
+    private static final Pattern LEADING_BRACKET_TAG = Pattern.compile("^\\s*(?:\\[[^\\]]+\\]|\\([^)]+\\))\\s*");
+    private static final java.util.Set<String> SHORT_TITLE_EXTRAS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "hindi", "telugu", "tamil", "malayalam", "kannada", "indian", "indonesian", "korean", "japanese",
+            "spanish", "french", "german", "italian", "dual", "multi", "audio", "dubbed", "dub", "org",
+            "original", "uncut", "unrated", "extended", "directors", "director", "cut", "repack", "proper",
+            "remastered", "hd", "hq", "full", "movie", "esub", "esubs", "msubs", "hc", "v2"));
 
-    private static boolean isAcceptableMovieHit(String name, String expectedTitle, int expectedYear) {
+    static boolean isAcceptableMovieHit(String name, String expectedTitle, int expectedYear) {
         if (name == null || name.isEmpty()) return false;
         if (SE_PATTERN.matcher(name).find() || SEASON_ONLY_PATTERN.matcher(name).find()) return false;
+        String[] rawTokens = expectedTitle == null ? new String[0]
+                : expectedTitle.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
+        List<String> exactTokens = new ArrayList<>();
+        for (String tok : rawTokens) {
+            if (!tok.isEmpty()) exactTokens.add(tok);
+        }
+        boolean isSingleWord = exactTokens.size() == 1;
         if (expectedYear > 0) {
             Matcher ym = YEAR_PATTERN.matcher(name);
-            boolean sawYear = false, matchedYear = false;
+            boolean sawYear = false, matchedYear = false, exactYear = false;
             while (ym.find()) {
                 int y = Integer.parseInt(ym.group(1));
                 if (y >= 1920 && y <= 2035) {
                     sawYear = true;
-                    if (Math.abs(y - expectedYear) <= 1) { matchedYear = true; break; }
+                    if (y == expectedYear) { exactYear = true; matchedYear = true; break; }
+                    if (Math.abs(y - expectedYear) <= 1) matchedYear = true;
                 }
             }
-            if (sawYear && !matchedYear) return false;
-        }
-        if (expectedTitle == null || expectedTitle.isEmpty()) return true;
-        String normName = " " + name.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim() + " ";
-        String[] rawTokens = expectedTitle.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
-        List<String> tokens = new ArrayList<>();
-        for (String tok : rawTokens) {
-            if (tok.length() >= 3) tokens.add(tok);
-        }
-        if (tokens.isEmpty()) {
-            for (String tok : rawTokens) {
-                if (!tok.isEmpty()) tokens.add(tok);
+            // Single-word titles (e.g. "King", "Alcohol") must include the exact release year so last year's
+            // unrelated English films (e.g. "The King of Kings 2025") or undated torrents never leak through.
+            if (isSingleWord) {
+                if (!sawYear || !exactYear) return false;
+            } else if (sawYear && !matchedYear) {
+                return false;
             }
         }
-        if (tokens.isEmpty()) return true;
+        if (exactTokens.isEmpty()) return true;
+        // For short 1-2 word movie titles, require the release title prefix (before year/quality tag)
+        // to match the exact title words rather than matching a substring inside a different film's title.
+        if (exactTokens.size() <= 2) {
+            String stripped = LEADING_BRACKET_TAG.matcher(name).replaceFirst("");
+            Matcher cut = RELEASE_CUT_PATTERN.matcher(stripped);
+            String prefix = cut.find() ? stripped.substring(0, cut.start()) : stripped;
+            String[] pRaw = prefix.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
+            java.util.Set<String> expSet = new java.util.HashSet<>(exactTokens);
+            List<String> relTokens = new ArrayList<>();
+            for (String tok : pRaw) {
+                if (tok.isEmpty()) continue;
+                if (!expSet.contains(tok) && SHORT_TITLE_EXTRAS.contains(tok)) continue;
+                relTokens.add(tok);
+            }
+            return relTokens.equals(exactTokens);
+        }
+        String normName = " " + name.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim() + " ";
+        List<String> tokens = new ArrayList<>();
+        for (String tok : exactTokens) {
+            if (tok.length() >= 3) tokens.add(tok);
+        }
+        if (tokens.isEmpty()) tokens.addAll(exactTokens);
         int hits = 0;
         for (String tok : tokens) {
             if (normName.contains(" " + tok + " ")) hits++;

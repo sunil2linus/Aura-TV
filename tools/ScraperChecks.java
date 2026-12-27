@@ -22,6 +22,16 @@ public final class ScraperChecks {
             if ((boolean)enough.invoke(null, hits) != (i >= 5)) throw new AssertionError("candidate " + i);
         }
         if (hits.size() != 6) throw new AssertionError("duplicate");
-        System.out.println("Late UHD, CAM and duplicate resolution checks passed");
+        // Short-title movie boundary & exact-year checks (e.g. Hindi "King" 2026, Telugu "Alcohol" 2026)
+        if (Scraper.isAcceptableMovieHit("The.King.of.Kings.2025.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king of kings");
+        if (Scraper.isAcceptableMovieHit("King.Ivory.2026.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king ivory");
+        if (Scraper.isAcceptableMovieHit("The.King.2026.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("the king");
+        if (Scraper.isAcceptableMovieHit("King.2025.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king 2025");
+        if (Scraper.isAcceptableMovieHit("King.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king undated");
+        if (!Scraper.isAcceptableMovieHit("King.2026.1080p.Hindi.WEB-DL.x264", "King", 2026)) throw new AssertionError("king hindi 2026");
+        if (!Scraper.isAcceptableMovieHit("King.Hindi.2026.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king hindi prefix 2026");
+        if (Scraper.isAcceptableMovieHit("Love.and.Alcohol.2026.1080p.WEB-DL.x264", "Alcohol", 2026)) throw new AssertionError("love and alcohol");
+        if (!Scraper.isAcceptableMovieHit("Alcohol.2026.1080p.Telugu.WEB-DL.x264", "Alcohol", 2026)) throw new AssertionError("alcohol telugu 2026");
+        System.out.println("Late UHD, CAM, duplicate, and short-title movie boundary checks passed");
     }
 }

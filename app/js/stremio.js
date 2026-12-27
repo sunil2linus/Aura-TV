@@ -1811,6 +1811,43 @@
         if (fo.length < 4 || fo === foldT(info.title)) return false;
         return foldT(full).indexOf(fo) >= 0;
     }
+    var RELEASE_CUT_RE = /(?:^|[\s._(\[\-]+)(?:19\d{2}|20\d{2}|2160p|1080p|720p|480p|576p|4k|uhd|web[-_. ]?(?:dl|rip)|blu[-_. ]?ray|bdrip|brrip|hdrip|dvdrip|hdts|hdcam|camrip|telesync|remux|x264|x265|h\.?264|h\.?265|hevc|av1)(?=$|[\s._)\]\-])/i;
+    var SHORT_TITLE_EXTRAS = {
+        hindi: 1, telugu: 1, tamil: 1, malayalam: 1, kannada: 1, indian: 1, indonesian: 1, korean: 1, japanese: 1,
+        spanish: 1, french: 1, german: 1, italian: 1, dual: 1, multi: 1, audio: 1, dubbed: 1, dub: 1, org: 1,
+        original: 1, uncut: 1, unrated: 1, extended: 1, directors: 1, director: 1, cut: 1, repack: 1, proper: 1,
+        remastered: 1, hd: 1, hq: 1, full: 1, movie: 1, esub: 1, esubs: 1, msubs: 1, hc: 1, v2: 1, eng: 1, english: 1
+    };
+    function latinTokens(s) {
+        return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    }
+    function shortMovieTitleMatches(x, info) {
+        var exp = latinTokens(info && info.title);
+        if (!exp.length || exp.length > 2) return true;
+        var orig = latinTokens(info && info.origTitle);
+        var raw = String((x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || (x.s && (x.s.title || x.s.description)) || "").split(/\r?\n/)[0].trim();
+        if (!raw) return true;
+        var stripped = raw.replace(/^\s*(?:\[[^\]]+\]|\([^)]+\))\s*/, "");
+        var cut = RELEASE_CUT_RE.exec(stripped);
+        if (!cut || cut.index <= 0) return true;
+        var prefix = stripped.slice(0, cut.index);
+        var rawToks = latinTokens(prefix);
+        if (!rawToks.length) return true;
+        function matchesTarget(target) {
+            if (!target.length) return false;
+            var tSet = Object.create(null), i;
+            for (i = 0; i < target.length; i++) tSet[target[i]] = 1;
+            var kept = [];
+            for (i = 0; i < rawToks.length; i++) {
+                if (!tSet[rawToks[i]] && SHORT_TITLE_EXTRAS[rawToks[i]]) continue;
+                kept.push(rawToks[i]);
+            }
+            if (kept.length !== target.length) return false;
+            for (i = 0; i < target.length; i++) if (kept[i] !== target[i]) return false;
+            return true;
+        }
+        return matchesTarget(exp) || matchesTarget(orig);
+    }
     var LATER_SEASON_RE = /(?:^|[^a-z0-9])(?:s|season[ ._-]*)0?(?:[2-9]|[1-9]\d)(?=$|[^0-9])/i;
     function matchesTitle(x, type, info) {
         if (!x || !x.s) return true;
@@ -1823,45 +1860,50 @@
         if (XXX_RE.test(full) && !XXX_RE.test(infoNames)) return false;
         // 1. Movies must not match TV series, OVA/OAD/ONA, or anime episode releases
         if (type === "movie" && (MOVIE_EP_RE.test(full) || (MOVIE_OVA_RE.test(full) && !MOVIE_OVA_RE.test(infoNames)))) return false;
-        if (!info || (!info.year && !info.lang && !info.origTitle)) return true;
+        if (!info || (!info.year && !info.lang && !info.origTitle && !info.title)) return true;
         // 1b. Non-Japanese titles must not match anime/fansub releases
         if (info.lang && info.lang !== "ja" && ANIME_TAG_RE.test(full) && !ANIME_TAG_RE.test(infoNames)) return false;
-        // 2. Reject streams that explicitly name a different release year (outside year +/- 1)
+        // 1c. For short 1-2 word movie titles (e.g. "King", "Alcohol"), reject streams whose release title
+        // names a different film (e.g. "The King of Kings", "King Ivory", "The King", "Love and Alcohol").
+        if (type === "movie" && !shortMovieTitleMatches(x, info)) return false;
+        var langs = null, want = [];
+        if (info.lang && info.lang !== "en") {
+            want = ORIG_LANG_CODES[info.lang] || [];
+            if (want.length) langs = languagesOf(audioTextOf(full));
+        }
+        var hasWantLang = !!(langs && (langs.indexOf("MULTI") >= 0 || (want.length && langs.some(function (c) { return want.indexOf(c) >= 0; }))));
+        var origHit = hasOrigTitleMatch(full, info);
+        var expWords = latinTokens(info && info.title);
+        // 2. Reject streams that explicitly name a different release year (strict exact year for 1-word non-English movies
+        // without explicit native language/title match, +/- 1 year otherwise)
         var yearMatched = false;
         if (info.year && info.year >= 1950) {
             var titleYears = extractYears(infoNames);
             var foundYears = extractYears(full).filter(function (y) { return titleYears.indexOf(y) < 0; });
             if (foundYears.length) {
-                yearMatched = foundYears.some(function (y) { return Math.abs(y - info.year) <= 1; });
+                var strictYear = type === "movie" && info.lang && info.lang !== "en" && expWords.length === 1 && !hasWantLang && !origHit;
+                yearMatched = foundYears.some(function (y) { return strictYear ? (y === info.year) : (Math.abs(y - info.year) <= 1); });
                 // info.year is the show's first year; a later season's release names its own ("Signal.2026.S02E01", a show of 2016)
                 if (!yearMatched && type === "series" && LATER_SEASON_RE.test(full)) yearMatched = foundYears.some(function (y) { return y > info.year; });
                 if (!yearMatched) return false;
             }
         }
         // 3. Reject streams explicitly tagged with a conflicting language (never rejecting untagged/default or MULTI)
-        var langs = null, want = [];
-        if (info.lang && info.lang !== "en") {
-            want = ORIG_LANG_CODES[info.lang] || [];
-            if (want.length) {
-                langs = languagesOf(audioTextOf(full));
-                if (langs.length && langs.indexOf("MULTI") < 0 && !langs.some(function (c) { return want.indexOf(c) >= 0; })) {
-                    if (!hasOrigTitleMatch(full, info)) {
-                        var hasOtherNonEn = langs.some(function (c) { return !EN_CODES[c]; });
-                        if (hasOtherNonEn) return false;
-                        // For short/generic English titles that differ from a non-English original title (e.g. "Cursed" vs "Terkutuk"),
-                        // an explicitly English-tagged stream without the native title or expected language is almost always another film.
-                        var words = String(info.title || "").trim().split(/\s+/).filter(Boolean);
-                        if (info.origTitle && foldT(info.origTitle) !== foldT(info.title) && words.length <= 2) return false;
-                    }
-                }
+        if (info.lang && info.lang !== "en" && want.length && langs && langs.length && !hasWantLang) {
+            if (!origHit) {
+                var hasOtherNonEn = langs.some(function (c) { return !EN_CODES[c]; });
+                if (hasOtherNonEn) return false;
+                // For short/generic Latin titles on non-English movies (e.g. Hindi "King", Telugu "Alcohol", Indonesian "Cursed"),
+                // an explicitly English-tagged stream without the native title or expected language is almost always another film.
+                var words = String(info.title || "").trim().split(/\s+/).filter(Boolean);
+                if ((type === "movie" && words.length <= 2) || (info.origTitle && foldT(info.origTitle) !== foldT(info.title) && words.length <= 2)) return false;
             }
         }
-        // 4. Jackettio falls back to fuzzy keyword search across indexers when IMDb misses; for non-English titles,
-        // require either the expected language/native title or a matching release year (and never leading [Fansub] packs).
-        if (info.lang && info.lang !== "en" && /jackettio/i.test(String(x.addon || "") + " " + String(x.s.name || ""))) {
-            if (!langs) langs = languagesOf(audioTextOf(full));
-            var hasWantLang = langs.indexOf("MULTI") >= 0 || (want.length && langs.some(function (c) { return want.indexOf(c) >= 0; }));
-            if (!hasWantLang && !hasOrigTitleMatch(full, info)) {
+        // 4. Keyword/fuzzy indexers (Jackettio, and on-device Aura/Knaben/TPB movie scrapers) fall back to text search;
+        // for non-English titles, require either the expected language/native title or a matching release year (and never leading [Fansub] packs).
+        var addonSig = String(x.addon || "") + " " + String(x.s.name || "");
+        if (info.lang && info.lang !== "en" && (/jackettio/i.test(addonSig) || (type === "movie" && /aura|knaben|tpb|piratebay/i.test(addonSig)))) {
+            if (!hasWantLang && !origHit) {
                 if (!yearMatched) return false;
                 var rawFn = String((x.s.behaviorHints && x.s.behaviorHints.filename) || x.s.title || x.s.description || "").trim();
                 if (/^\[[^\]]+\]/.test(rawFn)) return false;

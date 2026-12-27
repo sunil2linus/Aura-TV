@@ -1472,31 +1472,52 @@
         if (!id) return null;
         return (merged && (merged.movies.byId[id] || merged.series.byId[id])) || virtualById(id) || null;
     }
-    function canonicalKeys(it, rec, itemId) {
-        var out = [], seen = Object.create(null);
+    /* Unicode-preserving title normalizer: keeps Telugu, Devanagari, Tamil, Korean, Japanese, Chinese, Arabic,
+       Cyrillic, Greek, Hebrew, and Latin letters/digits so non-Latin titles never collapse to an empty string. */
+    function normTitle(s) {
+        s = String(s || "").toLowerCase();
+        try { s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+        return s.replace(/[\s!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~\u2000-\u206f\u3000-\u303f]+/g, "");
+    }
+    function titleIdentity(it, rec, itemId) {
         var idStr = String(itemId || (it && it.id) || (rec && rec.item) || "");
         var isSeries = !!((it && it.kind === "series") || (rec && (rec.series || rec.ep)) ||
             /\|st\d+$|^stremio:s:|^trakt:s:|^mdblist\|series:/i.test(idStr));
-        var kp = isSeries ? "s:" : "m:";
-        function add(k) { if (k && !seen[k]) { seen[k] = 1; out.push(k); } }
+        var kind = isSeries ? "s" : "m";
         var known = it && TV.meta && TV.meta.known ? TV.meta.known(it) : null;
         var tmdb = (it && ((it._ref && it._ref.id) || it.tmdb)) || (known && known.tmdbId) || (rec && rec.taste && rec.taste.tmdb) || "";
         if (!tmdb) {
             var tm = /\|[ms]t(\d+)$|^stremio:[ms]:tmdb:(\d+)$|^trakt:[ms]:(\d+)$|^mdblist\|(?:movie|series):t(\d+)$/i.exec(idStr);
             if (tm) tmdb = tm[1] || tm[2] || tm[3] || tm[4] || "";
         }
-        if (tmdb && /^\d+$/.test(String(tmdb))) add(kp + "t:" + String(tmdb));
+        tmdb = (tmdb && /^\d+$/.test(String(tmdb))) ? String(tmdb) : "";
         var imdb = (it && (it.imdb || it.imdbId)) || (known && known.imdbId) || "";
         if (!imdb) {
             var im = /^stremio:[ms]:(tt\d+)$|^trakt:[ms]:(tt\d+)$|^mdblist\|(?:movie|series):(tt\d+)$/i.exec(idStr);
             if (im) imdb = im[1] || im[2] || im[3] || "";
         }
-        if (imdb && /^tt\d+$/i.test(String(imdb))) add(kp + "i:" + String(imdb).toLowerCase());
+        imdb = (imdb && /^tt\d+$/i.test(String(imdb))) ? String(imdb).toLowerCase() : "";
+        var tvKey = "";
         if (it && (it.title || it.name)) {
-            var vk = versionKey(it);
-            if (vk && vk !== ":") add(kp + "v:" + vk);
+            var nt = normTitle(it.title || it.name);
+            var yr = parseInt(it.year || (it._ref && it._ref.y) || (known && known.year) || 0, 10) || 0;
+            // Require a non-empty Unicode-preserved title AND a valid year; never emit ":2025" or bare years.
+            if (nt.length >= 2 && yr >= 1900) tvKey = kind + ":" + nt + ":" + yr;
         }
-        return out;
+        return { kind: kind, tmdb: tmdb, imdb: imdb, tvKey: tvKey };
+    }
+    /* Strict identity decision shared by write reconciliation and Home Continue Watching:
+       - Contradicting known IDs in the same namespace (TMDB or IMDb) ALWAYS prevent merging.
+       - Otherwise require an exact shared stable ID, or an exact non-empty Unicode title+year fallback
+         only when no contradicting strong IDs exist. */
+    function sameTitle(a, b) {
+        if (!a || !b || a.kind !== b.kind) return false;
+        if (a.tmdb && b.tmdb) return a.tmdb === b.tmdb;
+        if (a.imdb && b.imdb) return a.imdb === b.imdb;
+        if ((a.tmdb && b.tmdb === "" && b.imdb) || (b.tmdb && a.tmdb === "" && a.imdb)) {
+            return !!(a.tvKey && b.tvKey && a.tvKey === b.tvKey);
+        }
+        return !!(a.tvKey && b.tvKey && a.tvKey === b.tvKey);
     }
     function epCoords(key, rec) {
         if (rec && rec.s > 0 && rec.e > 0) return { s: +rec.s, e: +rec.e };
@@ -1508,22 +1529,20 @@
         }
         return null;
     }
-    function keysOverlap(a, map) {
-        for (var i = 0; i < a.length; i++) if (map[a[i]]) return true;
-        return false;
+    function cmpEp(a, b) {
+        if (!a || !b) return 0;
+        return a.s !== b.s ? (a.s - b.s) : (a.e - b.e);
     }
     function reconcileResume(r, id, info, id2, info2) {
-        var want, cks, i, k, e, ec;
+        var targetId, e, ec;
         if (info && info.done && !info.ep && !info.series) {
-            cks = canonicalKeys(itemById(info.item), info, info.item);
-            if (cks.length) {
-                want = Object.create(null);
-                for (i = 0; i < cks.length; i++) want[cks[i]] = 1;
+            targetId = titleIdentity(itemById(info.item), info, info.item);
+            if (targetId.tmdb || targetId.imdb || targetId.tvKey) {
                 Object.keys(r).forEach(function (rk) {
                     if (rk === id) return;
                     e = r[rk];
                     if (!e || e.done || e.manual || e.ep || e.series) return;
-                    if (keysOverlap(canonicalKeys(itemById(e.item), e, e.item), want)) {
+                    if (sameTitle(targetId, titleIdentity(itemById(e.item), e, e.item))) {
                         e.done = true;
                         e.pos = e.dur || info.dur || e.pos;
                         e.at = info.at;
@@ -1542,14 +1561,12 @@
                 }
             }
             if (info.done || (info2 && (info2.done || info2.upNext))) {
-                cks = canonicalKeys(itemById(info.item), info2 || info, info.item);
-                want = Object.create(null);
-                for (i = 0; i < cks.length; i++) want[cks[i]] = 1;
+                targetId = titleIdentity(itemById(info.item), info2 || info, info.item);
                 Object.keys(r).forEach(function (rk) {
                     if (rk === id || rk === id2) return;
                     e = r[rk];
                     if (!e || e.manual) return;
-                    var sameSeries = e.item === info.item || (cks.length && keysOverlap(canonicalKeys(itemById(e.item), e, e.item), want));
+                    var sameSeries = e.item === info.item || sameTitle(targetId, titleIdentity(itemById(e.item), e, e.item));
                     if (!sameSeries) return;
                     if (e.ep && !e.series && info.done && coords && !e.done) {
                         ec = epCoords(rk, e);
@@ -1559,7 +1576,10 @@
                             e.at = info.at;
                         }
                     } else if (e.series && info2 && e.item !== info.item && !e.done) {
-                        if (info2.done || info2.upNext) {
+                        // Only retire a sibling provider's series summary if it tracks the exact same episode;
+                        // replaying an earlier episode (e.g. S1E1) must never hide newer progress (e.g. S1E5).
+                        ec = epCoords(rk, e);
+                        if (coords && ec && cmpEp(ec, coords) === 0 && (info2.done || info2.upNext)) {
                             e.done = true;
                             delete e.upNext;
                             e.at = info2.at;
@@ -1780,49 +1800,96 @@
     }
     /* "Continue Watching": the last things started and not finished */
     function continueWatching() {
-        var r = resumes(), out = [];
+        var r = resumes(), keys = Object.keys(r), out = [];
+        if (!keys.length) return out;
         var seriesSummary = Object.create(null);
-        var canonLatest = Object.create(null);
-        Object.keys(r).forEach(function (k) {
-            var e = r[k];
-            if (!e || !e.item || e.manual) return;
-            if (k === e.item && e.series) seriesSummary[e.item] = e;
+        var doneRecords = [];
+        var itemCache = Object.create(null), identCache = Object.create(null);
+        function cachedItem(id) {
+            if (id in itemCache) return itemCache[id];
+            return (itemCache[id] = itemById(id));
+        }
+        function cachedIdent(id, rec) {
+            if (id in identCache) return identCache[id];
+            return (identCache[id] = titleIdentity(cachedItem(id), rec, id));
+        }
+        var doneTmdb = Object.create(null), doneImdb = Object.create(null), doneTv = Object.create(null);
+        function indexDone(ident, at, ep) {
+            var entry = { ident: ident, at: at, ep: ep };
+            doneRecords.push(entry);
+            if (ident.tmdb) (doneTmdb[ident.kind + ":" + ident.tmdb] = doneTmdb[ident.kind + ":" + ident.tmdb] || []).push(entry);
+            if (ident.imdb) (doneImdb[ident.kind + ":" + ident.imdb] = doneImdb[ident.kind + ":" + ident.imdb] || []).push(entry);
+            if (ident.tvKey) (doneTv[ident.tvKey] = doneTv[ident.tvKey] || []).push(entry);
+        }
+        var i, k, e;
+        for (i = 0; i < keys.length; i++) {
+            k = keys[i]; e = r[k];
+            if (!e || !e.item || e.manual) continue;
             if (k === e.item) {
-                var isDoneEntry = !e.upNext && (!!e.done || finished(e.pos, e.dur, !e.series && !e.ep));
-                var cks0 = canonicalKeys(itemById(e.item), e, e.item);
-                for (var i = 0; i < cks0.length; i++) {
-                    var prev = canonLatest[cks0[i]];
-                    if (!prev || (e.at || 0) >= prev.at) canonLatest[cks0[i]] = { at: e.at || 0, done: isDoneEntry };
+                if (e.series) seriesSummary[e.item] = e;
+                if (!e.upNext && (e.done || finished(e.pos, e.dur, !e.series && !e.ep))) {
+                    indexDone(cachedIdent(e.item, e), e.at || 0, e.series ? epCoords(k, e) : null);
                 }
             }
-        });
-        Object.keys(r).forEach(function (k) {
-            var e = r[k];
-            if (!e || !e.item || e.manual) return;
-            // An authoritative series summary (done, upNext, or newer episode progress) supersedes stale episode keys.
+        }
+        function suppressedByDone(ident, eAt, isSeries, eEp) {
+            if (!doneRecords.length) return false;
+            var buckets = [];
+            if (ident.tmdb && doneTmdb[ident.kind + ":" + ident.tmdb]) buckets.push(doneTmdb[ident.kind + ":" + ident.tmdb]);
+            if (ident.imdb && doneImdb[ident.kind + ":" + ident.imdb]) buckets.push(doneImdb[ident.kind + ":" + ident.imdb]);
+            if (ident.tvKey && doneTv[ident.tvKey]) buckets.push(doneTv[ident.tvKey]);
+            for (var b = 0; b < buckets.length; b++) {
+                var arr = buckets[b];
+                for (var j = 0; j < arr.length; j++) {
+                    var d = arr[j];
+                    if (d.at < eAt) continue;
+                    if (!sameTitle(ident, d.ident)) continue;
+                    // For series, never hide newer/later episode progress (e.g. S1E5) when an earlier episode (e.g. S1E1) finished.
+                    if (isSeries && eEp && d.ep && cmpEp(eEp, d.ep) > 0) continue;
+                    if (isSeries && eEp && d.ep && cmpEp(eEp, d.ep) !== 0) continue;
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (i = 0; i < keys.length; i++) {
+            k = keys[i]; e = r[k];
+            if (!e || !e.item || e.manual) continue;
             if (k !== e.item) {
                 var sum = seriesSummary[e.item];
-                if (sum && (sum.at || 0) >= (e.at || 0)) return;
+                if (sum && (sum.at || 0) >= (e.at || 0)) continue;
             }
-            // a series whose episode is over: its next episode waits here ("up next")
-            if (!e.upNext && (e.pos < 10 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;   // fork: from 10 s watched (was a minute)
-            var it = itemById(e.item);
-            if (!it || isHidden(it)) return;
-            var cks = canonicalKeys(it, e, e.item);
-            for (var j = 0; j < cks.length; j++) {
-                var cl = canonLatest[cks[j]];
-                if (cl && cl.done && cl.at >= (e.at || 0)) return;
+            if (!e.upNext && (e.pos < 10 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) continue;   // fork: from 10 s watched (was a minute)
+            var it = cachedItem(e.item);
+            if (!it || isHidden(it)) continue;
+            var ident = cachedIdent(e.item, e);
+            if (suppressedByDone(ident, e.at || 0, !!(e.series || e.ep), (e.series || e.ep) ? epCoords(k, e) : null)) continue;
+            out.push({ item: it, resume: e, key: k, _ident: ident });
+        }
+        out.sort(function (a, b) { return (b.resume.at || 0) - (a.resume.at || 0); });
+        var seenId = Object.create(null), seenTmdb = Object.create(null), seenImdb = Object.create(null), seenTv = Object.create(null);
+        var res = [];
+        for (i = 0; i < out.length && res.length < 20; i++) {
+            var x = out[i], id0 = x.item.id, idn = x._ident;
+            if (seenId[id0]) continue;
+            var dup = false;
+            var checkList = [];
+            if (idn.tmdb && seenTmdb[idn.kind + ":" + idn.tmdb]) checkList.push(seenTmdb[idn.kind + ":" + idn.tmdb]);
+            if (idn.imdb && seenImdb[idn.kind + ":" + idn.imdb]) checkList.push(seenImdb[idn.kind + ":" + idn.imdb]);
+            if (idn.tvKey && seenTv[idn.tvKey]) checkList.push(seenTv[idn.tvKey]);
+            for (var c = 0; c < checkList.length && !dup; c++) {
+                for (var p = 0; p < checkList[c].length; p++) {
+                    if (sameTitle(idn, checkList[c][p])) { dup = true; break; }
+                }
             }
-            out.push({ item: it, resume: e, key: k, _cks: cks });
-        });
-        var seen = Object.create(null), seenCanon = Object.create(null);
-        return out.sort(function (a, b) { return (b.resume.at || 0) - (a.resume.at || 0); }).filter(function (x) {
-            if (seen[x.item.id]) return false;
-            for (var i = 0; i < x._cks.length; i++) if (seenCanon[x._cks[i]]) return false;
-            seen[x.item.id] = true;
-            for (var j = 0; j < x._cks.length; j++) seenCanon[x._cks[j]] = true;
-            return true;
-        }).slice(0, 20).map(function (x) { return { item: x.item, resume: x.resume, key: x.key }; });
+            if (dup) continue;
+            seenId[id0] = true;
+            if (idn.tmdb) (seenTmdb[idn.kind + ":" + idn.tmdb] = seenTmdb[idn.kind + ":" + idn.tmdb] || []).push(idn);
+            if (idn.imdb) (seenImdb[idn.kind + ":" + idn.imdb] = seenImdb[idn.kind + ":" + idn.imdb] || []).push(idn);
+            if (idn.tvKey) (seenTv[idn.tvKey] = seenTv[idn.tvKey] || []).push(idn);
+            res.push({ item: x.item, resume: x.resume, key: x.key });
+        }
+        return res;
     }
 
     /* ---------- movies and series ---------- */
