@@ -62,6 +62,23 @@ async function run(dev) {
         assert.equal(detailLight, 'none', 'Light Mode ON opens Detail instantly without animation');
         await page.evaluate(() => TV.detail.close());
 
+        // --- VOD player OSD bar must stay borderless & transparent in BOTH Light Mode OFF and ON ---
+        for (const isLight of [false, true]) {
+            await page.evaluate(light => {
+                document.body.classList.toggle('is-light', light);
+                TV.osd.vod({ title: 'T', url: 'https://test.invalid/m.mp4', id: 'v1', item: { id: 'v1', kind: 'movie' } });
+            }, isLight);
+            await page.waitForFunction(() => !!document.querySelector('#osd.osd--vod .osd__bar'), null, { timeout: 3000 });
+            const vodBar = await page.evaluate(() => {
+                const cs = getComputedStyle(document.querySelector('#osd.osd--vod .osd__bar'));
+                return { bg: cs.backgroundColor, img: cs.backgroundImage, shadow: cs.boxShadow };
+            });
+            assert.equal(vodBar.bg, 'rgba(0, 0, 0, 0)', 'VOD OSD bar stays transparent (light=' + isLight + ')');
+            assert.equal(vodBar.img, 'none', 'VOD OSD bar has no opaque gradient box (light=' + isLight + ')');
+            assert.equal(vodBar.shadow, 'none', 'VOD OSD bar has no rectangular border/shadow (light=' + isLight + ')');
+            await page.evaluate(() => TV.osd.close());
+        }
+
         assert.deepEqual(await page.evaluate(() => qa.errors), []);
         console.log('OK', dev, 'Cinema Glass (Light Mode OFF) & Crisp Matte (Light Mode ON)');
     } finally {
