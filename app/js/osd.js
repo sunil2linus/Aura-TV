@@ -236,6 +236,12 @@
         scrub = null; touchSeek = null; cancelSwipeSeek(true); closePop(true);
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
+        if (!TV.IOS && document.documentElement && document.documentElement.style && document.documentElement.style.setProperty) {
+            document.documentElement.style.setProperty("--sat", "0px");
+            document.documentElement.style.setProperty("--sab", "0px");
+            document.documentElement.style.setProperty("--sal", "0px");
+            document.documentElement.style.setProperty("--sar", "0px");
+        }
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("auto"); } catch (e) {}
         try {

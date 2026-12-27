@@ -116,6 +116,9 @@ final class Player {
     private volatile boolean dvP7Failed = false;
     private volatile Boolean dvDecoderPresent = null;
     private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, fixedUhd, wcgWinApplied;
+    private int fixedUhdW = 0, fixedUhdH = 0;
+    private int currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
+    private volatile float lastVideoAspect = 0f;
     private ToneSettings tone = ToneSettings.DEFAULT;
     private int requestGamut = SdrWindow.GAMUT_BT709;
     private int savedWinColorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT;
@@ -380,9 +383,66 @@ final class Player {
     private void resetBufferSize() {
         if (!fixedUhd) return;
         fixedUhd = false;
+        fixedUhdW = 0;
+        fixedUhdH = 0;
         android.view.SurfaceView v = surfaceView();
         if (v != null) v.getHolder().setSizeFromLayout();
         VodTrace.log("SDR", "surface_reset layout");
+    }
+
+    private AspectRatioFrameLayout contentFrame() {
+        if (view == null) return null;
+        View sv = view.getVideoSurfaceView();
+        if (sv != null && sv.getParent() instanceof AspectRatioFrameLayout) {
+            return (AspectRatioFrameLayout) sv.getParent();
+        }
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof AspectRatioFrameLayout) return (AspectRatioFrameLayout) child;
+        }
+        return null;
+    }
+
+    private void applyContentAspectRatio() {
+        if (view == null) return;
+        view.setResizeMode(currentResizeMode);
+        AspectRatioFrameLayout cf = contentFrame();
+        if (cf != null) {
+            if (lastVideoAspect > 0f) cf.setAspectRatio(lastVideoAspect);
+            cf.setResizeMode(currentResizeMode);
+            cf.requestLayout();
+        }
+    }
+
+    // Media3 1.5.1 MediaCodecVideoRenderer suppresses maybeNotifyVideoSizeChanged() when a custom
+    // VideoSink (SdrOutput) is attached, leaving PlayerView's AspectRatioFrameLayout stuck at 0f
+    // (which causes AspectRatioFrameLayout.onMeasure to short-circuit and ignore RESIZE_MODE_ZOOM/FIT).
+    private void updateVideoAspect(int w, int h, float sar, int rotationDegrees) {
+        if (w <= 0 || h <= 0) return;
+        float ratio = sar > 0f ? sar : 1f;
+        int dw = w, dh = h;
+        if (rotationDegrees == 90 || rotationDegrees == 270) {
+            dw = h;
+            dh = w;
+            ratio = 1f / ratio;
+        }
+        final int fw = dw, fh = dh;
+        final float aspect = (dw * ratio) / (float) dh;
+        if (!(aspect > 0.1f && aspect < 10f)) return;
+        lastKnownW = fw;
+        lastKnownH = fh;
+        lastVideoAspect = aspect;
+        ui.post(() -> {
+            applyContentAspectRatio();
+            pipChanged.run();
+        });
+    }
+
+    void onConfigChanged() {
+        ui.post(() -> {
+            placeView();
+            applyContentAspectRatio();
+        });
     }
 
     private void resetWindowColorMode() {
@@ -449,12 +509,28 @@ final class Player {
                     + " display=" + displayBrief());
             return;
         }
-        if (fixedUhd) return;
+        int bw = 3840, bh = 2160;
+        if (f.width > 0 && f.height > 0) {
+            float sar = f.pixelWidthHeightRatio > 0f ? f.pixelWidthHeightRatio : 1f;
+            float ar = (f.width * sar) / (float) f.height;
+            if (Math.abs(ar - (16f / 9f)) > 0.02f) {
+                if (ar > (16f / 9f)) {
+                    bw = 3840;
+                    bh = Math.max(2, (Math.round(3840f / ar) + 1) & ~1);
+                } else {
+                    bh = 2160;
+                    bw = Math.max(2, (Math.round(2160f * ar) + 1) & ~1);
+                }
+            }
+        }
+        if (fixedUhd && fixedUhdW == bw && fixedUhdH == bh) return;
         try {
-            // Change only the backing buffer. UI and overlay layout coordinates remain 1920x1080.
-            v.getHolder().setFixedSize(3840, 2160);
+            // Change only the backing buffer while preserving the video's exact aspect ratio.
+            v.getHolder().setFixedSize(bw, bh);
             fixedUhd = true;
-            VodTrace.log("SDR", "surface_request=3840x2160 input=" + f.width + "x" + f.height
+            fixedUhdW = bw;
+            fixedUhdH = bh;
+            VodTrace.log("SDR", "surface_request=" + bw + "x" + bh + " input=" + f.width + "x" + f.height
                     + " layout=" + v.getWidth() + "x" + v.getHeight()
                     + " display=" + displayBrief());
         } catch (RuntimeException e) {
@@ -686,6 +762,30 @@ final class Player {
                     if (graph.evidence.confirm(format, space, transfer, range)) {
                         reselect(graph, "decoder");
                     }
+                }
+            }
+            // Forward exact decoded crop dimensions to AspectRatioFrameLayout (needed when VideoSink/SdrOutput is active).
+            if (mediaFormat != null) {
+                int mw = 0, mh = 0;
+                try {
+                    if (mediaFormat.containsKey("crop-right") && mediaFormat.containsKey("crop-left")
+                            && mediaFormat.containsKey("crop-bottom") && mediaFormat.containsKey("crop-top")) {
+                        mw = mediaFormat.getInteger("crop-right") - mediaFormat.getInteger("crop-left") + 1;
+                        mh = mediaFormat.getInteger("crop-bottom") - mediaFormat.getInteger("crop-top") + 1;
+                    } else if (mediaFormat.containsKey(android.media.MediaFormat.KEY_WIDTH)
+                            && mediaFormat.containsKey(android.media.MediaFormat.KEY_HEIGHT)) {
+                        mw = mediaFormat.getInteger(android.media.MediaFormat.KEY_WIDTH);
+                        mh = mediaFormat.getInteger(android.media.MediaFormat.KEY_HEIGHT);
+                    }
+                } catch (Throwable ignored) {}
+                if (mw <= 0 || mh <= 0) {
+                    mw = format != null ? format.width : 0;
+                    mh = format != null ? format.height : 0;
+                }
+                if (mw > 0 && mh > 0) {
+                    updateVideoAspect(mw, mh,
+                        format != null ? format.pixelWidthHeightRatio : 1f,
+                        format != null ? format.rotationDegrees : 0);
                 }
             }
             // The graph registers its input separately from decoder configuration.
@@ -1005,6 +1105,9 @@ final class Player {
                     VodTrace.log("SDR", "decision=" + (e.convert ? "convert" : "native")
                         + " reason=" + e.reason + " csdCount=" + format.initializationData.size());
                 }
+                if (format != null && format.width > 0 && format.height > 0) {
+                    updateVideoAspect(format.width, format.height, format.pixelWidthHeightRatio, format.rotationDegrees);
+                }
                 selectBufferSize(format);
                 applySurfaceAfr();
                 pipChanged.run();
@@ -1012,14 +1115,13 @@ final class Player {
             }
             @Override public void onVideoSizeChanged(EventTime eventTime, androidx.media3.common.VideoSize videoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    lastKnownW = videoSize.width;
-                    lastKnownH = videoSize.height;
-                    pipChanged.run();
+                    updateVideoAspect(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio, 0);
                 }
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoSize " + videoSize.width + "x" + videoSize.height + " ratio=" + String.format(java.util.Locale.US, "%.3f", videoSize.pixelWidthHeightRatio));
             }
             @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
                 sdrFirstFrame = true;
+                applyContentAspectRatio();
                 pipChanged.run();
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms first_frame vdec=" + activeVideoDecoder + (sdrRequested ? " output=" + sdrStatus() : "") + " display=" + displayBrief());
             }
@@ -1032,6 +1134,7 @@ final class Player {
             }
         });
         view.setPlayer(exo);
+        applyContentAspectRatio();
         exo.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onEvents(androidx.media3.common.Player source, androidx.media3.common.Player.Events events) {
                 if (source == exo && events.containsAny(androidx.media3.common.Player.EVENT_IS_PLAYING_CHANGED,
@@ -1052,6 +1155,7 @@ final class Player {
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
                     readTracks();
                     applySurfaceAfr();
+                    applyContentAspectRatio();
                     pipChanged.run();
                     if (!prepared) {
                         prepared = true;
@@ -1410,6 +1514,7 @@ final class Player {
             nextOutputTrace = Long.MAX_VALUE;
             sdrFirstFrame = false;
             sdrOutput = null;
+            lastVideoAspect = 0f;
             ensure();
             vadReset();
             forcePcmDecode = false;
@@ -1450,6 +1555,7 @@ final class Player {
         ui.post(() -> {
             if (wantPlay || prepared) traceOutput("close");
             wantPlay = false; url = null; prepared = false;
+            lastVideoAspect = 0f;
             vadReset();
             resetSurfaceAfr();
             resetBufferSize();
@@ -1492,6 +1598,7 @@ final class Player {
         if (pipMode || full) {
             view.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER));
+            applyContentAspectRatio();
             return;
         }
         if (web == null) return;
@@ -1501,17 +1608,17 @@ final class Player {
         p.leftMargin = web.getLeft() + Math.round((float) lastRect[0] * sx);
         p.topMargin = web.getTop() + Math.round((float) lastRect[1] * sy);
         view.setLayoutParams(p);
+        applyContentAspectRatio();
     }
     void method(String m) {
         // RESIZE_MODE_ZOOM keeps the SurfaceView at the video's aspect ratio scaled to cover
         // the display, so Media3's FinalShaderProgramWrapper (which applies LAYOUT_SCALE_TO_FIT
         // to the output surface in experimental SDR mode) fills the screen with no black bars.
         ui.post(() -> {
-            if (view != null) {
-                view.setResizeMode(m != null && m.contains("FULL_SCREEN")
-                    ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    : AspectRatioFrameLayout.RESIZE_MODE_FIT);
-            }
+            currentResizeMode = m != null && m.contains("FULL_SCREEN")
+                ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                : AspectRatioFrameLayout.RESIZE_MODE_FIT;
+            applyContentAspectRatio();
         });
     }
     private DefaultHttpDataSource.Factory http;

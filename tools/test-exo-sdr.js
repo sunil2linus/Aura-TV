@@ -179,4 +179,11 @@ console.log("ExoPlayer defaults, Live TV, legacy preferences, capability and one
     const playerJava = fs.readFileSync(__dirname + "/../android/app/src/main/java/com/knikt/apltv/Player.java", "utf8");
     assert.match(sdrOutput, /void selectPath\(\)[\s\S]*?rgb = true;/, "SdrOutput always uses RgbToneMap for tone controls");
     assert.match(playerJava, /void method\(String m\)[\s\S]*?AspectRatioFrameLayout\.RESIZE_MODE_ZOOM[\s\S]*?AspectRatioFrameLayout\.RESIZE_MODE_FIT/, "Player.method uses RESIZE_MODE_ZOOM for Fill");
+    // Media3 1.5.1 suppresses onVideoSizeChanged when VideoSink/SdrOutput is attached, so Player must push
+    // decoded/input aspect ratios directly to AspectRatioFrameLayout and re-apply on resize/config changes.
+    assert.match(playerJava, /private AspectRatioFrameLayout contentFrame\(\)[\s\S]*?instanceof AspectRatioFrameLayout/, "Player locates AspectRatioFrameLayout without R.id dependency");
+    assert.match(playerJava, /private void applyContentAspectRatio\(\)[\s\S]*?cf\.setAspectRatio\(lastVideoAspect\);[\s\S]*?cf\.setResizeMode\(currentResizeMode\);/, "Player forwards aspect ratio and resize mode directly to AspectRatioFrameLayout");
+    assert.match(playerJava, /onOutputFormatChanged\(Format format, android\.media\.MediaFormat mediaFormat\)[\s\S]*?updateVideoAspect\(/, "Player forwards decoded crop dimensions from onOutputFormatChanged");
+    assert.match(playerJava, /onVideoInputFormatChanged\([^)]*\)[\s\S]*?updateVideoAspect\(/, "Player arms video aspect ratio from onVideoInputFormatChanged");
+    assert.match(playerJava, /void onConfigChanged\(\)[\s\S]*?placeView\(\);[\s\S]*?applyContentAspectRatio\(\);/, "Player re-applies aspect ratio after orientation/fullscreen changes");
 }

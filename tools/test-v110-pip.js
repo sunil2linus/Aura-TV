@@ -96,4 +96,15 @@ assert.match(player, /if \(pipMode\) wantPlay = false;/, "Dismissing PiP clears 
 assert.match(mainAct, /0\.45[\s\S]*2\.35|2\.35[\s\S]*0\.45/, "MainActivity clamps CinemaScope aspect ratio inside Android PiP bounds");
 assert.match(mainAct, /setSeamlessResizeEnabled\([^)]*!player\.isSdrActive\(\)\)/, "MainActivity disables seamless resize while SDR SurfaceView is active");
 
+// Portrait browsing must never retain stale landscape fullscreen camera-cutout insets after exiting video.
+assert.match(mainAct, /private void captureInsets\(WindowInsets wi\)[\s\S]*?if \(wi != null && isMobileMode\(\) && videoFullscreen\)/, "captureInsets only records cutout insets while mobile fullscreen video is active");
+assert.match(mainAct, /private String insetsJson\(\)[\s\S]*?if \(!isMobileMode\(\) \|\| !videoFullscreen\) return "null";/, "insetsJson returns null outside mobile fullscreen video");
+assert.match(mainAct, /private void fitWebView\(\)[\s\S]*?refreshInsetsNow\(\);/, "fitWebView refreshes insets synchronously before notifying JS viewport");
+assert.match(mainAct, /public void setFullscreen\(boolean on\)[\s\S]*?if \(!on\) \{ insetT = 0; insetB = 0; insetL = 0; insetR = 0; \}[\s\S]*?rootView\.requestApplyInsets\(\)/, "setFullscreen(false) clears stale insets and re-applies root insets");
+assert.match(mainAct, /onConfigurationChanged\(Configuration newConfig\)[\s\S]*?player\.onConfigChanged\(\)/, "onConfigurationChanged triggers player aspect/layout update");
+
+const touchSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "touch.js"), "utf8");
+assert.match(touchSrc, /if \(ins && !TV\.IOS && !body\.classList\.contains\("is-fullscreen"\)\) ins = null;/, "touch.js drops stale non-fullscreen Android insets");
+assert.match(osdSrc, /document\.body\.classList\.remove\("is-fullscreen"\);[\s\S]*?--sal",\s*"0px"/, "osd.js clears safe-area inset vars immediately on fullscreen exit");
+
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

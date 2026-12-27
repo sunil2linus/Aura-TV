@@ -1549,6 +1549,9 @@
             }
         }
         var ins = insets && typeof insets === "object" ? insets : null;
+        // On Android non-fullscreen views, DecorView already fits system bars and display cutouts;
+        // never let a stale landscape fullscreen cutout inset bleed into portrait browsing.
+        if (ins && !TV.IOS && !body.classList.contains("is-fullscreen")) ins = null;
         if (html.style && html.style.setProperty) {
             // Keep the virtual aspect ratio when the minimum tablet/foldable width wins.
             if (isMobLand && sw > 0) h = Math.round(w * sh / sw);
@@ -1604,7 +1607,8 @@
         }
         // The layout's size changed (a rotation, split screen): a glide in progress stops, and each screen that keeps
         // measured sizes (such as See All's line step) measures again once the new layout is drawn
-        var lk = w + "x" + h + (isPort ? "p" : "");
+        var insKey = ins ? ((+ins.t || 0) + "," + (+ins.b || 0) + "," + (+ins.l || 0) + "," + (+ins.r || 0)) : "";
+        var lk = w + "x" + h + (isPort ? "p" : "") + "|" + insKey;
         if (layoutKey && lk !== layoutKey) {
             stopInertia(); setMoving(false);
             var fire = function () {

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.129",
+ "version": "1.5.0.130",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.129: Fix VOD PiP, mobile touch/safe-area/search/sub-sync, iOS background helper & KSAVPlayer fallback, security hardening, IDB OTA + SHA-256, and Trakt/MDBList/Versions fixes",
+ "notes": "Aura TV 1.5.0.130: Fix Experimental ExoPlayer picture size (Fit/Fill) on direct open/resume and clear landscape cutout left padding when exiting video to portrait",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,15 +12,14 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.129",
+   "package": "1.5.0.130",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
    "package": "1.5.0.129",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
-   "off": true
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
   }
  },
  "scripts": [
@@ -127,12 +126,12 @@
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "7a9440270cda9a6926e3e052316bb812b72788490e02cad60da79b4e519342af",
+  "js/osd.js": "ea33d4a4d8ced429042bc20291b9fe5cfb503096004b92097354e8832e8a745e",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "bcd11e12ab9fd43aabd6f3260308293c0aa9ee3d2a8571ec1b23bd2fa4736bde",
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
-  "js/touch.js": "30555c9852d4cf6482e03c59e73855440b25419cab606b366cbdd5781bc87fd0",
+  "js/touch.js": "a9978403012981bbdaa4fc9c2e41531df2662b03aea9048b114ae512eef68f7f",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
   "css/tv.css": "6f8ab25701fe4904f2219e45040e475901a8ed35e17c0722a0478e935be68d9f",
   "css/tv2.css": "3721512e6b5ae045a55541bc5570dfb4f2fa9ce911ca355c2b24fa5f3cdfe747"

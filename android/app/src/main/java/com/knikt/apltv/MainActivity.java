@@ -126,6 +126,7 @@ public class MainActivity extends Activity {
         takeRequest(getIntent());
         applyKeepScreenOn();
         FrameLayout root = new FrameLayout(this);
+        this.rootView = root;
         root.setBackgroundColor(Color.BLACK);
         // Aura TV: stage fills the entire display edge-to-edge (including across phone front camera cutouts)
         // so video plays full-screen; the 1920x1080 WebView UI fits cleanly centered inside stage.
@@ -180,36 +181,63 @@ public class MainActivity extends Activity {
     }
 
     private void captureInsets(WindowInsets wi) {
-        if (wi == null) return;
         int t = 0, b = 0, l = 0, r = 0;
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets cut = wi.getInsets(WindowInsets.Type.displayCutout());
-                android.graphics.Insets bars = videoFullscreen
-                    ? wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
-                    : wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                t = Math.max(cut.top, bars.top);
-                b = Math.max(cut.bottom, bars.bottom);
-                l = Math.max(cut.left, bars.left);
-                r = Math.max(cut.right, bars.right);
-            } else if (Build.VERSION.SDK_INT >= 28) {
-                android.view.DisplayCutout dc = wi.getDisplayCutout();
-                if (dc != null) {
-                    t = dc.getSafeInsetTop();
-                    b = dc.getSafeInsetBottom();
-                    l = dc.getSafeInsetLeft();
-                    r = dc.getSafeInsetRight();
+        // When !videoFullscreen, applyFullscreen() sets setDecorFitsSystemWindows(true) and
+        // LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT (targetSdk 34), so DecorView already insets root
+        // outside status/navigation bars and cutouts. Only forward cutout insets while fullscreen
+        // edge-to-edge video is active so landscape cutouts never leak into portrait browsing.
+        if (wi != null && isMobileMode() && videoFullscreen) {
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets cut = wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+                    t = cut.top;
+                    b = cut.bottom;
+                    l = cut.left;
+                    r = cut.right;
+                } else if (Build.VERSION.SDK_INT >= 28) {
+                    android.view.DisplayCutout dc = wi.getDisplayCutout();
+                    if (dc != null) {
+                        t = dc.getSafeInsetTop();
+                        b = dc.getSafeInsetBottom();
+                        l = dc.getSafeInsetLeft();
+                        r = dc.getSafeInsetRight();
+                    }
                 }
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+        }
         if (t != insetT || b != insetB || l != insetL || r != insetR) {
             insetT = t; insetB = b; insetL = l; insetR = r;
             if (stage != null) stage.post(this::fitWebView);
         }
     }
 
+    private void refreshInsetsNow() {
+        if (!isMobileMode() || !videoFullscreen) {
+            insetT = 0; insetB = 0; insetL = 0; insetR = 0;
+            return;
+        }
+        try {
+            View anchor = rootView != null ? rootView : (getWindow() != null ? getWindow().getDecorView() : null);
+            WindowInsets wi = anchor != null ? anchor.getRootWindowInsets() : null;
+            if (wi != null) {
+                int t = 0, b = 0, l = 0, r = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets cut = wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+                    t = cut.top; b = cut.bottom; l = cut.left; r = cut.right;
+                } else if (Build.VERSION.SDK_INT >= 28) {
+                    android.view.DisplayCutout dc = wi.getDisplayCutout();
+                    if (dc != null) {
+                        t = dc.getSafeInsetTop(); b = dc.getSafeInsetBottom();
+                        l = dc.getSafeInsetLeft(); r = dc.getSafeInsetRight();
+                    }
+                }
+                insetT = t; insetB = b; insetL = l; insetR = r;
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private String insetsJson() {
-        if (!isMobileMode()) return "null";
+        if (!isMobileMode() || !videoFullscreen) return "null";
         if (insetT == 0 && insetB == 0 && insetL == 0 && insetR == 0) return "null";
         return "{\"t\":" + insetT + ",\"b\":" + insetB + ",\"l\":" + insetL + ",\"r\":" + insetR + "}";
     }
@@ -252,7 +280,12 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         applyFullscreen();
-        if (stage != null) stage.post(() -> { fitWebView(); updateAutoPip(); });
+        if (rootView != null) rootView.requestApplyInsets();
+        if (stage != null) stage.post(() -> {
+            fitWebView();
+            if (player != null) player.onConfigChanged();
+            updateAutoPip();
+        });
     }
 
     /* The side menu's swipe (js/touch.js): a band at the left edge where Android leaves the touch to the page and draws
@@ -274,6 +307,7 @@ public class MainActivity extends Activity {
 
     private void fitWebView() {
         if (stage == null || web == null) return;
+        refreshInsetsNow();
         fitLeftEdge();
         int sw = stage.getWidth(), sh = stage.getHeight();
         if (sw <= 0 || sh <= 0) return;
@@ -421,6 +455,9 @@ public class MainActivity extends Activity {
                     getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
                 }
             }
+            if (!wantFs) {
+                insetT = 0; insetB = 0; insetL = 0; insetR = 0;
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -434,6 +471,7 @@ public class MainActivity extends Activity {
     }
 
     private static final String PAGE = "file:///android_asset/app/index.html";
+    private FrameLayout rootView;
     private FrameLayout stage;
     private View videoDimmer;
     private volatile float windowBrightness = -1f;
@@ -966,11 +1004,17 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void setFullscreen(boolean on) {
             videoFullscreen = on;
+            if (!on) { insetT = 0; insetB = 0; insetL = 0; insetR = 0; }
             runOnUiThread(() -> {
                 applyFullscreen();
+                if (rootView != null) rootView.requestApplyInsets();
                 if (stage != null) {
                     stage.requestApplyInsets();
-                    stage.post(() -> { fitWebView(); updateAutoPip(); });
+                    stage.post(() -> {
+                        fitWebView();
+                        if (player != null) player.onConfigChanged();
+                        updateAutoPip();
+                    });
                 }
             });
         }
