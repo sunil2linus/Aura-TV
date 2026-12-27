@@ -115,6 +115,7 @@ body.is-preview { cursor: default; }
 .has-video:not(.in-live):not(.in-guide) .views, .has-video .top { opacity: 0; pointer-events: none; }
 .in-live.has-video .views, .in-guide.has-video .views { opacity: 1; }
 .in-live.has-video .top, .in-guide.has-video .top { opacity: 1; }
+.is-fullscreen .bg { opacity: 0 !important; visibility: hidden !important; transition: none !important; }
 .is-fullscreen .views, .is-fullscreen .top, .is-fullscreen .detail { opacity: 0 !important; }
 
 .empty { position: absolute; left: 0; right: 0; top: 380px; text-align: center; }

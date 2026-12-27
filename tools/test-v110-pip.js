@@ -107,4 +107,7 @@ const touchSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "touch.
 assert.match(touchSrc, /if \(ins && !TV\.IOS && !body\.classList\.contains\("is-fullscreen"\)\) ins = null;/, "touch.js drops stale non-fullscreen Android insets");
 assert.match(osdSrc, /document\.body\.classList\.remove\("is-fullscreen"\);[\s\S]*?--sal",\s*"0px"/, "osd.js clears safe-area inset vars immediately on fullscreen exit");
 
+const tvCss = fs.readFileSync(path.join(__dirname, "..", "app", "css", "tv.css"), "utf8");
+assert.match(tvCss, /\.is-fullscreen\s+\.bg\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden\s*!important;[^}]*transition:\s*none\s*!important;/, "tv.css hides #bg immediately on fullscreen playback so Home hero poster never flashes during stream resolution");
+
 console.log("ALL v110 MOBILE PIP CHECKS PASS");
