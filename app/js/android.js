@@ -42,6 +42,17 @@
                 if (state !== "NONE") state = "PAUSED";
                 break;
             case "focussuppressed": focusSuppressed = !!a; break;
+            case "remotestate":
+                if (a === "pause" && state !== "NONE") {
+                    state = "PAUSED";
+                    if (global.TV && TV.osd && TV.osd.isOpen && TV.osd.isOpen()) {
+                        try { if (TV.traktSync && TV.osd.activeVod && TV.osd.activeVod() && TV.osd.activeVod()._traktSession) TV.traktSync.onPause(TV.osd.activeVod()._traktSession, TV.player.position(), TV.player.duration()); } catch (e) {}
+                    }
+                } else if (a === "play" && state !== "NONE") {
+                    state = "PLAYING";
+                    if (global.TV && TV.osd && TV.osd._onRestore) TV.osd._onRestore();
+                }
+                break;
             case "buffering": call(a ? "onbufferingstart" : "onbufferingcomplete"); break;
             case "time": call("oncurrentplaytime", a); break;
             case "ended": call("onstreamcompleted"); break;

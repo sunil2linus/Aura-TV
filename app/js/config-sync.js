@@ -58,8 +58,8 @@
         if (src.url) o.url = stripUrlCreds(src.url);
         if (src.portal) o.portal = stripUrlCreds(src.portal);
         if (src.user) o.user = String(src.user);
-        // Never export passwords, tokens, MACs, or API secrets by default
-        o.needsCredentials = !!(src.pass || src.token || (src.url && /[?&](pass|password|token|key)=/i.test(src.url)));
+        // Never export passwords, tokens, MACs, auth keys, or API secrets by default
+        o.needsCredentials = !!(src.pass || src.token || src.authKey || src.mac || (src.url && /[?&](pass|password|token|key)=/i.test(src.url)));
         return o;
     }
 
@@ -88,10 +88,12 @@
         };
     }
 
-    function deriveKey(c, passphrase, salt) {
+    function deriveKey(c, passphrase, salt, iter) {
+        var rounds = parseInt(iter, 10);
+        if (!isFinite(rounds) || rounds < 10000 || rounds > 1000000) rounds = KDF_ITER;
         return c.subtle.importKey("raw", utf8Enc(passphrase), { name: "PBKDF2" }, false, ["deriveKey"]).then(function (baseKey) {
             return c.subtle.deriveKey(
-                { name: "PBKDF2", salt: salt, iterations: KDF_ITER, hash: "SHA-256" },
+                { name: "PBKDF2", salt: salt, iterations: rounds, hash: "SHA-256" },
                 baseKey,
                 { name: "AES-GCM", length: 256 },
                 false,
@@ -109,10 +111,12 @@
         var salt = new Uint8Array(16), iv = new Uint8Array(12);
         c.getRandomValues(salt);
         c.getRandomValues(iv);
-        return deriveKey(c, pass, salt).then(function (key) {
-            return c.subtle.encrypt({ name: "AES-GCM", iv: iv }, key, utf8Enc(JSON.stringify(payload)));
+        var aad = utf8Enc(ENC_FORMAT + "|" + KDF_ITER);
+        return deriveKey(c, pass, salt, KDF_ITER).then(function (key) {
+            return c.subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: aad }, key, utf8Enc(JSON.stringify(payload)));
         }).then(function (ct) {
             return JSON.stringify({
+                v: 2,
                 format: ENC_FORMAT,
                 kdf: "PBKDF2-SHA256",
                 iter: KDF_ITER,
@@ -131,9 +135,13 @@
         }
         var c = cryptoSubtle();
         if (!c) return Promise.reject(new Error("Web Crypto is not available"));
+        var iter = parseInt(env.iter, 10);
+        if (!isFinite(iter) || iter < 10000 || iter > 1000000) iter = KDF_ITER;
         var salt = fromB64(env.salt), iv = fromB64(env.iv), ct = fromB64(env.ct);
-        return deriveKey(c, String(passphrase || ""), salt).then(function (key) {
-            return c.subtle.decrypt({ name: "AES-GCM", iv: iv }, key, ct);
+        var alg = { name: "AES-GCM", iv: iv };
+        if (env.v >= 2) alg.additionalData = utf8Enc(ENC_FORMAT + "|" + iter);
+        return deriveKey(c, String(passphrase || ""), salt, iter).then(function (key) {
+            return c.subtle.decrypt(alg, key, ct);
         }).then(function (plain) {
             var snap = JSON.parse(utf8Dec(plain));
             if (!snap || snap.format !== FORMAT || !Array.isArray(snap.sources) || !Array.isArray(snap.profiles)) {
@@ -214,6 +222,7 @@
                 if (hcSaved === false || hcSaved === null) throw new Error("Failed to save home configuration");
                 dirty.home = true;
             }
+            if (TV.data && typeof TV.data.rebuild === "function") { try { TV.data.rebuild(); } catch (eRb) {} }
             return { ok: true, reversible: true };
         } catch (e) {
             var rolled = rollbackLastImport();
@@ -248,7 +257,10 @@
                 else d.home = false;
             } catch (e) { ok = false; }
         }
-        if (ok) lastBackup = null; // Keep recoverable snapshot if rollback itself failed
+        if (ok) {
+            lastBackup = null; // Keep recoverable snapshot if rollback itself failed
+            if (TV.data && typeof TV.data.rebuild === "function") { try { TV.data.rebuild(); } catch (eRb) {} }
+        }
         return ok;
     }
 

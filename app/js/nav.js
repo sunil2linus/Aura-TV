@@ -19,6 +19,7 @@
         RETURN: 10009, ESC: 27, BACKSPACE: 8, EXIT: 10182,
         PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, FF: 417, RW: 412, PREV: 10232, NEXT: 10233,
         CH_UP: 427, CH_DOWN: 428, PREV_CH: 10190, CH_LIST: 10073, GUIDE: 458, INFO: 457,
+        MENU: 18, CAPTIONS: 10221, SEARCH: 84,
         RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
         DONE: 65376, CANCEL: 65385, PAGE_UP: 33, PAGE_DOWN: 34
     };
@@ -219,7 +220,7 @@
 
     /* ---------- OK held ---------- */
     var LONG_MS = 600, GAP_MS = 45;
-    var seenKeyUp = false, swallowEnter = 0, hold = null;
+    var seenKeyUp = !!TV.ANDROID, swallowEnter = 0, hold = null;
 
     /* The focused item shrinks a little the moment OK goes down: the answer is seen at once */
     function pressed() {
@@ -369,7 +370,9 @@
             return TV.wokeAt ? Math.max(0, TV.wokeAt + 5000 - now) : 0;
         };
         document.addEventListener("visibilitychange", TV.wakeDelay);
-        setInterval(TV.wakeDelay, 15000);
+        if (!global.APLAndroid || !global.APLAndroid.isTv || global.APLAndroid.isTv()) {
+            setInterval(TV.wakeDelay, 15000);
+        }
     }
 
     /* ---------- geometric focus (small sets) ---------- */

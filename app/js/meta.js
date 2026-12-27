@@ -294,7 +294,7 @@
                     });
                 }).then(function (r) {
                     if (!r) { var none = { none: true, at: Date.now(), dub: 2 }; TV.idb.set("meta:" + key, none); return none; }
-                    return details(kind, r.id).then(function (m) { if (m) { m.lang = TV.lang; if (lh && m.olang && m.olang !== lh.code) m.dub = 1; } TV.idb.set("meta:" + key, m); return m; });
+                    return details(kind, r.id).then(function (m) { if (m) { m.lang = TV.lang; if (lh && m.olang && m.olang !== lh.code) m.dub = 1; } TV.idb.set("meta:" + key, m); maybePruneCaches(); return m; });
                 });
             }
             if (tmdbId) {
@@ -302,7 +302,7 @@
                     // Xtream servers often attach the wrong language's TMDB ID (e.g. Tamil Bigg Boss on a Star MAA Telugu show):
                     // verify original_language against the title/channel hint and fall back to language-aware search on mismatch
                     if (m && lh && m.olang && m.olang !== lh.code) return bySearch(m);
-                    if (m) { m.lang = TV.lang; TV.idb.set("meta:" + key, m); }
+                    if (m) { m.lang = TV.lang; TV.idb.set("meta:" + key, m); maybePruneCaches(); }
                     return m;
                 }, function () { return bySearch(); });
             }
@@ -1022,7 +1022,8 @@
         return (mdb && mdb.rt > 0) ? { score: mdb.rt, kind: mdb.rtKind || "critic" } : null;
     }
     /* Combined rating (0-10) for Top Rated sorting: average of IMDb and Rotten Tomatoes (normalized /10) when both
-       are available, falling back to whichever is available, then TMDB/provider vote as last resort. */
+       are available, falling back to whichever is available, then TMDB/provider vote as last resort (Bayesian damped
+       when vote count is known and sparse so a 1-vote 10.0 never outranks real hits). */
     function combinedScore(item, m) {
         var imdb = knownImdb(item, m);
         var rt = knownRt(item, m);
@@ -1031,7 +1032,23 @@
         if (imdb > 0) return imdb;
         if (rt10 > 0) return rt10;
         var km = m || (item ? known(item) : null);
-        return (item && +(item.wVote || item.rating)) || (km && +km.tmdb) || 0;
+        var raw = (item && +(item.wVote || item.rating)) || (km && +km.tmdb) || 0;
+        if (!(raw > 0)) return 0;
+        var votes = (item && item._ref && +item._ref.n) || (km && +km.votes) || 0;
+        if (votes > 0 && votes < 200) return (raw * votes + 6.5 * 50) / (votes + 50);
+        return raw;
+    }
+
+    // Bounded LRU pruning for meta/season/person IDB caches (at most once per day, triggered lazily on cache write)
+    var pruneRan = false;
+    function maybePruneCaches() {
+        if (pruneRan || !TV.idb || !TV.idb.pruneOld || !TV.load || !TV.save) return;
+        pruneRan = true;
+        var last = +TV.load("metaPruneAt", 0) || 0;
+        if (Date.now() - last < 24 * 3600 * 1000) return;
+        TV.save("metaPruneAt", Date.now());
+        TV.idb.pruneOld("meta:", 2000).then(function () { return TV.idb.pruneOld("season:", 500); })
+            .then(function () { return TV.idb.pruneOld("person2:", 500); }).catch(function () {});
     }
 
     function setKey(k) {

@@ -48,4 +48,8 @@ public final class HdrEvidenceChecks {
         expect(ToneSettings.parse("fixed,95,-3").white==90 && ToneSettings.parse("fixed,95,-3").shadows==0, "clamp");
         expect(ToneSettings.parse("oops")==ToneSettings.DEFAULT, "default");
     }
+    public static void main(String[] args) {
+        run();
+        System.out.println("HdrEvidenceChecks passed");
+    }
 }

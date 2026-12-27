@@ -26,6 +26,8 @@ public final class CatalogService extends Service {
     private static final int NOTE_ID = 4711;
     private static final long MAX_MS = 30 * 60 * 1000L;
     static volatile boolean running = false;
+    private static volatile boolean startPending = false;
+    private static volatile boolean stopRequested = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable cap = () -> {
@@ -34,12 +36,26 @@ public final class CatalogService extends Service {
     };
     private PowerManager.WakeLock wake;
 
+    private static boolean isPowerSave(Context ctx) {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isPowerSaveMode();
+        } catch (Throwable ignored) { return false; }
+    }
+
     static void start(Context ctx, int left, String title, String text) {
+        if (isPowerSave(ctx)) {
+            VodTrace.log("CATALOG", "skip start (battery saver)");
+            return;
+        }
+        stopRequested = false;
+        startPending = true;
         Intent i = new Intent(ctx, CatalogService.class).putExtra("left", left).putExtra("title", title).putExtra("text", text);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
         } catch (Throwable t) {
+            startPending = false;
             // ForegroundServiceStartNotAllowedException (app already in the background): the scan waits for the next open
             VodTrace.log("CATALOG", "start refused " + t.getClass().getSimpleName());
         }
@@ -55,7 +71,9 @@ public final class CatalogService extends Service {
     }
 
     static void stop(Context ctx) {
-        if (!running) return;
+        stopRequested = true;
+        if (!running && !startPending) return;
+        startPending = false;
         try {
             ctx.stopService(new Intent(ctx, CatalogService.class));
         } catch (Throwable ignored) {
@@ -67,7 +85,7 @@ public final class CatalogService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
-                NotificationChannel ch = new NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW);
+                NotificationChannel ch = new NotificationChannel(CHANNEL, "Catalog Sync", NotificationManager.IMPORTANCE_LOW);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
@@ -100,7 +118,13 @@ public final class CatalogService extends Service {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(NOTE_ID, n);
         } catch (Throwable t) {
+            startPending = false;
             VodTrace.log("CATALOG", "startForeground refused " + t.getClass().getSimpleName());
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startPending = false;
+        if (stopRequested || isPowerSave(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -129,8 +153,16 @@ public final class CatalogService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        VodTrace.log("CATALOG", "stop task_removed");
+        stopRequested = true;
+        stopSelf();
+    }
+
+    @Override
     public void onDestroy() {
         running = false;
+        startPending = false;
         handler.removeCallbacks(cap);
         try {
             if (wake != null && wake.isHeld()) wake.release();

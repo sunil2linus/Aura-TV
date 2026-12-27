@@ -47,8 +47,22 @@ public class ShelfProvider extends ContentProvider {
     @Override public int delete(Uri uri, String s, String[] a) { return 0; }
     @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
 
+    private static volatile Boolean launcherInstalled = null;
+    private static boolean hasLauncher(Context ctx) {
+        Boolean cached = launcherInstalled;
+        if (cached != null) return cached;
+        boolean ok = false;
+        try {
+            ctx.getPackageManager().getPackageInfo(LAUNCHER, 0);
+            ok = true;
+        } catch (Throwable ignored) {}
+        launcherInstalled = ok;
+        return ok;
+    }
+
     /* Written by APL TV's page; read only here */
     static void write(Context ctx, String json) {
+        if (ctx == null || !hasLauncher(ctx)) return;
         if (json == null || json.length() > MAX || !json.startsWith("{")) return;
         File f = new File(ctx.getFilesDir(), FILE), tmp = new File(ctx.getFilesDir(), FILE + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {

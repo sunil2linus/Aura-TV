@@ -18,6 +18,7 @@
     var activeReqs = 0;
     var rowState = Object.create(null); // rowId -> { pages, items, seen, page, pageCount, itemCount, lastUpdated, updatedAt, offline, error }
     var lruCache = null; // lazy-loaded array of keys (oldest first)
+    var lruPromise = null;
     var catalogIndex = null;
     var catalogRef = null;
 
@@ -479,8 +480,15 @@
             var done = Promise.resolve();
             if (mode === "both") {
                 var movies = [], shows = [], ids = myListIds();
+                var cat = TV.data && TV.data.catalog ? TV.data.catalog() : null;
+                function lookupById(id) {
+                    if (TV.data && typeof TV.data.byId === "function") return TV.data.byId(id);
+                    if (!cat) return null;
+                    return (cat.movies && cat.movies.byId && cat.movies.byId[id]) ||
+                           (cat.series && cat.series.byId && cat.series.byId[id]) || null;
+                }
                 for (i = 0; i < ids.length; i++) {
-                    var it = TV.data && TV.data.byId ? TV.data.byId(ids[i]) : null;
+                    var it = lookupById(ids[i]);
                     if (!it || (!it.tmdb && !it.imdb)) continue;
                     var o = { ids: {} };
                     if (it.tmdb) o.ids.tmdb = parseInt(it.tmdb, 10);
@@ -509,11 +517,14 @@
 
     function loadLru() {
         if (lruCache !== null) return Promise.resolve(lruCache);
+        if (lruPromise) return lruPromise;
         if (!TV.idb || !TV.idb.get) { lruCache = []; return Promise.resolve(lruCache); }
-        return TV.idb.get(LRU_KEY).then(function (v) {
+        lruPromise = TV.idb.get(LRU_KEY).then(function (v) {
             lruCache = Array.isArray(v) ? v.slice() : [];
+            lruPromise = null;
             return lruCache;
-        }, function () { lruCache = []; return lruCache; });
+        }, function () { lruCache = []; lruPromise = null; return lruCache; });
+        return lruPromise;
     }
 
     function touchLru(key) {
@@ -610,6 +621,24 @@
                 };
             }
         }
+        if (typeof TV.stremio.knownHas === "function" && entry.tmdb) {
+            var kKind = kind === "series" ? "series" : "movies";
+            if (TV.stremio.knownHas(kKind, entry.tmdb) === true) {
+                var stUrl = TV.stremio.urlFor ? TV.stremio.urlFor(kind, entry.imdb || ("tmdb:" + entry.tmdb)) : "";
+                return {
+                    id: "stremio:" + (kind === "series" ? "s" : "m") + ":" + (entry.imdb || ("tmdb:" + entry.tmdb)),
+                    kind: kind,
+                    title: entry.title,
+                    name: entry.title,
+                    year: entry.year || "",
+                    tmdb: entry.tmdb,
+                    imdb: entry.imdb || "",
+                    url: stUrl,
+                    src: "stremio",
+                    stremio: true
+                };
+            }
+        }
         return null;
     }
 
@@ -665,6 +694,7 @@
     function isWatchedItem(it) {
         if (!it) return false;
         if (TV.data && typeof TV.data.isWatched === "function") return !!TV.data.isWatched(it);
+        if (TV.data && typeof TV.data.watched === "function") return !!TV.data.watched(it);
         var res = TV.load ? TV.load("resume", {}) : null;
         if (res && it.id && res[it.id] && res[it.id].done) return true;
         return false;

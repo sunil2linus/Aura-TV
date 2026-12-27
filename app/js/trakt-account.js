@@ -48,13 +48,27 @@
     }
     function rawGet(k) {
         try {
-            if (secureAvail()) return global.APLAndroid.secureGet(k) || "";
+            if (secureAvail()) {
+                var v = global.APLAndroid.secureGet(k) || "";
+                if (v) return v;
+                var leg = (global.localStorage && global.localStorage.getItem("aura.sec." + k)) || "";
+                if (leg) {
+                    global.APLAndroid.secureSet(k, leg);
+                    try { global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
+                    return leg;
+                }
+                return "";
+            }
             return (global.localStorage && global.localStorage.getItem("aura.sec." + k)) || "";
         } catch (e) { return ""; }
     }
     function rawSet(k, v) {
         try {
-            if (secureAvail()) { global.APLAndroid.secureSet(k, v || ""); return; }
+            if (secureAvail()) {
+                global.APLAndroid.secureSet(k, v || "");
+                try { if (global.localStorage) global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
+                return;
+            }
             if (!global.localStorage) return;
             if (v) global.localStorage.setItem("aura.sec." + k, v);
             else global.localStorage.removeItem("aura.sec." + k);
@@ -442,10 +456,39 @@
             }
         }
         function startPkce() {
-            var redirect = (global.APLAndroid && global.APLAndroid.traktRedirectUri) || "urn:ietf:wg:oauth:2.0:oob";
+            var A = global.APLAndroid;
+            var hasNativeAuth = !!(A && typeof A.traktAuthAsync === "function");
+            var redirect = (A && A.traktRedirectUri) || (hasNativeAuth ? "auratv://trakt/callback" : "urn:ietf:wg:oauth:2.0:oob");
             generatePkce().then(function (p) {
                 view.pkce = p; view.redirect = redirect;
-                try { global.open(pkceAuthUrl(p, redirect), "_blank"); } catch (e) {}
+                var authUrl = pkceAuthUrl(p, redirect);
+                if (hasNativeAuth) {
+                    var cbName = "__traktAuthCb_" + Date.now();
+                    global[cbName] = function (res) {
+                        try { delete global[cbName]; } catch (e0) {}
+                        if (!res || !res.ok || !res.url) {
+                            view = { phase: "error", message: (res && res.error) || "Sign-in cancelled" }; render();
+                            return;
+                        }
+                        var mCode = /[?&]code=([^&]+)/.exec(String(res.url));
+                        var mState = /[?&]state=([^&]+)/.exec(String(res.url));
+                        var gotCode = mCode ? decodeURIComponent(mCode[1]) : "";
+                        var gotState = mState ? decodeURIComponent(mState[1]) : "";
+                        if (!gotCode || (gotState && gotState !== p.state)) {
+                            view = { phase: "error", message: "Invalid Trakt callback" }; render();
+                            return;
+                        }
+                        exchangePkceCode(gotCode, redirect, p.code_verifier).then(function () {
+                            view = { phase: "connected" }; render();
+                        }, function (e) { view = { phase: "error", message: e.message }; render(); });
+                    };
+                    try { A.traktAuthAsync(authUrl, "auratv", cbName); return; } catch (e1) {}
+                }
+                if (A && typeof A.openLink === "function") {
+                    try { A.openLink(authUrl); } catch (e2) {}
+                } else {
+                    try { global.open(authUrl, "_blank"); } catch (e) {}
+                }
                 if (TV.prompt) {
                     TV.prompt({ title: "Paste Trakt authorization code", value: "", onDone: function (code) {
                         code = String(code || "").trim();

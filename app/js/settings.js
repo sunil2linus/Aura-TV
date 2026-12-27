@@ -2345,7 +2345,8 @@
             var e = el("div", "srow" + (r.danger ? " srow--danger" : "") + (r.action ? " srow--action" : ""));
             e.innerHTML = "<span class='srow__label'>" + (r.icon ? TV.icon(r.icon, 28) : "") + "<span>" + esc(r.label) + "</span></span>" +
                 (r.value !== undefined ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
-                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
+                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "") +
+                (r.desc ? "<div class='srow__sub'>" + esc(r.desc) + "</div>" : "");
             r._el = e;
             e._srowIdx = rows.length;
             e._srowRun = (function (rowObj) { return function () { pane = "right"; paintTwoPaneFocus(); if (rowObj.run) rowObj.run(rowObj); }; })(r);
@@ -2413,7 +2414,8 @@
             var e = el("div", "srow" + (r.danger ? " srow--danger" : "") + (r.action ? " srow--action" : ""));
             e.innerHTML = "<span class='srow__label'>" + (r.icon ? TV.icon(r.icon, 28) : "") + "<span>" + esc(r.label) + "</span></span>" +
                 (r.value !== undefined ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
-                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
+                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "") +
+                (r.desc ? "<div class='srow__sub'>" + esc(r.desc) + "</div>" : "");
             r._el = e;
             e._srowIdx = rows.length;
             e._srowRun = (function (rowObj) { return function () { if (rowObj.run) rowObj.run(rowObj); }; })(r);
@@ -2666,4 +2668,8 @@
         remote: function () { view.openPage("remote"); TV.shell.go("settings", true); },
         media: function (which) { view.openPage(which || "media"); TV.shell.go("settings", true); }
     };
+    TV.onLayout = TV.onLayout || [];
+    TV.onLayout.push(function () {
+        if (visible && pages.length) redraw();
+    });
 })(window);

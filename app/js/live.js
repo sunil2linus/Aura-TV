@@ -1361,4 +1361,12 @@
         syncRect: syncMobileVideoRect,
         refreshMobile: syncMobileRowsInPlace
     };
+    TV.onLayout = TV.onLayout || [];
+    TV.onLayout.push(function () {
+        if (!visible) return;
+        if (isMobile()) {
+            syncMobileVideoRect();
+            updateMobileStage(playing);
+        }
+    });
 })(window);

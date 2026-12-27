@@ -250,10 +250,12 @@ final class Player {
        pass 1ch/2ch (mono/stereo) and any unsupported PCM format straight through instead of throwing ConfigurationException */
     private static final class SafeStereoDownmixer implements androidx.media3.common.audio.AudioProcessor {
         private final android.content.Context ctx;
+        private final boolean forceDownmix;
         private final androidx.media3.common.audio.ChannelMixingAudioProcessor inner = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
         private boolean active = false;
-        SafeStereoDownmixer(android.content.Context ctx) {
+        SafeStereoDownmixer(android.content.Context ctx, boolean forceDownmix) {
             this.ctx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            this.forceDownmix = forceDownmix;
             inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(3, 2, new float[] {
                 0.6f, 0f,  0f, 0.6f,  0.42f, 0.42f
             }));
@@ -274,7 +276,7 @@ final class Player {
             }));
         }
         @Override public AudioFormat configure(AudioFormat inputAudioFormat) {
-            if (!AudioRouter.getCached(ctx).isHeadphones || inputAudioFormat.channelCount <= 2) {
+            if ((!forceDownmix && !AudioRouter.getCached(ctx).isHeadphones) || inputAudioFormat.channelCount <= 2) {
                 active = false;
                 return AudioFormat.NOT_SET;
             }
@@ -790,11 +792,13 @@ final class Player {
         }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
+            AudioRouter.Profile prof = AudioRouter.getCached(ctx);
+            boolean needStereoDownmix = prof.isHeadphones || (forcePcmDecode && prof.maxChannels <= 2);
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
-            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = AudioRouter.getCached(ctx).isHeadphones
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = needStereoDownmix
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx) })
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx, forcePcmDecode && prof.maxChannels <= 2) })
                 : new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c);
             androidx.media3.exoplayer.audio.AudioSink sink = builder
                 .setEnableFloatOutput(floatOut)
@@ -852,11 +856,55 @@ final class Player {
 
     // Called on the activity thread. Audio-only streams and paused or ended
     // playback must not leave an automatic video window behind on Home.
+    private volatile int lastKnownW = 16, lastKnownH = 9;
     androidx.media3.common.VideoSize playingVideo() {
         if (exo == null || !exo.isPlaying() || suspended) return null;
         androidx.media3.common.VideoSize size = exo.getVideoSize();
-        return size.width > 0 && size.height > 0 ? size : null;
+        if (size.width > 0 && size.height > 0) {
+            lastKnownW = size.width;
+            lastKnownH = size.height;
+            return size;
+        }
+        // Experimental SDR uses a custom VideoSink where ExoPlayer's reported VideoSize can lag behind Format.
+        Format vf = exo.getVideoFormat();
+        if (vf != null && vf.width > 0 && vf.height > 0) {
+            lastKnownW = vf.width;
+            lastKnownH = vf.height;
+            return new androidx.media3.common.VideoSize(vf.width, vf.height);
+        }
+        // If a video track is active without announced dimensions yet, fall back to last known aspect so VOD PiP still arms.
+        try {
+            for (Tracks.Group g : exo.getCurrentTracks().getGroups()) {
+                if (g.getType() == C.TRACK_TYPE_VIDEO && g.isSelected()) {
+                    return new androidx.media3.common.VideoSize(lastKnownW > 0 ? lastKnownW : 16, lastKnownH > 0 ? lastKnownH : 9);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
+    androidx.media3.common.VideoSize lastVideoSize() {
+        androidx.media3.common.VideoSize live = playingVideo();
+        if (live != null) return live;
+        if (exo != null) {
+            androidx.media3.common.VideoSize size = exo.getVideoSize();
+            if (size.width > 0 && size.height > 0) return size;
+            Format vf = exo.getVideoFormat();
+            if (vf != null && vf.width > 0 && vf.height > 0) return new androidx.media3.common.VideoSize(vf.width, vf.height);
+        }
+        return new androidx.media3.common.VideoSize(lastKnownW > 0 ? lastKnownW : 16, lastKnownH > 0 ? lastKnownH : 9);
+    }
+    boolean isActivelyPlaying() {
+        return exo != null && exo.isPlaying() && !suspended;
+    }
+    boolean isSdrActive() {
+        return sdrRequested && sdrOutput != null && sdrOutput.configured;
+    }
+    private static final AudioAttributes MEDIA_ATTRS = new AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build();
+    private String currentUa = UA;
+    String currentUserAgent() { return currentUa != null && !currentUa.isEmpty() ? currentUa : UA; }
 
     /* 4K first only where it can be shown and decoded: a 4K mode on the screen and a decoder for HEVC 2160p at 50
        frames a second (a Fire TV Stick on an HD TV, or an older box, gets the FHD version of a channel first) */
@@ -894,7 +942,7 @@ final class Player {
 
     private void ensure() {
         if (exo != null) return;
-        AudioRouter.Profile prof = AudioRouter.refresh(act);
+        AudioRouter.Profile prof = AudioRouter.getCached(act);
         lastIsHeadphones = prof.isHeadphones;
         audioTrack.clear();
         if (audioListener == null) {
@@ -905,7 +953,7 @@ final class Player {
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
         http = new DefaultHttpDataSource.Factory()
-            .setUserAgent(UA).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000);
+            .setUserAgent(currentUserAgent()).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000);
         /* The video kept ahead: ExoPlayer's own limit is about 140 MB, taken from what the app may use. On a device with
            little memory (a Fire TV Stick lets an app use 256 MB or less) that alone, with a guide or a playlist, was
            enough to close the app: a quarter of what the app may use instead, 16 to 128 MB (about 20 s of 4K at 256 MB). */
@@ -918,7 +966,8 @@ final class Player {
             totalMb = mi.totalMem >> 20;
         }
         boolean highRam = !Crash.small(act) && totalMb >= 3000;
-        long maxBuf = Crash.small(act) ? (32L << 20) : (highRam ? (200L << 20) : (128L << 20));
+        boolean midRam = !Crash.small(act) && totalMb > 0 && totalMb < 2400;
+        long maxBuf = Crash.small(act) ? (32L << 20) : (highRam ? (200L << 20) : (midRam ? (64L << 20) : (128L << 20)));
         long heapShare = highRam ? ((heapMb << 20) / 3) : ((heapMb << 20) / 4);
         int bufferBytes = (int) Math.max(16L << 20, Math.min(maxBuf, heapShare));
         DefaultLoadControl load = new DefaultLoadControl.Builder()
@@ -927,7 +976,7 @@ final class Player {
         meter = new DefaultBandwidthMeter.Builder(act).build();
         exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
             // Only the main player owns audio focus. Multiview tiles are silent.
-            .setAudioAttributes(AudioAttributes.DEFAULT, !suspended)
+            .setAudioAttributes(MEDIA_ATTRS, !suspended)
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
@@ -957,13 +1006,21 @@ final class Player {
                         + " reason=" + e.reason + " csdCount=" + format.initializationData.size());
                 }
                 selectBufferSize(format);
+                applySurfaceAfr();
+                pipChanged.run();
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoInputFmt " + formatSummary(format));
             }
             @Override public void onVideoSizeChanged(EventTime eventTime, androidx.media3.common.VideoSize videoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    lastKnownW = videoSize.width;
+                    lastKnownH = videoSize.height;
+                    pipChanged.run();
+                }
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoSize " + videoSize.width + "x" + videoSize.height + " ratio=" + String.format(java.util.Locale.US, "%.3f", videoSize.pixelWidthHeightRatio));
             }
             @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
                 sdrFirstFrame = true;
+                pipChanged.run();
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms first_frame vdec=" + activeVideoDecoder + (sdrRequested ? " output=" + sdrStatus() : "") + " display=" + displayBrief());
             }
             @Override public void onVideoCodecError(EventTime eventTime, Exception videoCodecError) {
@@ -995,6 +1052,7 @@ final class Player {
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
                     readTracks();
                     applySurfaceAfr();
+                    pipChanged.run();
                     if (!prepared) {
                         prepared = true;
                         readyMonoMs = android.os.SystemClock.elapsedRealtime();
@@ -1026,12 +1084,25 @@ final class Player {
                 }
                 if (!forcePcmDecode && url != null && exo != null && codeName.contains("AUDIO_TRACK")) {
                     forcePcmDecode = true;
-                    long resumePos = Math.max(0, exo.getCurrentPosition());
-                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
-                    String l = url.toLowerCase();
+                    boolean isLive = exo.isCurrentMediaItemLive();
+                    long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
+                    String resumeUrl = url;
+                    boolean resumePlay = wantPlay;
+                    boolean wasPrepared = prepared;
+                    AudioRouter.Profile prof = AudioRouter.getCached(act);
+                    if (!prof.isHeadphones && prof.maxChannels <= 2) {
+                        // Rebuild sink with SafeStereoDownmixer for 2ch HDMI/ARC/TV sinks
+                        discardPlaybackEngine();
+                        ensure();
+                        url = resumeUrl;
+                        prepared = wasPrepared;
+                        wantPlay = resumePlay;
+                    }
+                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
+                    String l = resumeUrl.toLowerCase();
                     if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
                     else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-                    if (resumePos > 0) exo.setMediaItem(b.build(), resumePos);
+                    if (resumePos > 0L) exo.setMediaItem(b.build(), resumePos);
                     else exo.setMediaItem(b.build());
                     applyPlayback();
                     exo.prepare();
@@ -1176,7 +1247,8 @@ final class Player {
         lastIsHeadphones = prof.isHeadphones;
         if (exo == null) return;
         String resumeUrl = url;
-        long resumePos = Math.max(0, exo.getCurrentPosition());
+        boolean isLive = exo.isCurrentMediaItemLive();
+        long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
         boolean resumePlay = wantPlay;
         boolean wasPrepared = prepared;
         discardPlaybackEngine();
@@ -1190,7 +1262,7 @@ final class Player {
         if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
         else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
         exo.setMediaItem(b.build());
-        if (resumePos > 0) exo.seekTo(resumePos);
+        if (resumePos > 0L) exo.seekTo(resumePos);
         applyPlayback();
         exo.prepare();
     }
@@ -1213,36 +1285,79 @@ final class Player {
     private void applyExoAfrStrategy() {
         if (exo == null) return;
         try {
-            int strategy = "off".equals(afrMode)
-                ? C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
-                : C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS;
+            // In "always" mode disable ExoPlayer's ONLY_IF_SEAMLESS override so our explicit
+            // Surface.setFrameRate(CHANGE_FRAME_RATE_ALWAYS) / preferredDisplayModeId sticks.
+            int strategy = "seamless".equals(afrMode)
+                ? C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                : C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF;
             exo.setVideoChangeFrameRateStrategy(strategy);
         } catch (Throwable ignored) {}
     }
 
+    private boolean displayModeApplied = false;
     private void applySurfaceAfr() {
         if (exo == null || view == null || !"always".equals(afrMode)) return;
-        if (android.os.Build.VERSION.SDK_INT < 30) return;
         Format v = exo.getVideoFormat();
         if (v == null || v.frameRate <= 1f) return;
-        View sv = view.getVideoSurfaceView();
-        if (!(sv instanceof android.view.SurfaceView)) return;
-        android.view.Surface s = ((android.view.SurfaceView) sv).getHolder().getSurface();
-        if (s == null || !s.isValid()) return;
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            View sv = view.getVideoSurfaceView();
+            if (!(sv instanceof android.view.SurfaceView)) return;
+            android.view.Surface s = ((android.view.SurfaceView) sv).getHolder().getSurface();
+            if (s == null || !s.isValid()) return;
+            try {
                 s.setFrameRate(v.frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
-            } else {
-                s.setFrameRate(v.frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-            }
-            afrApplied = true;
-        } catch (Throwable ignored) {}
+                afrApplied = true;
+            } catch (Throwable ignored) {}
+            return;
+        }
+        // Android 6-11 (e.g. Shield TV API 30 / Fire TV): Surface.setFrameRate cannot perform
+        // non-seamless HDMI 60->23.976Hz switches; match Display.Mode at the current resolution.
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            try {
+                android.view.Display d = act.getWindowManager() != null ? act.getWindowManager().getDefaultDisplay() : null;
+                if (d == null) return;
+                android.view.Display.Mode cur = d.getMode();
+                android.view.Display.Mode best = null;
+                float bestErr = 0.08f;
+                for (android.view.Display.Mode m : d.getSupportedModes()) {
+                    if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                    float rr = m.getRefreshRate();
+                    float err = Math.abs(rr - v.frameRate);
+                    // Also allow clean 2x integer multiples (e.g. 25fps -> 50Hz, 24fps -> 48Hz)
+                    float err2 = Math.abs(rr - v.frameRate * 2f) * 0.5f;
+                    float e = Math.min(err, err2 + 0.01f);
+                    if (e < bestErr) { bestErr = e; best = m; }
+                }
+                if (best != null && best.getModeId() != cur.getModeId() && act.getWindow() != null) {
+                    android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+                    if (lp.preferredDisplayModeId != best.getModeId()) {
+                        lp.preferredDisplayModeId = best.getModeId();
+                        act.getWindow().setAttributes(lp);
+                        displayModeApplied = true;
+                        afrApplied = true;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void resetSurfaceAfr() {
-        if (!afrApplied || view == null || android.os.Build.VERSION.SDK_INT < 30) return;
+        if (!afrApplied) return;
         afrApplied = false;
+        if (displayModeApplied && android.os.Build.VERSION.SDK_INT >= 23) {
+            displayModeApplied = false;
+            try {
+                if (act.getWindow() != null) {
+                    android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+                    if (lp.preferredDisplayModeId != 0) {
+                        lp.preferredDisplayModeId = 0;
+                        act.getWindow().setAttributes(lp);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (view == null || android.os.Build.VERSION.SDK_INT < 30) return;
         View sv = view.getVideoSurfaceView();
         if (!(sv instanceof android.view.SurfaceView)) return;
         android.view.Surface s = ((android.view.SurfaceView) sv).getHolder().getSurface();
@@ -1366,6 +1481,7 @@ final class Player {
     private boolean pipMode;
     void setPipMode(boolean on) {
         pipMode = on;
+        if (on) resetBufferSize();
         placeView();
         // Rotation can settle after the PiP callback. Keep lastRect intact.
         if (!on) root.post(this::placeView);
@@ -1408,7 +1524,7 @@ final class Player {
             return;
         }
         // a server that only lets some players in (the app remembered which): its streams under the same name
-        if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { if (http != null) http.setUserAgent(ua); }); return; }
+        if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { currentUa = ua; if (http != null) http.setUserAgent(ua); }); return; }
         // "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST)
         if ("ADAPTIVE_INFO".equals(key) && value != null && value.contains("HIGHEST"))
             ui.post(() -> { if (selector != null) selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(true)); });
@@ -1639,15 +1755,19 @@ final class Player {
     // Give it up when the activity actually leaves the screen.
     void suspend() {
         if (suspended) return;
+        if (pipMode) wantPlay = false;
         suspended = true;
         applyPlayback();
-        if (exo != null) exo.setAudioAttributes(AudioAttributes.DEFAULT, false);
+        if (exo != null) exo.setAudioAttributes(MEDIA_ATTRS, false);
     }
     void restore() {
         if (!suspended) return;
         suspended = false;
-        if (exo != null) exo.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        if (exo != null) exo.setAudioAttributes(MEDIA_ATTRS, true);
         applyPlayback();
+        if (wantPlay && exo != null && web != null) {
+            ui.post(() -> { WebView w = web; if (w != null) w.evaluateJavascript("window.TV&&TV.osd&&TV.osd._onRestore&&TV.osd._onRestore()", null); });
+        }
     }
     void release() {
         ui.removeCallbacks(ticker);

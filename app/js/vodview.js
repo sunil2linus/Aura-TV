@@ -802,6 +802,7 @@
         function preloadNext() {
             preloadTimer = null;
             if (!visible || document.hidden) return;
+            if (TV.isWifi && !TV.isWifi()) return;
             var pause = TV.wakeDelay && TV.wakeDelay();
             if (pause || glide) { preloadTimer = setTimeout(preloadNext, pause || 500); return; }
             var covered = grid || (TV.detail && TV.detail.isOpen && TV.detail.isOpen());
@@ -1827,6 +1828,14 @@
             lastBrowsingRender = Date.now();
             render();
         }, 2200);
+        function releaseFarRows(all) {
+            var z = Math.max(0, zone);
+            strips.forEach(function (s, i) {
+                if (all || Math.abs(i - z) > 2) TV.card.releaseAll(s.cards);
+            });
+        }
+        TV._onTrimMemory = TV._onTrimMemory || [];
+        TV._onTrimMemory.push(function () { releaseFarRows(!visible); });
         return {
             changed: changed,
             tasteChanged: function () { dirty = true; lastSig = ""; heroDay = 0; changed(); },
@@ -1837,7 +1846,7 @@
                 else settle();
                 gridSoon();
             },
-            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (heroDay !== TV.taste.day()) dirty = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (heroDay !== TV.taste.day()) dirty = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); artRowsSoon(); },
             hide: function () {
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
                 clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
@@ -1845,6 +1854,8 @@
                 finishGlide(); endLanding();
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
+                // Free Home's decoded w500 bitmaps while away (e.g. during 4K playback on 3 GB TV boxes).
+                releaseFarRows(true);
             },
             /* The phone's Home button (touch.js): from another tab, back to the tile you were on; on this tab
                already, up to the top. */

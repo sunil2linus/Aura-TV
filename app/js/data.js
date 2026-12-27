@@ -321,7 +321,7 @@
     function loadStalker(src, progress, onFirst) {
         if (!TV.stalker) return Promise.reject(new Error("no Stalker support"));
         var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "stalker", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} };
-        var before = count(cats[src.id]), savedN = 0, timer = null;
+        var before = count(cats[src.id]), savedN = 0, timer = null, myRev = revOf(src.id);
         // how far the loading has got, for Settings (#36): the message, and the share of the background pages
         var info = loading[src.id] = { text: "", share: 0, at: Date.now() };
         var shown = progress;
@@ -329,13 +329,14 @@
         progress.share = function (r) { info.share = r; };
         function snap() {
             var n = count(out);
-            if (!stillThere(src.id) || n <= before || n < savedN * 1.3) return;
+            if (revOf(src.id) !== myRev || !stillThere(src.id) || n <= before || n < savedN * 1.3) return;
             savedN = n;
             saveCatalog({ id: out.id, v: out.v, at: out.at, type: out.type, account: out.account || null, live: out.live, unfinished: true,
-                          movies: { cats: out.movies.cats.slice(), items: out.movies.items.slice() }, series: { cats: out.series.cats.slice(), items: out.series.items.slice() } })
+                          movies: { cats: out.movies.cats.slice(), items: out.movies.items.slice() }, series: { cats: out.series.cats.slice(), items: out.series.items.slice() } }, false, myRev, true)
                 .then(function () { TV.log("unfinished catalog of " + src.name + " saved: " + n + " titles so far"); });
         }
         var p = TV.stalker.load(src, progress, out, function (c) {
+            if (revOf(src.id) !== myRev || !stillThere(src.id)) return;
             if (onFirst) onFirst(c);
             snap();
             timer = setInterval(snap, 3 * 60000);
@@ -887,7 +888,8 @@
         if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a playlist closed APL TV: its channels only for now");
         refreshBusy = true;
         whenQuiet(function () {
-            (old.length ? refresh(old, function () {}, function (s) { return (TV.SMALL || big(cats[s.id])) && !fullDue(s); }) : Promise.resolve())
+            var dueNow = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
+            (dueNow.length ? refresh(dueNow, function () {}, function (s) { return (TV.SMALL || big(cats[s.id])) && !fullDue(s); }) : Promise.resolve())
                 .then(function () { return sequence(hotDue(), hotRefresh); })
                 .then(function () { refreshBusy = false; }, function () { refreshBusy = false; });
         }, heavy);
@@ -1520,8 +1522,15 @@
     /* A movie's or an episode's tick: APL TV's own resume point when it has one, else what the media server
        said (js/media.js srvDone: the catalog and the movie's page for a movie, the series page for an episode) */
     function watched(item, ep) {
-        var key = ep ? item.id + "|" + ep.id : item.id, e = resumes()[key];
-        return e ? !!e.done : (watchedArch[key] ? true : !!(ep || item).srvDone);
+        var key = ep ? item.id + "|" + ep.id : item.id, r = resumes(), e = r[key];
+        if (e) return !!e.done;
+        if (watchedArch[key]) return true;
+        if (ep && ep.season !== undefined && ep.episode !== undefined) {
+            var syn = item.id + "|s" + ep.season + "e" + ep.episode, se = r[syn];
+            if (se) return !!se.done;
+            if (watchedArch[syn]) return true;
+        }
+        return !!(ep || item).srvDone;
     }
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
     function markWatched(item, eps, on) {
@@ -1536,6 +1545,11 @@
             else {
                 delete r[k];
                 if (watchedArch[k]) { delete watchedArch[k]; archChanged = true; }
+                if (ep && ep.season !== undefined && ep.episode !== undefined) {
+                    var syn = item.id + "|s" + ep.season + "e" + ep.episode;
+                    delete r[syn];
+                    if (watchedArch[syn]) { delete watchedArch[syn]; archChanged = true; }
+                }
                 (ep || item).srvDone = false;
             }
         });

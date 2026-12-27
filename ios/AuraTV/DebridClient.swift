@@ -20,6 +20,10 @@ enum DebridClient {
     private static let lock = NSLock()
     private static var trafficMap: [String: ProviderTraffic] = [:]
     private static var trafficOrder: [String] = []
+    private static var cachedRd: String?
+    private static var cachedTb: String?
+    private static var tbPlayed: [String: (torrentId: Int64, fileId: Int, at: Int64)] = [:]
+    private static let tbPlayedTtlMs: Int64 = 12 * 3600 * 1000
 
     struct FileItem {
         let id: Int
@@ -104,7 +108,7 @@ enum DebridClient {
         } else {
             let attrs: [String: Any] = [
                 kSecValueData as String: Data(value.utf8),
-                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             ]
             var status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
             if status == errSecItemNotFound {
@@ -119,14 +123,23 @@ enum DebridClient {
 
     private static func credential(_ name: String) -> String {
         credentials.sync {
+            if name == keyRD, let c = cachedRd { return c }
+            if name == keyTB, let c = cachedTb { return c }
             let (status, value) = lookup(name)
             if status == errSecSuccess {
                 if prefs.string(forKey: name) == value { prefs.removeObject(forKey: name) }
+                if name == keyRD { cachedRd = value } else if name == keyTB { cachedTb = value }
                 return value
             }
-            guard status == errSecItemNotFound, let legacy = prefs.string(forKey: name),
-                  store(name, legacy) else { return "" }
-            return legacy.trimmingCharacters(in: .whitespacesAndNewlines)
+            if status == errSecItemNotFound {
+                if let legacy = prefs.string(forKey: name), store(name, legacy) {
+                    let trimmed = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if name == keyRD { cachedRd = trimmed } else if name == keyTB { cachedTb = trimmed }
+                    return trimmed
+                }
+                if name == keyRD { cachedRd = "" } else if name == keyTB { cachedTb = "" }
+            }
+            return ""
         }
     }
 
@@ -136,13 +149,15 @@ enum DebridClient {
         let saved = credentials.sync {
             let rdOK = rd.map { store(keyRD, $0) } ?? true
             let tbOK = tb.map { store(keyTB, $0) } ?? true
+            if rd != nil && rdOK { cachedRd = rd!.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if tb != nil && tbOK { cachedTb = tb!.trimmingCharacters(in: .whitespacesAndNewlines) }
             return rdOK && tbOK
         }
         let newTb = tbKey()
         let newRd = rdKey()
         if oldTb != newTb || oldRd != newRd {
             lock.lock()
-            if oldTb != newTb { trafficMap.removeValue(forKey: "tb:" + oldTb) }
+            if oldTb != newTb { trafficMap.removeValue(forKey: "tb:" + oldTb); tbPlayed.removeAll() }
             if oldRd != newRd { trafficMap.removeValue(forKey: "rd:" + oldRd) }
             lock.unlock()
             TorrentScraper.credentialsChanged()
@@ -280,7 +295,13 @@ enum DebridClient {
         let key = rdKey()
         guard !key.isEmpty else { throw DebridError("Real-Debrid API key not configured") }
 
-        if let existing = try await findExistingRdTorrent(key: key, hash: hash) {
+        var existing: [String: Any]? = nil
+        do {
+            existing = try await findExistingRdTorrent(key: key, hash: hash)
+        } catch {
+            VodTrace.log("DEBRID", "rd library lookup skipped: \(error.localizedDescription)")
+        }
+        if let existing = existing {
             do {
                 var reuseLink = ""
                 if season <= 0 && episode <= 0 {
@@ -402,14 +423,39 @@ enum DebridClient {
         let key = tbKey()
         guard !key.isEmpty else { throw DebridError("TorBox API key not configured") }
 
-        if let existing = try await findExistingTbTorrent(key: key, hash: hash) {
+        let playedKey = "\(hash)|\(season)|\(episode)"
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        lock.lock()
+        let cachedPlayed = tbPlayed[playedKey]
+        lock.unlock()
+        if let hit = cachedPlayed, nowMs - hit.at < tbPlayedTtlMs {
+            do {
+                let dlUrl = "\(tbBase)/torrents/requestdl?token=\(urlEncode(key))&torrent_id=\(hit.torrentId)&file_id=\(hit.fileId)&zip_link=false"
+                let dlRoot = try await tbGetJson(dlUrl, key: key)
+                let download = optStr(dlRoot, "data")
+                if download.hasPrefix("http") { return download }
+            } catch {
+                lock.lock(); tbPlayed.removeValue(forKey: playedKey); lock.unlock()
+            }
+        }
+
+        var existing: [String: Any]? = nil
+        do {
+            existing = try await findExistingTbTorrent(key: key, hash: hash)
+        } catch {
+            VodTrace.log("DEBRID", "tb library lookup skipped: \(error.localizedDescription)")
+        }
+        if let existing = existing {
             let existingId = (existing["id"] as? NSNumber)?.int64Value ?? -1
             if existingId >= 0, let chosen = pickVideoFile(parseTbFiles(existing["files"] as? [[String: Any]]), season: season, episode: episode) {
                 do {
                     let dlUrl = "\(tbBase)/torrents/requestdl?token=\(urlEncode(key))&torrent_id=\(existingId)&file_id=\(chosen.id)&zip_link=false"
                     let dlRoot = try await tbGetJson(dlUrl, key: key)
                     let download = optStr(dlRoot, "data")
-                    if download.hasPrefix("http") { return download }
+                    if download.hasPrefix("http") {
+                        lock.lock(); tbPlayed[playedKey] = (existingId, chosen.id, nowMs); lock.unlock()
+                        return download
+                    }
                     throw DebridError("TorBox returned an invalid download URL")
                 } catch {
                     policy(tb: true, key: key).invalidateLibrary()
@@ -462,6 +508,10 @@ enum DebridClient {
         let download = optStr(dlRoot, "data")
         guard download.hasPrefix("http") else { throw DebridError("TorBox returned an invalid download URL") }
         keep = true
+        lock.lock()
+        if tbPlayed.count > 64 { tbPlayed.removeAll() }
+        tbPlayed[playedKey] = (torrentId, chosen.id, Int64(Date().timeIntervalSince1970 * 1000))
+        lock.unlock()
         return download
     }
 

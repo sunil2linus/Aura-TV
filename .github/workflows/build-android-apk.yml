@@ -65,25 +65,19 @@ jobs:
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           GRADLE: gradle
         run: |
-          python3 tools/check.py
-          node tools/test-vod.js
-          node tools/test-provider-denial.js
-          node tools/test-api-reads.js
-          node tools/test-taste.js
-          javac -d "$RUNNER_TEMP/api-checks" android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java tools/ProviderTrafficChecks.java
-          java -cp "$RUNNER_TEMP/api-checks" com.knikt.apltv.ProviderTrafficChecks
-          node tools/test-exo-sdr.js
-          node tools/test-ui-recovery.js
-          python3 tools/test-tone.py
+          python3 tools/qa/run.py unit --jobs 4
           sign=""; if [ -z "$APL_KEYSTORE_FILE" ]; then sign="--unsigned"; fi
           python3 tools/make-android.py --release $sign
+          python3 tools/run-android-checks.py
           cp dist/aura-tv-v*-android*.apk dist/aura-tv-android.apk
+          (cd dist && sha256sum aura-tv-android.apk > SHA256SUMS-apk.txt)
 
       - uses: actions/upload-artifact@v4
         with:
           name: aura-tv-android
           path: |
             dist/aura-tv-android.apk
+            dist/SHA256SUMS-apk.txt
 
       - name: GitHub Release "aura-tv-latest"
         if: env.APL_KEYSTORE_FILE != ''
@@ -95,5 +89,5 @@ jobs:
             gh release create aura-tv-latest --title "Aura TV for Android TV" --notes "Unified Aura TV (Dynamic Home, On-Device Scrapers + Real-Debrid/TorBox, ExoPlayer with optional SDR conversion)."
           fi
           # Publish the matching asset before clients can see the new version in the notes.
-          gh release upload aura-tv-latest dist/aura-tv-android.apk --clobber
+          gh release upload aura-tv-latest dist/aura-tv-android.apk dist/SHA256SUMS-apk.txt --clobber
           gh release edit aura-tv-latest --notes "Aura TV $version for Android TV / Shield TV / Fire TV / Mi Box (arm64-v8a + armeabi-v7a). Built from $GITHUB_SHA."

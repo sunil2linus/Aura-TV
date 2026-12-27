@@ -85,7 +85,7 @@ def stage_helper_pages(output=WEB_ASSETS):
     os.makedirs(helper_dir, exist_ok=True)
     js = (
         "global.APLTV_NO_START = true; var s = require(process.argv[1]); var fs = require('fs'), path = require('path'), out = process.argv[2];"
-        "[['en', 'en-US'], ['fr', 'fr-FR'], ['pl', 'pl-PL'], ['it', 'it-IT']].forEach(function (l) {"
+        "[['en', 'en-US'], ['fr', 'fr-FR'], ['es', 'es-ES'], ['pl', 'pl-PL'], ['it', 'it-IT']].forEach(function (l) {"
         " fs.writeFileSync(path.join(out, 'phone-' + l[0] + '.html'), s.phonePage(l[1], '__APLTV_TOKEN__', true));"
         " fs.writeFileSync(path.join(out, 'expired-' + l[0] + '.html'), s.phonePage(l[1], '', false));"
         " fs.writeFileSync(path.join(out, 'edit-' + l[0] + '.html'), s.editPage(l[1], '__APLTV_TOKEN__', true));"
@@ -101,8 +101,8 @@ def stage_helper_pages(output=WEB_ASSETS):
     ], cwd=pairing, encoding="utf-8")
     license_text = open(os.path.join(pairing, "node_modules", "@noble", "ciphers", "LICENSE"), encoding="utf-8").read()
     for name in (
-        "phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html",
-        "edit-en.html", "edit-fr.html", "edit-pl.html", "edit-it.html",
+        "phone-en.html", "phone-fr.html", "phone-es.html", "phone-pl.html", "phone-it.html",
+        "edit-en.html", "edit-fr.html", "edit-es.html", "edit-pl.html", "edit-it.html",
     ):
         text = open(os.path.join(helper_dir, name), encoding="utf-8").read()
         if '"__APLTV_TOKEN__"' not in text:

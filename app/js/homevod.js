@@ -704,7 +704,12 @@
 
     function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
     function writeCache(k, list, pages, partial) {
-        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now() - (partial ? TTL - SEASON_AGAIN : 0), list: list, pages: pages })); }
+        var raw = JSON.stringify({ at: Date.now() - (partial ? TTL - SEASON_AGAIN : 0), list: list, pages: pages });
+        if (TV.writeLocal) {
+            if (!TV.writeLocal(CACHE + k, raw)) TV.log("homevod: cache " + k + ": quota full");
+            return;
+        }
+        try { global.localStorage.setItem(CACHE + k, raw); }
         catch (e) { TV.log("homevod: cache " + k + ": " + e.message); }
     }
     var TMDB_GENRES = {
@@ -747,7 +752,8 @@
         var ks = Object.keys(seasonDates);
         if (ks.length > SEASON_KEEP) ks.sort(function (a, b) { return seasonDates[a][2] - seasonDates[b][2]; })
             .slice(0, ks.length - SEASON_KEEP).forEach(function (k) { delete seasonDates[k]; });
-        try { global.localStorage.setItem(SEASONS, JSON.stringify(seasonDates)); } catch (e) {}
+        if (TV.writeLocal) TV.writeLocal(SEASONS, JSON.stringify(seasonDates));
+        else try { global.localStorage.setItem(SEASONS, JSON.stringify(seasonDates)); } catch (e) {}
     }, 2000);
     function newestSeason(show) {
         var today = day(), best = ["", 0];
@@ -1525,7 +1531,8 @@
     var keepOl = TV.debounce(function () {
         var k = Object.keys(ol);
         if (k.length > 3000) k.slice(0, k.length - 3000).forEach(function (x) { delete ol[x]; });
-        try { global.localStorage.setItem(OLANG, JSON.stringify(ol)); } catch (e) {}
+        if (TV.writeLocal) TV.writeLocal(OLANG, JSON.stringify(ol));
+        else try { global.localStorage.setItem(OLANG, JSON.stringify(ol)); } catch (e) {}
     }, 2000);
     function olStore() {
         if (!ol) { try { ol = JSON.parse(global.localStorage.getItem(OLANG) || "{}") || {}; } catch (e) { ol = {}; } }
@@ -1867,7 +1874,15 @@
                 if (nm) s["n:" + nm] = 1;
             });
         });
-        if (Object.keys(s).length !== n) { try { global.localStorage.setItem(pk(SEEN), JSON.stringify(s)); } catch (e) {} }
+        var sk = Object.keys(s);
+        if (sk.length > 1500) {
+            sk.slice(0, sk.length - 1500).forEach(function (x) { delete s[x]; });
+            sk = Object.keys(s);
+        }
+        if (sk.length !== n) {
+            if (TV.writeLocal) TV.writeLocal(pk(SEEN), JSON.stringify(s));
+            else try { global.localStorage.setItem(pk(SEEN), JSON.stringify(s)); } catch (e) {}
+        }
         return s;
     }
     function watchedBefore(kind, id, names) {
@@ -2060,7 +2075,8 @@
             if (failed && (!list.length || (c && c.sig === sig && c.list && c.list.length > list.length))) return;
             if (!failed) {
                 cachedRec = { at:Date.now(), sig:sig, list:list };
-                try { global.localStorage.setItem(profile, JSON.stringify(cachedRec)); } catch (e) {}
+                if (TV.writeLocal) TV.writeLocal(profile, JSON.stringify(cachedRec));
+                else try { global.localStorage.setItem(profile, JSON.stringify(cachedRec)); } catch (e) {}
             }
             show(list);
             changed();
@@ -2125,7 +2141,8 @@
     function keepNewEp() {
         var k = Object.keys(newEp);
         if (k.length > 60) k.sort(function (a, b) { return newEp[a].at - newEp[b].at; }).slice(0, k.length - 60).forEach(function (x) { delete newEp[x]; });
-        try { global.localStorage.setItem(pk(NEWEP), JSON.stringify(newEp)); } catch (e) {}
+        if (TV.writeLocal) TV.writeLocal(pk(NEWEP), JSON.stringify(newEp));
+        else try { global.localStorage.setItem(pk(NEWEP), JSON.stringify(newEp)); } catch (e) {}
     }
     function epAfter(it, r, seasons) {
         var all = [], now = Date.now(), isIptv = !it.virtual;

@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: "5.9"
     SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "1.5.0"
-    CURRENT_PROJECT_VERSION: "81"
+    CURRENT_PROJECT_VERSION: "129"
     ENABLE_BITCODE: NO
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
@@ -51,6 +51,8 @@ targets:
         product: KSPlayer
       - sdk: libz.tbd
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: AuthenticationServices.framework
       - sdk: MediaPlayer.framework
       - sdk: Network.framework
       - sdk: WebKit.framework

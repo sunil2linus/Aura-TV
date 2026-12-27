@@ -49,7 +49,10 @@
         var isMobile = !!(document.body && document.body.classList.contains("is-mobile"));
         if (!isMobile && TV.ANDROID && global.APLAndroid && global.APLAndroid.supportsNativeMultiview && global.APLAndroid.supportsNativeMultiview() && global.APLAndroid.mvPlay) {
             try {
-                if (global.APLAndroid.mvPlay(this.i, url, Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3]))) {
+                var vw = (document.documentElement && document.documentElement.clientWidth) || 1920;
+                var vh = (document.documentElement && document.documentElement.clientHeight) || 1080;
+                var sx = 1920 / vw, sy = 1080 / vh;
+                if (global.APLAndroid.mvPlay(this.i, url, Math.round(r[0] * sx), Math.round(r[1] * sy), Math.round(r[2] * sx), Math.round(r[3] * sy))) {
                     this.kind = "android-exo";
                     this.onErr = onErr;
                     TV.log("multiview: tile " + this.i + " with native ExoPlayer");
@@ -74,7 +77,8 @@
             } catch (e) { TV.log("avplaystore unavailable: " + e.message); this.stop(); }
         }
         var v = this.v = el("video", "pvideo");
-        v.muted = true; v.autoplay = true;
+        v.muted = true; v.autoplay = true; v.playsInline = true;
+        try { v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", ""); } catch (e) {}
         v.style.left = r[0] + "px"; v.style.top = r[1] + "px"; v.style.width = r[2] + "px"; v.style.height = r[3] + "px";
         TV.$("mv").appendChild(v);
         v.addEventListener("error", function () { onErr("video " + (v.error && v.error.code)); });
@@ -268,6 +272,15 @@
             var p = players[slot];
             if (p && p.onErr) p.onErr(String(msg || "decoder"));
             else if (slots[slot]) { slots[slot]._mvErr = true; if (open) draw(); }
+        },
+        _onSuspend: function () {
+            for (var i = 1; i < 4; i++) {
+                if (players[i] && players[i].kind === "android-exo") {
+                    players[i].kind = "";
+                    players[i].onErr = null;
+                }
+            }
+            if (open) closeMv(false);
         }
     };
 })(window);

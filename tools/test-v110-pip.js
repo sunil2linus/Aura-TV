@@ -20,8 +20,8 @@ const stopBody = mainAct.slice(mainAct.indexOf("protected void onStop()"), mainA
 assert.doesNotMatch(stopBody, /isInPictureInPictureMode|if\s*\([^)]*inPip/);
 assert.match(stopBody, /player\.suspend\(\)/);
 assert.match(mainAct, /if \(visible && player != null\) player\.restore\(\)/);
-assert.match(player, /setAudioAttributes\(AudioAttributes\.DEFAULT, !suspended\)/);
-assert.match(player, /void suspend\(\)[^}]*suspended = true;[^}]*applyPlayback\(\);[^}]*setAudioAttributes\(AudioAttributes\.DEFAULT, false\)/);
+assert.match(player, /setAudioAttributes\((?:AudioAttributes\.DEFAULT|MEDIA_ATTRS), !suspended\)/);
+assert.match(player, /void suspend\(\)[^}]*suspended = true;[^}]*applyPlayback\(\);[^}]*setAudioAttributes\((?:AudioAttributes\.DEFAULT|MEDIA_ATTRS), false\)/);
 assert.deepEqual(player.match(/exo\.setPlayWhenReady\(.+?\);/g), ["exo.setPlayWhenReady(wantPlay && !suspended);"]);
 assert.match(player, /PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS\)[^}]*wantPlay = false;[^}]*event\("focuslost"/);
 assert.doesNotMatch(mainAct, /ep\.setAudioAttributes\(/, "Silent Multiview tiles must not claim focus");
@@ -88,5 +88,12 @@ assert.match(player, /boolean isNativeHdr\(\)[\s\S]*?if \(sdrOutput != null && s
 assert.match(mainAct, /private View videoDimmer;/);
 assert.match(mainAct, /lp\.setDesiredHdrHeadroom\(/);
 assert.match(mainAct, /applyVideoDimmer\(want, nativeHdr\)/);
+
+// VOD PiP fixes: getVideoFormat fallback (HDR->SDR / MediaCodec), CinemaScope aspect clamp [0.45, 2.35],
+// RemoteAction pause/play preservation while inPip, and clearing wantPlay when PiP closes via suspend().
+assert.match(player, /getVideoFormat\(\)/, "Player falls back to VideoFormat when VideoSize lags on VOD/SDR");
+assert.match(player, /if \(pipMode\) wantPlay = false;/, "Dismissing PiP clears wantPlay so returning later does not auto-resume");
+assert.match(mainAct, /0\.45[\s\S]*2\.35|2\.35[\s\S]*0\.45/, "MainActivity clamps CinemaScope aspect ratio inside Android PiP bounds");
+assert.match(mainAct, /setSeamlessResizeEnabled\([^)]*!player\.isSdrActive\(\)\)/, "MainActivity disables seamless resize while SDR SurfaceView is active");
 
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

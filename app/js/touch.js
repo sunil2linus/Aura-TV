@@ -128,7 +128,7 @@
 
     /* ---------- Free-form horizontal & vertical scrollers ---------- */
     function findHScroller(target) {
-        var row = closest(target, ".row");
+        var row = closest(target, ".row, .detail__eps, .detail__caststrip");
         if (row && row._strip) {
             var homePage = closest(row, ".home");
             var activated = false;
@@ -168,7 +168,7 @@
         }
         var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
         if (!box) return null;
-        var inner = matches(box, ".detail__seasons") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip, .lv__chipstrip");
+        var inner = matches(box, ".detail__seasons") ? box : box.querySelector(".row__strip, .detail__epstrip, .detail__caststrip, .vod__chipstrip, .lv__chipstrip");
         if (!inner) return null;
         var cachedMax = Math.max(0, (inner.scrollWidth || 0) - (box.clientWidth || 720) + 120);
         return {
@@ -305,7 +305,7 @@
         if (seekRect && seekRect.width > 0) TV.osd.previewTouchSeek(TV.clamp((clientX - seekRect.left) / seekRect.width, 0, 1));
     }
 
-    var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
+    var touchStartX = 0, touchStartY = 0, touchStartT = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
     var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
     var activeScroller = null, scrollerPos = 0, scrollerStart = 0, velocity = 0, inertiaRaf = 0;
     var dragRaf = 0, dragPending = false, dragTargetPos = 0;
@@ -617,7 +617,7 @@
         }
         touchStartX = touchLastX = t.clientX;
         touchStartY = touchLastY = t.clientY;
-        touchLastT = Date.now();
+        touchStartT = touchLastT = Date.now();
         touchAxis = "";
         touchDragged = false;
         activeScroller = null;
@@ -697,6 +697,7 @@
             var inOsdUi = osdFs && !swipeSeekPendingTap && ((osdEl.classList.contains("is-shown") && closest(e.target, ".osd__bar")) || closest(e.target, ".osd__pop.is-on, .osd__nextcard.is-on, .osd__err.is-on, .osd__rate.is-on"));
             if (osdFs && !inOsdUi) {
                 var dist = Math.sqrt(tdx * tdx + tdy * tdy);
+                if (dist >= 8) cancelLongPress();
                 if (dist < 16) return;
                 cancelLongPress();
                 var isVodOsd = osdEl.classList.contains("osd--vod");
@@ -715,38 +716,44 @@
                         swipeSeekPendingTap = false;
                         touchAxis = "vlc-seek";
                         touchDragged = true;
-                        touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
-                        return;
+                        // Keep touchStartX as the reference so the initial 16 px of travel is not dropped.
+                        touchLastX = touchStartX; touchLastY = touchStartY; touchLastT = touchStartT || Date.now(); lastDragAt = Date.now();
                     }
                 }
-                if (ady > adx * 1.6 && !swipeSeekPendingTap && !(TV.osd && TV.osd.swipeSeeking && TV.osd.swipeSeeking())) {
+                if (!touchAxis && ady > adx * 1.6 && !swipeSeekPendingTap && !(TV.osd && TV.osd.swipeSeeking && TV.osd.swipeSeeking())) {
                     var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
-                    if (touchStartX < vw * 0.35) {
-                        vlcGesture = "bright";
-                        vlcVal = readVlcLevel("bright");
-                        touchAxis = "vlc";
-                        touchDragged = true;
-                        touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
-                        showVlcHud(vlcGesture, vlcVal);
-                        return;
-                    } else if (touchStartX > vw * 0.65) {
-                        vlcGesture = "vol";
-                        vlcVal = readVlcLevel("vol");
-                        touchAxis = "vlc";
-                        touchDragged = true;
-                        touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
-                        showVlcHud(vlcGesture, vlcVal);
-                        return;
+                    var vh = (document.documentElement && document.documentElement.clientHeight) || 720;
+                    // Ignore swipes starting in the top/bottom 72 px system-bar dead zone.
+                    if (touchStartY > 72 && touchStartY < vh - 72) {
+                        if (touchStartX < vw * 0.35) {
+                            vlcGesture = "bright";
+                            vlcVal = readVlcLevel("bright");
+                            touchAxis = "vlc";
+                            touchDragged = true;
+                            touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
+                            showVlcHud(vlcGesture, vlcVal);
+                            return;
+                        } else if (touchStartX > vw * 0.65) {
+                            vlcGesture = "vol";
+                            vlcVal = readVlcLevel("vol");
+                            touchAxis = "vlc";
+                            touchDragged = true;
+                            touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
+                            showVlcHud(vlcGesture, vlcVal);
+                            return;
+                        }
                     }
                     touchAxis = "none";
                     touchDragged = true;
                     return;
                 }
                 // Diagonal / ambiguous travel: wait slightly longer before giving up so brightness/volume never mis-fires
-                if (dist < 32) return;
-                touchAxis = "none";
-                touchDragged = true;
-                return;
+                if (!touchAxis) {
+                    if (dist < 32) return;
+                    touchAxis = "none";
+                    touchDragged = true;
+                    return;
+                }
             }
             if (adx < 6 && ady < 6) return;
             cancelLongPress();
@@ -933,6 +940,16 @@
         var popEl = osdEl.querySelector(".osd__pop");
         var popItem = closest(target, ".osd__popitem");
         if (popEl && popEl.classList.contains("is-on")) {
+            var syncBtn = closest(target, ".osd__syncbtn");
+            if (syncBtn) {
+                var stepDir = Number(syncBtn.getAttribute("data-step") || 0);
+                if (stepDir) sendKey(stepDir > 0 ? K.RIGHT : K.LEFT);
+                return;
+            }
+            if (closest(target, ".osd__syncok")) {
+                sendOk();
+                return;
+            }
             if (popItem) {
                 if (popEl.classList.contains("is-tone")) {
                     var arrow = closest(target, ".tone-step");
@@ -1020,8 +1037,9 @@
         // controls hidden: the tap only brings them up (the remote's INFO key would open Stream Info too)
         if (!osdEl.classList.contains("is-shown")) { if (TV.osd.touchShow) TV.osd.touchShow(); return; }
         // a tap on the picture, on no button: a button left selected (CC, Audio…) lets go and is never pressed;
-        // with none, the tap plays / pauses as before
+        // with none, the tap toggles play/pause directly without misfiring Skip Intro or buffering pills
         if (TV.osd.touchOutside && TV.osd.touchOutside()) return;
+        if (TV.osd.touchPicture) { TV.osd.touchPicture(); return; }
         sendOk();
     }
 
@@ -1524,17 +1542,17 @@
         if (isMob && sw > 0 && sh > 0) {
             if (isPort) {
                 w = 720;
-                h = Math.max(1080, Math.round(720 * sh / sw));
+                h = Math.max(900, Math.round(720 * sh / sw));
             } else {
                 h = 780;
                 w = Math.max(1200, Math.round(780 * sw / sh));
             }
         }
+        var ins = insets && typeof insets === "object" ? insets : null;
         if (html.style && html.style.setProperty) {
-            // Keep the virtual aspect ratio when the minimum tablet width wins.
-            if (TV.IOS && isMobLand && sw > 0) h = Math.round(w * sh / sw);
+            // Keep the virtual aspect ratio when the minimum tablet/foldable width wins.
+            if (isMobLand && sw > 0) h = Math.round(w * sh / sw);
             var scale = (isMob && sw > 0) ? (w / sw) : 1;
-            var ins = insets && typeof insets === "object" ? insets : null;
             html.style.setProperty("--sat", ins ? Math.round((+ins.t || 0) * scale) + "px" : "0px");
             html.style.setProperty("--sab", ins ? Math.round((+ins.b || 0) * scale) + "px" : "0px");
             html.style.setProperty("--sal", ins ? Math.round((+ins.l || 0) * scale) + "px" : "0px");
@@ -1559,7 +1577,8 @@
             }
         }
         if (meta) {
-            var content = "width=" + w + ", height=" + h + ", user-scalable=no" + (TV.IOS ? ", viewport-fit=cover" : "");
+            var useCover = TV.IOS || (isMob && !!ins);
+            var content = "width=" + w + ", height=" + h + ", user-scalable=no" + (useCover ? ", viewport-fit=cover" : "");
             if (meta.getAttribute("content") !== content) meta.setAttribute("content", content);
         }
         if (orientChanged && document.querySelectorAll) {
@@ -1757,7 +1776,7 @@
         }
     }, { passive: true });
 
-    // Two-finger pinch Fit/Fill in fullscreen VOD (horizontal swipe-to-seek replaces double-tap seek)
+    // Two-finger pinch Fit/Fill in fullscreen VOD or Live TV (session-only; guards open overlays)
     var pinchStartDist = 0, pinchFired = false;
     function touchDist(t0, t1) {
         var dx = t0.clientX - t1.clientX, dy = t0.clientY - t1.clientY;
@@ -1766,8 +1785,15 @@
     document.addEventListener("touchstart", function (ev) {
         if (!ev.touches || ev.touches.length !== 2 || !document.body || !document.body.classList.contains("is-fullscreen")) { pinchStartDist = 0; pinchFired = false; return; }
         var osdEl = TV.$("osd");
-        if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("osd--vod")) return;
-        pinchStartDist = touchDist(ev.touches[0], ev.touches[1]);
+        var menuOpen = !!(TV.$("menu") && TV.$("menu").classList.contains("is-open"));
+        var alertOpen = !!(TV.$("alert") && TV.$("alert").classList.contains("is-open"));
+        var popOpen = !!(osdEl && osdEl.querySelector(".osd__pop.is-on"));
+        if (!osdEl || !osdEl.classList.contains("is-on") || osdEl.classList.contains("has-list") || menuOpen || alertOpen || popOpen) {
+            pinchStartDist = 0; pinchFired = false; return;
+        }
+        var d0 = touchDist(ev.touches[0], ev.touches[1]);
+        if (d0 < 60) { pinchStartDist = 0; pinchFired = false; return; }
+        pinchStartDist = d0;
         pinchFired = false;
     }, { passive: true });
     document.addEventListener("touchmove", function (ev) {
@@ -1777,7 +1803,6 @@
             pinchFired = true;
             lastDragAt = Date.now();
             var mode = ratio > 1.22 ? "fill" : "fit";
-            if (TV.setPref) TV.setPref("pictureMode", mode);
             if (TV.player && TV.player.setPicture) TV.player.setPicture(mode);
             if (TV.toast) TV.toast(mode === "fill" ? "Fill the Screen" : "Fit to Screen");
         }
@@ -1785,6 +1810,19 @@
     document.addEventListener("touchend", function (ev) {
         if (!ev.touches || ev.touches.length < 2) { pinchStartDist = 0; pinchFired = false; }
     }, { passive: true });
+
+    // Trackpad / mouse wheel scrolling on iPad Magic Keyboard & desktop touch previews
+    document.addEventListener("wheel", function (ev) {
+        if (!document.body || (!document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-touch"))) return;
+        if (document.body.classList.contains("is-fullscreen")) return;
+        if (closest(ev.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats, .set2__cats, .wdiag")) return;
+        var dx = ev.deltaX || 0, dy = ev.deltaY || 0;
+        var scroller = Math.abs(dx) > Math.abs(dy) ? findHScroller(ev.target) : findVScroller(ev.target, activeRoot());
+        if (!scroller) return;
+        if (ev.cancelable) ev.preventDefault();
+        var delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+        scroller.set(scroller.get() + delta * 1.4);
+    }, { passive: false });
 
     global.__aplViewport = applyViewport;
     TV.mobile = { sync: syncMobileNav, openDrawer: openDrawer, closeDrawer: closeDrawer, applyViewport: applyViewport };

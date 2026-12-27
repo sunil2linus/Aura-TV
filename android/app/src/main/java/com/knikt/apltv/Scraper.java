@@ -61,7 +61,7 @@ final class Scraper {
                         return t;
                     }
                 },
-                new ThreadPoolExecutor.CallerRunsPolicy()
+                new ThreadPoolExecutor.AbortPolicy()
         );
         exec.allowCoreThreadTimeOut(true);
         return exec;
@@ -120,6 +120,38 @@ final class Scraper {
         private int succeeded;
         private long retryAt;
         private String holdHost = "";
+        private volatile long deadlineAt = Long.MAX_VALUE;
+        private volatile boolean cancelled = false;
+        private final Set<HttpURLConnection> activeConns = new HashSet<>();
+
+        void setDeadline(long at) { deadlineAt = at; }
+        long deadline() { return deadlineAt; }
+        boolean isCancelled() { return cancelled; }
+
+        synchronized void track(HttpURLConnection c) {
+            if (c == null) return;
+            if (cancelled) {
+                try { c.disconnect(); } catch (Throwable ignored) {}
+            } else {
+                activeConns.add(c);
+            }
+        }
+
+        synchronized void untrack(HttpURLConnection c) {
+            if (c != null) activeConns.remove(c);
+        }
+
+        void cancelAll() {
+            cancelled = true;
+            List<HttpURLConnection> copy;
+            synchronized (this) {
+                copy = new ArrayList<>(activeConns);
+                activeConns.clear();
+            }
+            for (HttpURLConnection c : copy) {
+                try { c.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
 
         synchronized void ok() {
             succeeded++;
@@ -362,16 +394,15 @@ final class Scraper {
                 seasonPackQuery = "";
             }
 
-            final long deadlineAt = System.currentTimeMillis() + DEADLINE_MS;
             List<Callable<List<Hit>>> tasks = new ArrayList<>();
 
             // Public Zilean (ElfHosted 404 retired) and yts.mx (NXDOMAIN) were removed so dead endpoints
             // never poison every miss into incomplete/did-not-answer retries. TPB (apibay.org) rate-limits
             // background volume within seconds (429 -> 1h lockout), so it runs for Play / Versions only.
             if (!primaryQuery.isEmpty()) {
-                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
+                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, progress));
                 if (!background) {
-                    tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
+                    tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, progress));
                 }
             }
             if (isSeries && validImdb) {
@@ -401,16 +432,23 @@ final class Scraper {
             boolean tbFailed = false;
             boolean acquired = false;
             List<Future<List<Hit>>> submitted = new ArrayList<>(tasks.size());
-            final long startedAt = System.currentTimeMillis();
+            long startedAt = System.currentTimeMillis();
             try {
                 acquired = SCRAPE_GATE.tryAcquire(DEADLINE_MS, TimeUnit.MILLISECONDS);
                 if (!acquired) {
                     progress.hardFail();
                     return progress.result(new JSONArray());
                 }
+                startedAt = System.currentTimeMillis();
+                progress.setDeadline(startedAt + DEADLINE_MS);
                 CompletionService<List<Hit>> cs = new ExecutorCompletionService<>(SCRAPE_POOL);
                 for (Callable<List<Hit>> task : tasks) {
-                    submitted.add(cs.submit(task));
+                    try {
+                        submitted.add(cs.submit(task));
+                    } catch (java.util.concurrent.RejectedExecutionException ree) {
+                        progress.fail(0);
+                        VodTrace.log("SCRAPE", "pool saturated, skipped task imdb=" + cleanImdb);
+                    }
                 }
                 int completed = 0;
                 int total = submitted.size();
@@ -467,6 +505,7 @@ final class Scraper {
                 progress.hardFail();
                 Thread.currentThread().interrupt();
             } finally {
+                progress.cancelAll();
                 for (Future<List<Hit>> f : submitted) {
                     if (!f.isDone()) f.cancel(true);
                 }
@@ -770,10 +809,10 @@ final class Scraper {
     }
 
     private static List<Hit> scrapeKnaben(
-            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt, ScrapeProgress progress) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         queryKnabenOnce(query, cleanTitle, year, isSeries, season, episode, hits, progress);
-        if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
+        if (!seasonPackQuery.isEmpty() && !progress.isCancelled() && System.currentTimeMillis() < progress.deadline() - 2000L) {
             queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
         VodTrace.log("SCRAPE_SRC", "src=Knaben q=" + query + " hits=" + hits.size());
@@ -820,10 +859,10 @@ final class Scraper {
     }
 
     private static List<Hit> scrapeTpb(
-            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt, ScrapeProgress progress) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         queryTpbOnce(query, cleanTitle, year, isSeries, season, episode, hits, progress);
-        if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
+        if (!seasonPackQuery.isEmpty() && !progress.isCancelled() && System.currentTimeMillis() < progress.deadline() - 2000L) {
             queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
         VodTrace.log("SCRAPE_SRC", "src=TPB q=" + query + " hits=" + hits.size());
@@ -1190,9 +1229,11 @@ final class Scraper {
     }
 
     private static String httpGet(String urlStr, ScrapeProgress progress) throws IOException {
-        if (!canScrape(urlStr, progress)) return null;
+        if (progress.isCancelled() || !canScrape(urlStr, progress)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        progress.track(conn);
         try {
+            if (progress.isCancelled()) return null;
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
@@ -1201,14 +1242,17 @@ final class Scraper {
             conn.setRequestProperty("Accept", "application/json");
             return acceptResponse(urlStr, conn, progress) ? readBody(conn) : null;
         } finally {
+            progress.untrack(conn);
             conn.disconnect();
         }
     }
 
     private static String httpPostJson(String urlStr, String jsonBody, ScrapeProgress progress) throws IOException {
-        if (!canScrape(urlStr, progress)) return null;
+        if (progress.isCancelled() || !canScrape(urlStr, progress)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        progress.track(conn);
         try {
+            if (progress.isCancelled()) return null;
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -1224,6 +1268,7 @@ final class Scraper {
             }
             return acceptResponse(urlStr, conn, progress) ? readBody(conn) : null;
         } finally {
+            progress.untrack(conn);
             conn.disconnect();
         }
     }
@@ -1239,6 +1284,7 @@ final class Scraper {
             int total = 0;
             int n;
             while ((n = is.read(buf)) != -1) {
+                if (Thread.currentThread().isInterrupted()) break;
                 total += n;
                 if (total > MAX_RESPONSE_BYTES) break;
                 baos.write(buf, 0, n);

@@ -23,6 +23,7 @@
     var avail = null;           // { kind: "apk"|"ota", version, notes, apkUrl, manifest, baseUrl, loader }
     var modal = null;           // active Update/Skip dialog state
     var promptTimer = null;
+    var bootedAt = Date.now();
     var lastCheckAt = 0;
     var pendingPkgTimer = null;
     var pendingPkgTries = 0;
@@ -50,6 +51,38 @@
     function notifyUi() {
         if (TV.shell && TV.shell.updateBadge) TV.shell.updateBadge();
         if (TV.settings && TV.settings.updatesChanged) TV.settings.updatesChanged();
+    }
+
+    function saveBundle(bundle) {
+        var idbFlag = U.IDB_FLAG || "apltv.bundle.idb";
+        if (TV.idb && TV.idb.set) {
+            return TV.idb.set(U.KEY, bundle).then(function (ok) {
+                if (ok === true) {
+                    try { global.localStorage.setItem(idbFlag, "1"); global.localStorage.removeItem(U.KEY); } catch (e) {}
+                    return;
+                }
+                save(bundle);
+            }, function () { save(bundle); });
+        }
+        return Promise.resolve().then(function () { save(bundle); });
+    }
+    function sha256Hex(text) {
+        var c = global.crypto && global.crypto.subtle;
+        if (!c || !c.digest || !global.TextEncoder) return Promise.resolve("");
+        try {
+            return c.digest("SHA-256", new global.TextEncoder().encode(String(text))).then(function (buf) {
+                var a = new Uint8Array(buf), out = "";
+                for (var i = 0; i < a.length; i++) out += (a[i] < 16 ? "0" : "") + a[i].toString(16);
+                return out;
+            }, function () { return ""; });
+        } catch (e) { return Promise.resolve(""); }
+    }
+    function activeLang() {
+        try {
+            var pref = TV.pref ? TV.pref("language") : "auto";
+            var l = pref && pref !== "auto" ? String(pref) : String((global.navigator && global.navigator.language) || "en");
+            return l.toLowerCase().slice(0, 2);
+        } catch (e) { return "en"; }
     }
 
     /* On manual check, resolve latest commit SHA via GitHub API to bypass raw.githubusercontent.com's 5-min Fastly cache */
@@ -124,7 +157,7 @@
                 notifyUi();
                 if (pkgNeed === null) {
                     if (manual) TV.toast(TV.IOS ? T("The iOS download is not confirmed yet. Check again later.") : T("The Android download is not confirmed yet. Check again later."));
-                    else if (TV.pref("autoUpdate") && pendingPkgTries < 5) {
+                    else if (TV.pref("autoUpdate") && pendingPkgTries < 15) {
                         pendingPkgTries++;
                         pendingPkgTimer = setTimeout(function () {
                             pendingPkgTimer = null;
@@ -357,8 +390,13 @@
     }
 
     function runOtaUpdate(info, state, setProgress) {
-        var v = info.manifest, baseUrl = info.baseUrl || raw();
-        var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
+        var v = info.manifest, baseUrl = info.baseUrl || raw(), lang = activeLang();
+        var hashes = (v && v.hashes && typeof v.hashes === "object") ? v.hashes : null;
+        var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) {
+            if (/\.local\./.test(p) || !/^(js|css)\/[\w.-]+\.(js|css)$/.test(p)) return false;
+            var lm = /^js\/lang-([a-z]{2})\.js$/.exec(p);
+            return !lm || lm[1] === lang;
+        });
         if (!paths.length) {
             state.close();
             TV.toast(T("Update failed: {error}. Try again later.", { error: "empty manifest" }));
@@ -372,13 +410,23 @@
         var files = {}, done = 0, total = paths.length;
         Promise.all(paths.map(function (p) {
             return getText(baseUrl + p).then(function (t) {
-                files[p] = t;
-                done++;
-                var pct = Math.min(98, Math.round((done / total) * 100));
-                if (modal === state) setProgress(pct, T("Downloading update…"), pct + "%", false);
+                var wantHash = hashes && hashes[p];
+                var verified = wantHash ? sha256Hex(t).then(function (got) {
+                    if (got && got.toLowerCase() !== String(wantHash).toLowerCase()) {
+                        throw new Error("integrity mismatch: " + p);
+                    }
+                    return t;
+                }) : Promise.resolve(t);
+                return verified.then(function (okText) {
+                    files[p] = okText;
+                    done++;
+                    var pct = Math.min(98, Math.round((done / total) * 100));
+                    if (modal === state) setProgress(pct, T("Downloading update…"), pct + "%", false);
+                });
             });
         })).then(function () {
-            save({ version: v.version, loader: info.loader || 1, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
+            return saveBundle({ version: v.version, loader: info.loader || 1, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
+        }).then(function () {
             TV.log("update " + v.version + " downloaded");
             avail = null;
             notifyUi();
@@ -553,7 +601,9 @@
             return;
         }
         TV.alert({ title: T("Install the New App Package"),
-                   message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
+                   message: TV.IOS
+                       ? T("Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })
+                       : T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
                    node: linkBox(true) });
     }
     function openLink(url) {
@@ -579,7 +629,8 @@
 
     /* Back to the version installed by APL Launcher Setup (or by hand) */
     function reset() {
-        try { global.localStorage.removeItem(U.KEY); } catch (e) {}
+        try { global.localStorage.removeItem(U.KEY); global.localStorage.removeItem(U.IDB_FLAG || "apltv.bundle.idb"); } catch (e) {}
+        if (TV.idb && TV.idb.del) TV.idb.del(U.KEY);
         TV.toast(T("Going back to the installed version…"));
         setTimeout(function () { if (TV.blackbox) TV.blackbox.end("reset"); global.location.reload(); }, 1200);
     }
@@ -596,11 +647,15 @@
         if (global.document && global.document.hidden) return;
         if (!TV.pref("autoUpdate") || busy || modal) return;
         if (TV.osd && TV.osd.isOpen && TV.osd.isOpen()) return;
+        pendingPkgTries = 0;
         if (avail) {
             if (!promptTimer && TV.pref("skippedUpdateVer") !== skipKey(avail)) schedulePrompt(false);
             return;
         }
-        if (!lastCheckAt || Date.now() - lastCheckAt < 60 * 1000) return;
+        var now = Date.now();
+        if (!lastCheckAt) {
+            if (now - bootedAt < 6000) return;
+        } else if (now - lastCheckAt < 60 * 1000) return;
         check(false);
     }
     if (global.document && global.document.addEventListener) {

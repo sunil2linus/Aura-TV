@@ -90,8 +90,17 @@ final class Helper {
     private final List<JSONObject> pending = new ArrayList<>();
     private final LinkedList<String> logs = new LinkedList<>();
     private volatile boolean devLog = false;
+    private final String localToken;
+    String token() { return localToken; }
 
-    Helper(Context ctx) { this.ctx = ctx.getApplicationContext(); }
+    Helper(Context ctx) {
+        this.ctx = ctx.getApplicationContext();
+        byte[] rnd = new byte[16];
+        new SecureRandom().nextBytes(rnd);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : rnd) sb.append(String.format(Locale.US, "%02x", b & 0xff));
+        this.localToken = sb.toString();
+    }
 
     private static ExecutorService makePool() {
         /* 12 core threads that time out when idle. A ThreadPoolExecutor only adds threads past its core size once its
@@ -112,10 +121,19 @@ final class Helper {
                         return t;
                     }
                 },
-                new ThreadPoolExecutor.DiscardPolicy()
+                (r, executor) -> {
+                    if (r instanceof SocketTask) ((SocketTask) r).closeQuietly();
+                }
         );
         exec.allowCoreThreadTimeOut(true);
         return exec;
+    }
+    private static final class SocketTask implements Runnable {
+        private final Socket sock;
+        private final Runnable body;
+        SocketTask(Socket sock, Runnable body) { this.sock = sock; this.body = body; }
+        @Override public void run() { body.run(); }
+        void closeQuietly() { try { sock.close(); } catch (IOException ignored) {} }
     }
 
     /* ---------- the server ---------- */
@@ -145,7 +163,10 @@ final class Helper {
                 log("listening on " + boundPort);
                 while (running) {
                     Socket s = server.accept();
-                    bg(() -> serve(s));
+                    ExecutorService p = pool;
+                    if (p == null || p.isShutdown()) { try { s.close(); } catch (IOException ignored) {} continue; }
+                    try { p.execute(new SocketTask(s, () -> serve(s))); }
+                    catch (Throwable t) { try { s.close(); } catch (IOException ignored) {} }
                 }
             } catch (IOException e) {
                 log("server: " + e.getMessage());
@@ -221,12 +242,14 @@ final class Helper {
         }
     }
     private static String redact(String s) {
-        return String.valueOf(s).replaceAll("(?i)(username|password)=([^&\\s\"]+)", "$1=***")
+        return String.valueOf(s)
+            .replaceAll("(?i)(username|password|apikey|api_key|authKey|token|access_token|refresh_token)=([^&\\s\"']+)", "$1=***")
+            .replaceAll("(?i)Bearer\\s+[A-Za-z0-9._\\-~+/]+=*", "Bearer ***")
             .replaceAll("(?i)/(live|movie|series|timeshift)/[^/\\s\"]+/[^/\\s\"]+/", "/$1/***/***/");
     }
 
     private static final class Req {
-        String method, path, query = "", origin = null, lang = "", remote = "";
+        String method, path, query = "", origin = null, lang = "", remote = "", token = "";
         Map<String, String> q = new HashMap<>();
         byte[] body = new byte[0];
         boolean sent = false;          // the answer has begun (relay): an error after that can only cut it
@@ -262,6 +285,7 @@ final class Helper {
                 if (k.equals("content-length")) { try { length = Integer.parseInt(v); } catch (Exception ignored) {} }
                 else if (k.equals("origin")) r.origin = v;
                 else if (k.equals("accept-language")) r.lang = v;
+                else if (k.equals("x-aura-token")) r.token = v;
             }
             if (length > 0 && length <= 5000000) {
                 byte[] b = new byte[length]; int got = 0;
@@ -293,7 +317,7 @@ final class Helper {
         StringBuilder hd = new StringBuilder("HTTP/1.1 ").append(status).append(" ").append(status == 200 ? "OK" : status == 204 ? "No Content" : "Status").append("\r\n");
         String o = allowOrigin(r);
         if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
-        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n");
+        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Aura-Token\r\n");
         hd.append("Content-Type: ").append(type).append("\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ").append(body.length).append("\r\n\r\n");
         out.write(hd.toString().getBytes(StandardCharsets.UTF_8));
         out.write(body);
@@ -309,7 +333,7 @@ final class Helper {
         StringBuilder hd = new StringBuilder("HTTP/1.1 ").append(g.status).append(" ").append(g.status == 200 ? "OK" : "Status").append("\r\n");
         String o = allowOrigin(r);
         if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
-        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Expose-Headers: Retry-After\r\n");
+        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Aura-Token\r\nAccess-Control-Expose-Headers: Retry-After\r\n");
         if (g.retryAfter != null && !g.retryAfter.isEmpty()) hd.append("Retry-After: ").append(g.retryAfter).append("\r\n");
         hd.append("Content-Type: ").append(type).append("\r\nCache-Control: no-store\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n");
         OutputStream bo = new BufferedOutputStream(out, 65536 + 16);
@@ -415,7 +439,11 @@ final class Helper {
     private static String err(String m) { return "{\"error\":" + JSONObject.quote(m == null ? "error" : m) + "}"; }
 
     /* ---------- who may ask ---------- */
+    private static volatile List<String> cachedLan = Collections.emptyList();
+    private static volatile long cachedLanAt = 0L;
     private static List<String> lanAddresses() {
+        long now = System.currentTimeMillis();
+        if (now - cachedLanAt < 15000L && !cachedLan.isEmpty()) return cachedLan;
         List<String> out = new ArrayList<>();
         try {
             Enumeration<NetworkInterface> ns = NetworkInterface.getNetworkInterfaces();
@@ -426,23 +454,33 @@ final class Helper {
                 while (as.hasMoreElements()) { InetAddress a = as.nextElement(); if (a instanceof Inet4Address && !a.isLoopbackAddress()) out.add(a.getHostAddress()); }
             }
         } catch (Exception ignored) {}
+        cachedLan = out;
+        cachedLanAt = now;
         return out;
     }
     private static boolean isLocal(Req r) {
         String a = r.remote.replace("::ffff:", "");
         return a.equals("127.0.0.1") || a.equals("::1") || a.startsWith("0:0:0:0:0:0:0:1") || lanAddresses().contains(a);
     }
-    /* A website opened on the device must not use this service: the app's own page (file://, "null")
-       and the phone page served here are let in; requests without an Origin are not from a page. */
+    private boolean hasLocalToken(Req r) {
+        return r.token != null && localToken.equals(r.token);
+    }
+    /* A website opened on the device must not use this service: the app's own page (file:// with X-Aura-Token)
+       and the phone page served here are let in; never reflect Origin: null without a valid local token. */
     private boolean originOk(Req r) {
         String o = r.origin;
-        if (o == null || o.isEmpty() || o.equals("null") || o.matches("(?i)^(file|app|wgt):.*")) return true;
+        if (o == null || o.isEmpty()) return true;
+        if (o.equals("null") || o.matches("(?i)^(file|app|wgt):.*")) return true;
         Matcher m = Pattern.compile("(?i)^https?://([^/:]+)(?::(\\d+))?$").matcher(o);
         if (!m.find()) return false;
         String port = m.group(2) == null ? "80" : m.group(2), host = m.group(1);
         return port.equals(String.valueOf(boundPort)) && (host.equals("127.0.0.1") || host.equals("localhost") || lanAddresses().contains(host));
     }
-    private static String allowOrigin(Req r) { return r.origin == null || r.origin.isEmpty() ? null : r.origin; }
+    private String allowOrigin(Req r) {
+        if (r.origin == null || r.origin.isEmpty()) return null;
+        if ("null".equals(r.origin)) return hasLocalToken(r) ? "null" : null;
+        return r.origin;
+    }
 
     /* ---------- the requests ---------- */
     private void handle(Req r, OutputStream out) throws Exception {
@@ -452,11 +490,6 @@ final class Helper {
         String p = r.path;
 
         if (p.equals("/ping")) { json(out, r, 200, "{\"ok\":1,\"v\":\"android\",\"session\":" + (sessionToken != null) + "}"); return; }
-        if (p.equals("/dev/log") && devLog) {
-            StringBuilder b = new StringBuilder();
-            synchronized (logs) { for (String l : logs) b.append(redact(l)).append("\n"); }
-            send(out, r, 200, "text/plain; charset=utf-8", b.toString().getBytes(StandardCharsets.UTF_8)); return;
-        }
         if (p.equals("/") || p.equals("/s")) {
             String k = r.q.get("k");
             boolean good = sessionOk(k);
@@ -548,8 +581,16 @@ final class Helper {
             return;
         }
 
-        // Everything below is for the app on this device only
+        // Everything below is for the app on this device only (require per-launch token for cross-origin browser calls)
         if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
+        if (r.origin != null && !r.origin.isEmpty() && !hasLocalToken(r) && !p.startsWith("/ts/stream")) {
+            json(out, r, 403, err("auth required")); return;
+        }
+        if (p.equals("/dev/log") && devLog) {
+            StringBuilder b = new StringBuilder();
+            synchronized (logs) { for (String l : logs) b.append(redact(l)).append("\n"); }
+            send(out, r, 200, "text/plain; charset=utf-8", b.toString().getBytes(StandardCharsets.UTF_8)); return;
+        }
 
         if (p.equals("/edit/start") && post) {
             if (r.body == null || r.body.length == 0) { json(out, r, 400, err("too big")); return; }
@@ -826,8 +867,8 @@ final class Helper {
             while ((e = z.getNextEntry()) != null) {
                 String name = e.getName();
                 if (e.isDirectory() || !name.toLowerCase(Locale.US).matches(".*\\.(srt|vtt|sub|ass|ssa)$") || name.startsWith("__MACOSX")) continue;
-                byte[] b = readAll(z);
-                if (b.length > 8000000) continue;
+                byte[] b = readLimited(z, 8000000);
+                if (b == null) continue;
                 boolean srt = name.toLowerCase(Locale.US).endsWith(".srt");
                 if (epRe != null && epRe.matcher(name).find() && (bestEp == null || srt)) bestEp = b;
                 if (best == null || (srt && !bestSrt) || (srt == bestSrt && b.length > best.length)) { best = b; bestSrt = srt; }
@@ -852,7 +893,7 @@ final class Helper {
        cache), read back by the player from /ts/stream.ts?t=<time>, then followed as it comes. One channel at a time:
        the provider sees one connection, this one. ---------- */
     private static final long TS_SEG_MS = 4000, TS_MAX_MS = 60 * 60 * 1000L, TS_MAX_BYTES = 800L * 1024 * 1024;
-    private static final class Seg { int n; long t, bytes; File file; boolean done; }
+    private static final class Seg { int n; long t, bytes; File file; boolean done; FileOutputStream out; }
     private static final class TsRec {
         String id, url, err = ""; final ArrayList<Seg> segs = new ArrayList<>(); int next = 0, retries = 0; long total = 0, max = TS_MAX_BYTES, started = System.currentTimeMillis();
         volatile boolean stopped = false, live = false; volatile Got got;
@@ -860,9 +901,15 @@ final class Helper {
     private volatile TsRec tsRec = null;
     private final Object tsLock = new Object();
     private File tsDir() { File d = new File(ctx.getCacheDir(), "timeshift"); if (!d.exists()) d.mkdirs(); return d; }
+    private static void closeSegOut(Seg sg) {
+        if (sg != null && sg.out != null) {
+            try { sg.out.close(); } catch (IOException ignored) {}
+            sg.out = null;
+        }
+    }
     private void tsStop() {
         TsRec t;
-        synchronized (tsLock) { t = tsRec; tsRec = null; if (t != null) { t.stopped = true; for (Seg sg : t.segs) sg.file.delete(); } tsLock.notifyAll(); }
+        synchronized (tsLock) { t = tsRec; tsRec = null; if (t != null) { t.stopped = true; for (Seg sg : t.segs) { closeSegOut(sg); sg.file.delete(); } } tsLock.notifyAll(); }
         if (t != null && t.got != null) t.got.close();
     }
     private String tsInfo() {
@@ -935,19 +982,24 @@ final class Helper {
     private void tsWrite(TsRec t, byte[] c, int off, int len) throws IOException {
         long now = System.currentTimeMillis();
         Seg cur;
+        FileOutputStream fos;
         synchronized (tsLock) {
             cur = t.segs.isEmpty() ? null : t.segs.get(t.segs.size() - 1);
             if (cur == null || cur.done || now - cur.t >= TS_SEG_MS) {
-                if (cur != null) cur.done = true;
+                if (cur != null) { cur.done = true; closeSegOut(cur); }
                 cur = new Seg(); cur.n = t.next++; cur.t = now; cur.file = new File(tsDir(), "s" + cur.n + ".ts");
+                cur.out = new FileOutputStream(cur.file, true);
                 t.segs.add(cur);
             }
+            if (cur.out == null) cur.out = new FileOutputStream(cur.file, true);
+            fos = cur.out;
         }
-        try (java.io.FileOutputStream f = new java.io.FileOutputStream(cur.file, true)) { f.write(c, off, len); }
+        fos.write(c, off, len);
+        fos.flush();
         synchronized (tsLock) {
             cur.bytes += len; t.total += len;
             if (t.retries > 0 && now - t.started > 60000) t.retries = 0;
-            while (t.segs.size() > 2 && (t.total > t.max || now - t.segs.get(0).t > TS_MAX_MS)) { Seg o = t.segs.remove(0); t.total -= o.bytes; o.file.delete(); }
+            while (t.segs.size() > 2 && (t.total > t.max || now - t.segs.get(0).t > TS_MAX_MS)) { Seg o = t.segs.remove(0); closeSegOut(o); t.total -= o.bytes; o.file.delete(); }
             tsLock.notifyAll();
         }
     }
@@ -1032,10 +1084,19 @@ final class Helper {
     }
     private Got get(String target, int timeoutMs) throws IOException { return get(target, timeoutMs, 0, false, null); }
     private Got get(String target, int timeoutMs, int hops, boolean insecure) throws IOException { return get(target, timeoutMs, hops, insecure, null); }
+    private static boolean requiresStrictTls(String target) {
+        try {
+            String host = new URL(target).getHost().toLowerCase(Locale.US);
+            return host.endsWith("imdbws.com") || host.endsWith("themoviedb.org") || host.endsWith("mdblist.com")
+                    || host.endsWith("trakt.tv") || host.endsWith("simkl.com") || host.endsWith("opensubtitles.com")
+                    || host.endsWith("subdl.com") || host.endsWith("subsource.net") || host.endsWith("real-debrid.com")
+                    || host.endsWith("torbox.app") || host.endsWith("github.com") || host.endsWith("githubusercontent.com");
+        } catch (Exception ignored) { return true; }
+    }
     private Got get(String target, int timeoutMs, int hops, boolean insecure, java.util.Map<String, String> extra) throws IOException {
         URL url = new URL(target);
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        if (insecure && c instanceof HttpsURLConnection) {
+        if (insecure && !requiresStrictTls(target) && c instanceof HttpsURLConnection) {
             HttpsURLConnection hc = (HttpsURLConnection) c;
             hc.setSSLSocketFactory(trustAll().getSocketFactory());
             hc.setHostnameVerifier((h, s) -> true);
@@ -1051,7 +1112,7 @@ final class Helper {
         try { status = c.getResponseCode(); }
         catch (javax.net.ssl.SSLException e) {
             c.disconnect();
-            if (!insecure && target.toLowerCase(Locale.US).startsWith("https:")) {
+            if (!insecure && !requiresStrictTls(target) && target.toLowerCase(Locale.US).startsWith("https:")) {
                 log("certificate not valid (" + e.getMessage() + "), retried without the check");
                 return get(target, timeoutMs, hops, true, extra);
             }
@@ -1087,6 +1148,16 @@ final class Helper {
             }}, new SecureRandom());
             return s;
         } catch (Exception e) { throw new RuntimeException(e); }
+    }
+    private static byte[] readLimited(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536]; int n; long total = 0;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) return null;
+            b.write(buf, 0, n);
+        }
+        return b.toByteArray();
     }
     private static byte[] readAll(InputStream in) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
@@ -1407,7 +1478,7 @@ final class Helper {
                 } catch (Exception ignored) {}
             }
             log("imdb ratings: downloading");
-            long[] keys = new long[1 << 21];
+            long[] keys = new long[1 << 19];
             int n = 0;
             try (Got g = get("https://datasets.imdbws.com/title.ratings.tsv.gz", 180000)) {
                 if (g.status != 200) throw new IOException("HTTP " + g.status);
@@ -1431,6 +1502,7 @@ final class Helper {
             Imdb t = new Imdb();
             t.at = System.currentTimeMillis(); t.n = n; t.ids = new int[n]; t.r = new byte[n];
             for (int i = 0; i < n; i++) { t.r[i] = (byte) (keys[i] % 256); t.ids[i] = (int) (keys[i] / 256); }
+            keys = null; // allow GC before serializing cache to disk
             log("imdb ratings: " + n + " titles");
             try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(f), 65536))) {
                 o.writeLong(t.at); o.writeInt(n);

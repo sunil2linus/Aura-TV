@@ -23,6 +23,7 @@
     var BUILD = global.TV_BUILD || { version: "0", scripts: [], styles: [] };
     var RAW = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/app/";
     var KEY = "apltv.bundle";
+    var IDB_FLAG = "apltv.bundle.idb";
 
     function cmp(a, b) {
         a = String(a || "0").split("."); b = String(b || "0").split(".");
@@ -35,92 +36,132 @@
     function readBundle() {
         try { return JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) { return null; }
     }
-    function markBad(b) {
+    function readIdbBundle(cb) {
+        var settled = false;
+        function fin(b) { if (settled) return; settled = true; clearTimeout(t); cb(b || null); }
+        var t = setTimeout(function () { fin(null); }, 1500);
+        try {
+            var rq = global.indexedDB.open("apltv", 1);
+            rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains("kv")) rq.result.createObjectStore("kv"); };
+            rq.onsuccess = function () {
+                try {
+                    var tx = rq.result.transaction("kv", "readonly");
+                    var g = tx.objectStore("kv").get(KEY);
+                    g.onsuccess = function () { fin(g.result || null); };
+                    g.onerror = function () { fin(null); };
+                } catch (e2) { fin(null); }
+            };
+            rq.onerror = rq.onblocked = function () { fin(null); };
+        } catch (e) { fin(null); }
+    }
+    function markBad(b, fromIdb) {
+        if (fromIdb) {
+            try { global.localStorage.removeItem(IDB_FLAG); } catch (x0) {}
+            try {
+                b.bad = true;
+                var rq = global.indexedDB.open("apltv", 1);
+                rq.onsuccess = function () {
+                    try { rq.result.transaction("kv", "readwrite").objectStore("kv").put(b, KEY); } catch (e2) {}
+                };
+            } catch (e1) {}
+            return;
+        }
         try { b.bad = true; global.localStorage.setItem(KEY, JSON.stringify(b)); }
         catch (e) { try { global.localStorage.removeItem(KEY); } catch (x) {} }
     }
 
     // Updates only on the screen, Samsung, LG or Android (the PC preview always runs the local files)
     var onTv = !!(global.tizen || global.PalmSystem || global.PalmServiceBridge || global.webOSSystem || global.APLAndroid);
-    var bundle = onTv ? readBundle() : null;
-    var useBundle = !!(bundle && !bundle.bad && bundle.files && (bundle.loader || 1) <= LOADER &&
-                       cmp(bundle.version, BUILD.version) > 0);
+    var lsBundle = onTv ? readBundle() : null;
+    var hasIdbFlag = false;
+    try { hasIdbFlag = !!(onTv && !lsBundle && global.indexedDB && global.localStorage.getItem(IDB_FLAG) === "1"); } catch (eFlag) {}
 
-    global.TV_UPDATE = {
-        LOADER: LOADER, REPO: REPO, BRANCH: BRANCH, RAW: RAW, KEY: KEY, cmp: cmp,
-        installed: BUILD.version,
-        running: useBundle ? bundle.version : BUILD.version,
-        fromBundle: useBundle
-    };
+    function startBoot(bundle, fromIdb) {
+        var useBundle = !!(bundle && !bundle.bad && bundle.files && (bundle.loader || 1) <= LOADER &&
+                           cmp(bundle.version, BUILD.version) > 0);
 
-    var failed = false;
-    function fallBack(why) {
-        if (failed || !useBundle) return;
-        failed = true;
-        markBad(bundle);
-        try { console.error("APL TV: version " + bundle.version + " set aside (" + why + "), back to the installed version"); } catch (e) {}
-        global.location.reload();
-    }
+        global.TV_UPDATE = {
+            LOADER: LOADER, REPO: REPO, BRANCH: BRANCH, RAW: RAW, KEY: KEY, IDB_FLAG: IDB_FLAG, cmp: cmp,
+            installed: BUILD.version,
+            running: useBundle ? bundle.version : BUILD.version,
+            fromBundle: useBundle
+        };
 
-    if (useBundle) {
-        // An error while the downloaded version starts, or nothing on screen: the installed version
-        global.addEventListener("error", function () { if (!global.TV_BOOT_OK) fallBack("error"); });
-        setTimeout(function () { if (!global.TV_BOOT_OK) fallBack("nothing displayed"); }, 20000);
-        // The new version's page and styles
-        if (bundle.body) {
-            var tail = document.getElementById("tv-boot");
-            var holder = document.createElement("div");
-            holder.innerHTML = bundle.body;
-            while (document.body.firstChild && document.body.firstChild !== tail) document.body.removeChild(document.body.firstChild);
-            while (holder.firstChild) document.body.insertBefore(holder.firstChild, tail);
+        var failed = false;
+        function fallBack(why) {
+            if (failed || !useBundle) return;
+            failed = true;
+            markBad(bundle, fromIdb);
+            try { console.error("APL TV: version " + bundle.version + " set aside (" + why + "), back to the installed version"); } catch (e) {}
+            global.location.reload();
         }
-        var links = document.querySelectorAll("link[data-app-css]");
-        (bundle.styles || []).forEach(function (path) {
-            if (bundle.files[path] === undefined) return;
-            for (var k = 0; k < links.length; k++) if (links[k].getAttribute("href") === path) links[k].disabled = true;
-            var st = document.createElement("style");
-            st.textContent = bundle.files[path];
-            document.head.appendChild(st);
-        });
-    }
 
-    /* Scripts in order: skip unused i18n bundles (~340 KB saved on English devices) */
-    var wantLang = "en";
-    try {
-        var pr = JSON.parse(global.localStorage.getItem("apltv.prefs") || "{}") || {};
-        var prefLang = pr.language && pr.language !== "auto" ? String(pr.language) : String((global.navigator && global.navigator.language) || "en");
-        wantLang = prefLang.toLowerCase().slice(0, 2);
-    } catch (e) {}
-    var list = (useBundle ? bundle.scripts : BUILD.scripts).filter(function (p) {
-        var m = /^js\/lang-([a-z]{2})\.js$/.exec(p);
-        return !m || m[1] === wantLang;
-    });
-    // Packaged-only ordered parallel loading: when all scripts are external files (!useBundle) and the WebView
-    // supports ordered async=false, insert them in one pass so the browser fetches in parallel while executing
-    // strictly in manifest order. Downloaded OTA bundles (which mix inline code + local keys) keep the sequential loader.
-    var canParallel = !useBundle && ("async" in document.createElement("script"));
-    global.TV_UPDATE.parallelBoot = canParallel;
-    if (canParallel) {
-        for (var pi = 0; pi < list.length; pi++) {
-            var ps = document.createElement("script");
-            ps.async = false;
-            ps.src = list[pi];
-            document.body.appendChild(ps);
-        }
-    } else {
-        var i = 0;
-        (function next() {
-            if (i >= list.length) return;
-            var path = list[i++], s = document.createElement("script");
-            if (useBundle && bundle.files[path] !== undefined) {
-                s.text = bundle.files[path] + "\n//# sourceURL=" + path;
-                document.body.appendChild(s);
-                next();
-            } else {
-                s.src = path;
-                s.onload = s.onerror = next;
-                document.body.appendChild(s);
+        if (useBundle) {
+            // An error while the downloaded version starts, or nothing on screen: the installed version
+            global.addEventListener("error", function () { if (!global.TV_BOOT_OK) fallBack("error"); });
+            setTimeout(function () { if (!global.TV_BOOT_OK) fallBack("nothing displayed"); }, 20000);
+            // The new version's page and styles
+            if (bundle.body) {
+                var tail = document.getElementById("tv-boot");
+                var holder = document.createElement("div");
+                holder.innerHTML = bundle.body;
+                while (document.body.firstChild && document.body.firstChild !== tail) document.body.removeChild(document.body.firstChild);
+                while (holder.firstChild) document.body.insertBefore(holder.firstChild, tail);
             }
-        })();
+            var links = document.querySelectorAll("link[data-app-css]");
+            (bundle.styles || []).forEach(function (path) {
+                if (bundle.files[path] === undefined) return;
+                for (var k = 0; k < links.length; k++) if (links[k].getAttribute("href") === path) links[k].disabled = true;
+                var st = document.createElement("style");
+                st.textContent = bundle.files[path];
+                document.head.appendChild(st);
+            });
+        }
+
+        /* Scripts in order: skip unused i18n bundles (~340 KB saved on English devices) */
+        var wantLang = "en";
+        try {
+            var pr = JSON.parse(global.localStorage.getItem("apltv.prefs") || "{}") || {};
+            var prefLang = pr.language && pr.language !== "auto" ? String(pr.language) : String((global.navigator && global.navigator.language) || "en");
+            wantLang = prefLang.toLowerCase().slice(0, 2);
+        } catch (e) {}
+        var list = (useBundle ? bundle.scripts : BUILD.scripts).filter(function (p) {
+            var m = /^js\/lang-([a-z]{2})\.js$/.exec(p);
+            return !m || m[1] === wantLang;
+        });
+        // Packaged-only ordered parallel loading: when all scripts are external files (!useBundle) and the WebView
+        // supports ordered async=false, insert them in one pass so the browser fetches in parallel while executing
+        // strictly in manifest order. Downloaded OTA bundles (which mix inline code + local keys) keep the sequential loader.
+        var canParallel = !useBundle && ("async" in document.createElement("script"));
+        global.TV_UPDATE.parallelBoot = canParallel;
+        if (canParallel) {
+            for (var pi = 0; pi < list.length; pi++) {
+                var ps = document.createElement("script");
+                ps.async = false;
+                ps.src = list[pi];
+                document.body.appendChild(ps);
+            }
+        } else {
+            var i = 0;
+            (function next() {
+                if (i >= list.length) return;
+                var path = list[i++], s = document.createElement("script");
+                if (useBundle && bundle.files[path] !== undefined) {
+                    s.text = bundle.files[path] + "\n//# sourceURL=" + path;
+                    document.body.appendChild(s);
+                    next();
+                } else {
+                    s.src = path;
+                    s.onload = s.onerror = next;
+                    document.body.appendChild(s);
+                }
+            })();
+        }
+    }
+
+    if (hasIdbFlag) {
+        readIdbBundle(function (idbBundle) { startBoot(idbBundle, true); });
+    } else {
+        startBoot(lsBundle, false);
     }
 })(window);

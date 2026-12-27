@@ -163,6 +163,7 @@
             }
             if (saved && saved.url === e.url && Date.now() - saved.at < MAX_AGE && !force) { apply(src.id, saved); return; }
             if (saved && saved.url === e.url) apply(src.id, saved);          // the old one meanwhile
+            if (!force && TV.isWifi && !TV.isWifi()) { TV.log("guide: skipped full XMLTV download on cellular"); return; }
             var ids = {}, chans = cat.live.chans.filter(function (c) { return c.src === src.id; });
             chans.forEach(function (c) { if (c.epg) ids[c.epg] = 1; });
             var map = epgMap();

@@ -493,7 +493,8 @@
             addonParkCycles[url] = cyc;
             var dur = cyc === 1 ? ADDON_DOWN_MS : cyc === 2 ? 30 * 60000 : 60 * 60000;
             addonDownUntil[url] = Date.now() + dur;
-            TV.log("stremio: parking failing background addon for " + Math.round(dur / 60000) + "m: " + url);
+            var safeOrigin = String(url).replace(/^(https?:\/\/[^\/?#]+).*$/, "$1");
+            TV.log("stremio: parking failing background addon for " + Math.round(dur / 60000) + "m: " + safeOrigin);
         }
     }
     function isSharedProxyAddon(ad) {
@@ -2011,7 +2012,7 @@
        is not enough: every on-device stream of a source has the same one ("[TB ⚡] Torrentio"). */
     function pickOf(x) {
         var t = textOf(x);
-        return { m: 1, g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || ""), q: qualityOf(t), z: gigs(t), l: isDebridUri(x.link) ? x.link : "" };
+        return { m: 1, g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || ""), q: qualityOf(t), z: gigs(t, x), l: isDebridUri(x.link) ? x.link : "" };
     }
     /* The stream of this list that is the picked one, or the nearest to it (the next episode's); none: null */
     function pickedIn(p, list) {
@@ -2024,7 +2025,7 @@
         if (p.q === undefined) return same.filter(function (x) { return String(x.s.name || "") === p.n; })[0] || null;
         var best = null, bestD = Infinity;
         same.forEach(function (x) {
-            var t = textOf(x), z = gigs(t);
+            var t = textOf(x), z = gigs(t, x);
             if (qualityOf(t) !== p.q) return;
             var d = (p.z && z ? Math.abs(Math.log(z / p.z)) : p.z || z ? 1 : 0) + (String(x.s.name || "") === p.n ? 0 : 0.1);
             if (d < bestD) { bestD = d; best = x; }
@@ -2368,15 +2369,15 @@
             var budget = !same && TV.netSpeed ? TV.netSpeed.budgetGigs(u && u.type) : 0;
             if (budget > 0) {
                 var fits = [], over = [];
-                ordered.forEach(function (x) { var g = gigs(textOf(x)); if (!g || g <= budget) fits.push(x); else over.push(x); });
-                over.sort(function (a, b) { return gigs(textOf(a)) - gigs(textOf(b)); });
+                ordered.forEach(function (x) { var g = gigs(textOf(x), x); if (!g || g <= budget) fits.push(x); else over.push(x); });
+                over.sort(function (a, b) { return gigs(textOf(a), a) - gigs(textOf(b), b); });
                 if (over.length) TV.log("stremio: speed " + Math.round(TV.netSpeed.estimate()) + " Mbps, up to " + budget.toFixed(1) + " GB first, " + over.length + " heavier after");
                 ordered = fits.concat(over);
             }
             if (!same && sessionMaxGigs > 0 && (sessionMaxKey === keyUrl || sessionMaxKey === url) && (Date.now() - sessionMaxAt) < 1200000) {
                 var comfy = [], heavy = [];
                 ordered.forEach(function (x) {
-                    var g = gigs(textOf(x));
+                    var g = gigs(textOf(x), x);
                     if (!g || g <= sessionMaxGigs * 1.25) comfy.push(x); else heavy.push(x);
                 });
                 if (comfy.length) ordered = comfy.concat(heavy);
@@ -2441,12 +2442,35 @@
     var sessionMaxGigs = 0, sessionMaxKey = "", sessionMaxAt = 0;
     function rememberComfort(stream, url) {
         if (!stream) return;
-        var g = gigs(textOf(stream));
+        var g = gigs(textOf(stream), stream);
         if (g > 0) {
             sessionMaxGigs = (sessionMaxKey === (url || "") && sessionMaxGigs > 0) ? Math.min(sessionMaxGigs, g) : g;
             sessionMaxKey = url || "";
             sessionMaxAt = Date.now();
         }
+    }
+    /* Returns the default stream resolve() will try first (respecting netSpeed budget and failed links) so UI checkmarks match playback. */
+    function pickBestDefault(list, mediaType) {
+        if (!Array.isArray(list) || !list.length) return null;
+        var ordered = list.slice();
+        var budget = TV.netSpeed ? TV.netSpeed.budgetGigs(mediaType) : 0;
+        if (budget > 0) {
+            var fits = [], over = [];
+            ordered.forEach(function (x) { var g = gigs(textOf(x), x); if (!g || g <= budget) fits.push(x); else over.push(x); });
+            over.sort(function (a, b) { return gigs(textOf(a), a) - gigs(textOf(b), b); });
+            ordered = fits.concat(over);
+        }
+        var nowF = Date.now();
+        for (var i = 0; i < ordered.length; i++) {
+            var x = ordered[i];
+            if (!x || !x.link || blockedReason(x.link)) continue;
+            var fAt = failedDebrid[x.link];
+            if (fAt && (nowF - fAt) <= FAILED_DEBRID_TTL) continue;
+            var hkF = hashFailKey(x.link), fhAt = hkF && failedHashes[hkF];
+            if (fhAt && (nowF - fhAt) <= FAILED_DEBRID_TTL) continue;
+            return x;
+        }
+        return ordered[0];
     }
     function nextStepDown(stremioUrl, currentLink, listOverride) {
         var list = listOverride;
@@ -2465,7 +2489,7 @@
         }
         if (!list || list.length < 2) return null;
         var cur = list.filter(function (x) { return x.link === currentLink; })[0] || list[0];
-        var curT = cur ? textOf(cur) : "", curQ = qualityOf(curT), curG = gigs(curT);
+        var curT = cur ? textOf(cur) : "", curQ = qualityOf(curT), curG = gigs(curT, cur);
         var nowF = Date.now();
         var avail = list.filter(function (x) {
             if (!x || !x.link || x.link === currentLink) return false;
@@ -2475,12 +2499,12 @@
         if (!avail.length) return null;
         function pickBest(arr) { return arr && arr.length ? arr[0] : null; }
         function makeResult(x, prefix) {
-            var sz = sizeOf(textOf(x));
+            var sz = sizeOf(textOf(x), x);
             return { stream: x, label: prefix + (sz ? " (" + sz + ")" : "") };
         }
         if (curQ === "2160p" || curQ === "1440p") {
             var lighter4k = pickBest(avail.filter(function (x) {
-                var t = textOf(x), q = qualityOf(t), g = gigs(t);
+                var t = textOf(x), q = qualityOf(t), g = gigs(t, x);
                 return (q === "2160p" || q === "1440p") && g > 0 && (curG > 0 ? g <= curG * 0.65 : g <= 18);
             }));
             if (lighter4k) return makeResult(lighter4k, "Switch to lighter 4K");
@@ -2488,7 +2512,7 @@
             if (best1080) return makeResult(best1080, "Switch to 1080p");
         }
         var lighter1080 = curQ === "1080p" && curG > 0 ? pickBest(avail.filter(function (x) {
-            var t = textOf(x), q = qualityOf(t), g = gigs(t);
+            var t = textOf(x), q = qualityOf(t), g = gigs(t, x);
             return q === "1080p" && g > 0 && g <= curG * 0.65;
         })) : null;
         if (lighter1080) return makeResult(lighter1080, "Switch to lighter 1080p");
@@ -2513,7 +2537,7 @@
         delete resolvedDebrid[link];
         return resolveLink(link);
     }
-    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, parseBadges: parseBadges, rankedCandidates: rankedCandidates, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
+    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, pickBest: pickBestDefault, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, parseBadges: parseBadges, rankedCandidates: rankedCandidates, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,

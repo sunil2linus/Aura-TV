@@ -200,15 +200,18 @@
     var BATCH_SIZE = 100;
     var ratingsMap = Object.create(null);
     var ratingsLoaded = false;
+    var ratingsEpoch = 0;
     var ratingsReady = (TV.idb && TV.idb.get)
-        ? TV.idb.get(RATINGS_IDB).then(function (saved) {
-            if (saved && typeof saved === "object") {
-                Object.keys(saved).forEach(function (k) {
-                    if (!ratingsMap[k]) ratingsMap[k] = saved[k];
-                });
-            }
-            ratingsLoaded = true;
-        }, function () { ratingsLoaded = true; })
+        ? (function (ep) {
+            return TV.idb.get(RATINGS_IDB).then(function (saved) {
+                if (ep === ratingsEpoch && saved && typeof saved === "object") {
+                    Object.keys(saved).forEach(function (k) {
+                        if (!ratingsMap[k]) ratingsMap[k] = saved[k];
+                    });
+                }
+                ratingsLoaded = true;
+            }, function () { ratingsLoaded = true; });
+        })(ratingsEpoch)
         : Promise.resolve().then(function () { ratingsLoaded = true; });
     var saveTimer = null;
     function saveRatingsSoon() {
@@ -405,23 +408,37 @@
             if (now < rateLimitedUntil || now < badKeyUntil) return Promise.resolve(false);
             var buckets = Object.create(null);
             var seenInCall = Object.create(null);
+            var waitInflight = [];
+            var waitSeen = [];
             for (var i = 0; i < items.length; i++) {
                 var entry = items[i];
                 if (!entry) continue;
                 var item = entry.item || entry;
                 var meta = entry.meta || (TV.meta && TV.meta.known ? TV.meta.known(item) : null);
                 var info = idsOf(item, meta);
-                var ks = cacheKeysOf(info);
-                var fresh = false;
-                for (var ki = 0; ki < ks.length; ki++) {
-                    if (isFresh(ratingsMap[ks[ki]], now)) { fresh = true; break; }
+                var tKey = info.tmdb > 0 ? (info.media + ":t:" + info.tmdb) : "";
+                var iKey = info.imdb ? (info.media + ":i:" + info.imdb) : "";
+                var tEnt = tKey ? ratingsMap[tKey] : null;
+                var iEnt = iKey ? ratingsMap[iKey] : null;
+                if ((tEnt && (tEnt.rt > 0 || tEnt.imdb > 0) && isFresh(tEnt, now)) ||
+                    (iEnt && (iEnt.rt > 0 || iEnt.imdb > 0) && isFresh(iEnt, now))) continue;
+                // If TMDB lookup previously missed, fall back to IMDb ID when available instead of skipping
+                var prov = "", idVal = "";
+                if (info.tmdb > 0 && !(tEnt && isFresh(tEnt, now))) {
+                    prov = "tmdb"; idVal = String(info.tmdb);
+                } else if (info.imdb && !(iEnt && isFresh(iEnt, now))) {
+                    prov = "imdb"; idVal = info.imdb;
                 }
-                if (fresh) continue;
-                var prov = info.tmdb > 0 ? "tmdb" : (info.imdb ? "imdb" : "");
-                var idVal = info.tmdb > 0 ? String(info.tmdb) : info.imdb;
                 if (!prov || !idVal) continue;
                 var reqKey = info.media + ":" + prov + ":" + idVal;
-                if (seenInCall[reqKey] || inflightBatch[reqKey]) continue;
+                if (seenInCall[reqKey]) continue;
+                if (inflightBatch[reqKey]) {
+                    if (waitSeen.indexOf(inflightBatch[reqKey]) < 0) {
+                        waitSeen.push(inflightBatch[reqKey]);
+                        waitInflight.push(inflightBatch[reqKey]);
+                    }
+                    continue;
+                }
                 seenInCall[reqKey] = 1;
                 var bKey = prov + "|" + info.media;
                 if (!buckets[bKey]) buckets[bKey] = [];
@@ -436,25 +453,29 @@
                     tasks.push({ prov: prov, media: media, slice: slice });
                 }
             });
-            if (!tasks.length) return Promise.resolve(false);
+            if (!tasks.length) {
+                return waitInflight.length ? Promise.all(waitInflight).then(function () { return false; }) : Promise.resolve(false);
+            }
             var anyChanged = false;
             var idx = 0;
             function nextTask() {
                 if (idx >= tasks.length) return Promise.resolve(anyChanged);
                 var t = tasks[idx++];
-                var ids = t.slice.map(function (x) { inflightBatch[x.reqKey] = 1; return x.id; });
-                return postRatingsChunk(t.prov, t.media, ids).then(function (ch) {
-                    t.slice.forEach(function (x) { delete inflightBatch[x.reqKey]; });
+                var ids = t.slice.map(function (x) { return x.id; });
+                var chunkP = postRatingsChunk(t.prov, t.media, ids);
+                t.slice.forEach(function (x) { inflightBatch[x.reqKey] = chunkP; });
+                return chunkP.then(function (ch) {
+                    t.slice.forEach(function (x) { if (inflightBatch[x.reqKey] === chunkP) delete inflightBatch[x.reqKey]; });
                     if (ch) anyChanged = true;
                     return nextTask();
                 }, function () {
-                    t.slice.forEach(function (x) { delete inflightBatch[x.reqKey]; });
+                    t.slice.forEach(function (x) { if (inflightBatch[x.reqKey] === chunkP) delete inflightBatch[x.reqKey]; });
                     return nextTask();
                 });
             }
             return nextTask().then(function (ch) {
-                if (ch) notifyRatings(true);
-                return ch;
+                var finish = function () { if (ch) notifyRatings(true); return ch; };
+                return waitInflight.length ? Promise.all(waitInflight).then(finish, finish) : finish();
             });
         };
         return ratingsLoaded ? run() : ratingsReady.then(run);
@@ -505,7 +526,11 @@
         if (TV.save) TV.save("mdblistKey", clean);
         rateLimitedUntil = 0;
         badKeyUntil = 0;
+        ratingsEpoch++;
+        ratingsLoaded = true;
+        ratingsReady = Promise.resolve();
         ratingsMap = Object.create(null);
+        inflightBatch = Object.create(null);
         if (TV.idb && TV.idb.set) TV.idb.set(RATINGS_IDB, ratingsMap);
     }
 

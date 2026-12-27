@@ -1,6 +1,8 @@
 import Foundation
 import WebKit
 import UIKit
+import Security
+import AVKit
 
 /// WKWebView <-> Swift bridge injecting window.APLAndroid at document start.
 /// Deliberately omits `typeText` (so iOS uses native visible <input> keyboard/paste)
@@ -15,11 +17,12 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
     private static let allowedLinks = [
         "https://www.youtube.com/watch?v=",
-        "https://github.com/sunil2linus/APL-TV/releases/",
         "https://github.com/sunil2linus/Aura-TV/releases/",
         "https://real-debrid.com",
         "https://torbox.app",
-        "https://www.themoviedb.org/signup"
+        "https://www.themoviedb.org/signup",
+        "https://trakt.tv",
+        "https://simkl.com"
     ]
 
     static func buildBootstrapScript(initialState: [String: Any]) -> WKUserScript {
@@ -85,7 +88,30 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 exit: function () { post("exit", []); },
                 background: function () { post("background", []); },
                 startHelper: function () { post("startHelper", []); },
-                openLink: function (url) { post("openLink", [String(url || "")]); return true; },
+                openLink: function (url) {
+                    var u = String(url || "");
+                    if (!u || u.indexOf("\\\\") >= 0 || u.indexOf("@") >= 0) return false;
+                    var allow = [
+                        "https://www.youtube.com/watch?v=",
+                        "https://github.com/sunil2linus/Aura-TV/releases/",
+                        "https://real-debrid.com",
+                        "https://torbox.app",
+                        "https://www.themoviedb.org/signup",
+                        "https://trakt.tv",
+                        "https://simkl.com"
+                    ];
+                    var ok = false;
+                    for (var i = 0; i < allow.length; i++) {
+                        var p = allow[i];
+                        if (u.indexOf(p) !== 0) continue;
+                        if (p.charAt(p.length - 1) === "/" || p.charAt(p.length - 1) === "=") { ok = true; break; }
+                        var rest = u.slice(p.length);
+                        if (!rest || rest.charAt(0) === "/") { ok = true; break; }
+                    }
+                    if (!ok) return false;
+                    post("openLink", [u]);
+                    return true;
+                },
                 openExternal: function (url, title, subUrl) {
                     post("openExternal", [String(url || ""), String(title || ""), String(subUrl || "")]);
                     return true;
@@ -93,6 +119,13 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 request: function () { return syncCall("request", []); },
                 shelf: function (json) { post("shelf", [String(json || "")]); },
                 editing: function (on) { post("editing", [!!on]); },
+                secureGet: function (key) { return syncCall("secureGet", [String(key || "")]); },
+                secureSet: function (key, val) { post("secureSet", [String(key || ""), val === null || val === undefined ? "" : String(val)]); },
+                traktAuthAsync: function (reqId, authUrl, scheme) { post("traktAuthAsync", [reqId | 0, String(authUrl || ""), String(scheme || "auratv")]); },
+                supportsPiP: function () { return !!S.supportsPiP; },
+                isInPiP: function () { return !!S.inPiP; },
+                setAutoPiPEnabled: function (on) { post("setAutoPiPEnabled", [!!on]); },
+                supportsCatalogScan: function () { return false; },
                 catalogScan: function () {},
                 isCatalogScanRunning: function () { return false; },
                 canInstallApks: function () { return false; },
@@ -255,7 +288,23 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             VodTrace.log(tag, msg)
         case "clearVodLog":
             VodTrace.clear()
-        case "background", "exit", "light", "shelf", "editing", "crashDone":
+        case "editing":
+            controller?.setEditing((args.first as? Bool) ?? false)
+        case "setAutoPiPEnabled":
+            player?.setAutoPiPEnabled((args.first as? Bool) ?? true)
+        case "secureSet":
+            if let k = args.first as? String {
+                let v = args.count > 1 ? ((args[1] as? String) ?? "") : ""
+                Self.secureStore(key: k, value: v)
+            }
+        case "traktAuthAsync":
+            guard args.count >= 2, let reqId = (args[0] as? NSNumber)?.intValue,
+                  let authUrl = args[1] as? String else { return }
+            let scheme = args.count > 2 ? ((args[2] as? String) ?? "auratv") : "auratv"
+            controller?.startWebAuth(urlStr: authUrl, callbackScheme: scheme) { [weak self] cbUrl, err in
+                self?.replyAuraCb(reqId: reqId, payload: VodTrace.jsonString(["url": cbUrl, "error": err]))
+            }
+        case "background", "exit", "light", "shelf", "crashDone":
             break
 
         // Debrid & Scrapers
@@ -383,6 +432,9 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 "tail": tail
             ]
             return VodTrace.jsonString(out)
+        case "secureGet":
+            let key = (args.first as? String) ?? ""
+            return Self.secureRead(key: key)
         case "request", "crashReport":
             return "{}"
         default:
@@ -427,5 +479,43 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         DispatchQueue.main.async {
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         }
+    }
+
+    // MARK: - Keychain Secure Storage (Trakt / Simkl tokens)
+
+    private static func secureQuery(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.sunil2linus.auratv.secure",
+         kSecAttrAccount as String: key]
+    }
+
+    private static func secureRead(key: String) -> String {
+        guard !key.isEmpty else { return "" }
+        var q = secureQuery(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var res: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &res)
+        guard status == errSecSuccess, let data = res as? Data else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func secureStore(key: String, value: String) {
+        guard !key.isEmpty else { return }
+        var q = secureQuery(key)
+        if value.isEmpty {
+            SecItemDelete(q as CFDictionary)
+            return
+        }
+        let attrs: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            q.merge(attrs) { _, new in new }
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        _ = status
     }
 }

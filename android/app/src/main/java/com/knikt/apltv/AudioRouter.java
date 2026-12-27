@@ -120,6 +120,13 @@ final class AudioRouter {
         }
     }
 
+    private static final java.util.concurrent.ExecutorService PROBE_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "aura-audio-route");
+                t.setDaemon(true);
+                return t;
+            });
+
     static Object registerListener(Context ctx, final Runnable onChanged) {
         if (ctx == null || onChanged == null) return null;
         try {
@@ -131,13 +138,17 @@ final class AudioRouter {
             final Runnable debouncedRefresh = new Runnable() {
                 @Override
                 public void run() {
-                    Profile prev = cached;
-                    Profile next = refresh(appCtx);
-                    if (prev == null || !prev.sameRoute(next)) {
-                        try {
-                            onChanged.run();
-                        } catch (Throwable ignored) {}
-                    }
+                    PROBE_EXEC.execute(() -> {
+                        Profile prev = cached;
+                        Profile next = refresh(appCtx);
+                        if (prev == null || !prev.sameRoute(next)) {
+                            handler.post(() -> {
+                                try {
+                                    onChanged.run();
+                                } catch (Throwable ignored) {}
+                            });
+                        }
+                    });
                 }
             };
             final Runnable scheduleRefresh = new Runnable() {
@@ -153,7 +164,10 @@ final class AudioRouter {
             if (Build.VERSION.SDK_INT >= 23) {
                 handle.deviceCb = Api23.registerCallback(am, handler, scheduleRefresh);
             }
-            if (Build.VERSION.SDK_INT >= 26) {
+            // On API 33+, getAudioDevicesForAttributes queries the active route with zero AudioTrack allocation.
+            // On API < 33, avoid probing on every playback config change (it allocates a silent PCM AudioTrack);
+            // AudioDeviceCallback + ACTION_HDMI_AUDIO_PLUG already catch real hardware route changes.
+            if (Build.VERSION.SDK_INT >= 33) {
                 handle.playbackCb = Api26.registerPlaybackCallback(am, handler, scheduleRefresh);
             }
             try {
@@ -355,7 +369,7 @@ final class AudioRouter {
             int type = device.getType();
             String name = deviceDisplayName(device, type);
 
-            if (isHeadphoneType(type)) {
+            if (isHeadphoneDevice(device, type)) {
                 return new Profile(true, name, "", 2);
             }
 
@@ -373,14 +387,24 @@ final class AudioRouter {
             return new Profile(false, name, spdif, maxChannels);
         }
 
-        private static boolean isHeadphoneType(int type) {
-            return type == AudioDeviceInfo.TYPE_USB_HEADSET
-                    || type == AudioDeviceInfo.TYPE_USB_DEVICE
-                    || type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+        private static boolean isHeadphoneDevice(AudioDeviceInfo device, int type) {
+            if (type == AudioDeviceInfo.TYPE_USB_HEADSET
                     || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                     || type == AudioDeviceInfo.TYPE_BLE_HEADSET
                     || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
+                    || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                return true;
+            }
+            if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+                int[] counts = device.getChannelCounts();
+                if (counts != null && counts.length > 0) {
+                    int maxCh = 0;
+                    for (int ch : counts) if (ch > maxCh) maxCh = ch;
+                    if (maxCh > 2) return false;
+                }
+                return true;
+            }
+            return false;
         }
 
         private static boolean isHdmiType(int type) {

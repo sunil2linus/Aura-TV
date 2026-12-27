@@ -994,6 +994,10 @@
     }
 
     function setDelay(d) {
+        if (!ext && TV.ANDROID && !TV.IOS) {
+            TV.toast("Subtitle delay on Android works with online subtitles (embedded delay is unsupported).");
+            return;
+        }
         delayMs = Math.max(-60000, Math.min(60000, d));
         TV.log("subtitle delay " + delayMs + " ms" + (ext ? " (OpenSubtitles)" : subsOn ? " (the video's own)" : ""));   // to follow it on the LG
         TV.player.subtitleDelay(delayMs);                  // the video's own subtitles move too
@@ -1038,8 +1042,12 @@
         }
         if (ext && os.list && os.list.some(function (o) { return !(os.tried && os.tried[o.id]); })) items.push({ label: "Try Next Subtitle", sub: "The next best online match", keep: true, run: tryNextOS });
         items.push({ head: T("Settings") });
-        items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
-        if (ext && ext.cues.length && global.APLAndroid && global.APLAndroid.audioVad) {
+        var embNoDelay = !ext && TV.ANDROID && !TV.IOS;
+        items.push({ label: T("Delay"), value: fmtDelay(), sub: embNoDelay ? "Online subtitles only on Android" : "", keep: true, run: function () {
+            if (embNoDelay) { TV.toast("Subtitle delay on Android works with online subtitles."); return; }
+            openPop("sync");
+        } });
+        if (ext && ext.cues.length && !TV.IOS && global.APLAndroid && global.APLAndroid.audioVad) {
             items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
         }
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
@@ -1409,15 +1417,19 @@
         if (pop && pop.kind === "tone") { updateTonePanel(); return; }
         if (!pop || !popEl) return;
         if (pop.kind === "sync") {
-            popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Subtitle Delay")) + "</div><div class='osd__sync'><span>◀</span><b>" + esc(fmtDelay()) + "</b><span>▶</span></div>" +
+            popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Subtitle Delay")) + "</div>" +
+                "<div class='osd__sync'><button type='button' class='osd__syncbtn' data-step='-1'>◀ −0.25s</button><b>" + esc(fmtDelay()) + "</b><button type='button' class='osd__syncbtn' data-step='1'>+0.25s ▶</button></div>" +
+                "<div class='osd__syncacts'><button type='button' class='osd__syncok'>" + esc(T("Done")) + "</button></div>" +
                 "<div class='osd__pophint'>" + esc(T("◀ ▶ 0.25 s (hold: faster) · a later subtitle: ▶ · OK: done")) + "</div>";
             popEl.className = "osd__pop is-on is-sync";
             return;
         }
         if (pop.kind === "line") {
             var cue = ext && ext.cues[pop.line], inS = cue ? Math.round((cue.s + delayMs - nowMs()) / 1000) : 0;
-            popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Sync to a Line")) + "</div><div class='osd__line'><span>◀</span><b>" + (cue ? cue.h : "") + "</b><span>▶</span></div>" +
-                "<div class='osd__pophint'>" + esc(T("OK the moment you hear these words")) + "<br>" +
+            popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Sync to a Line")) + "</div>" +
+                "<div class='osd__line'><button type='button' class='osd__syncbtn' data-step='-1'>◀</button><b>" + (cue ? cue.h : "") + "</b><button type='button' class='osd__syncbtn' data-step='1'>▶</button></div>" +
+                "<div class='osd__syncacts'><button type='button' class='osd__syncok'>" + esc(T("OK the moment you hear these words")) + "</button></div>" +
+                "<div class='osd__pophint'>" +
                 esc(inS > 0 ? T("Shown in {n} s with the delay of now", { n: inS }) : inS < 0 ? T("Shown {n} s ago with the delay of now", { n: -inS }) : T("Shown now")) + " · " + esc(T("◀ ▶ another line")) + "</div>";
             popEl.className = "osd__pop is-on is-sync is-line";
             return;
@@ -1501,7 +1513,7 @@
     function pipSupported() {
         var a = global.APLAndroid;
         try {
-            return !!(TV.ANDROID && !TV.IOS && a && typeof a.setAutoPiPEnabled === "function" &&
+            return !!(TV.ANDROID && a && typeof a.setAutoPiPEnabled === "function" &&
                 typeof a.supportsPiP === "function" && a.supportsPiP());
         } catch (e) { return false; }
     }
@@ -1521,7 +1533,7 @@
             var was = pipActive;
             pipActive = !!on;
             if (document && document.body) document.body.classList.toggle("is-pip", pipActive);
-            if (pipActive && open) { cancelSwipeSeek(true); hideBar(); hideSkipPill(); hideCast(); }
+            if (pipActive && open) { cancelSwipeSeek(true); closePop(true); closeList(); hideBar(); hideSkipPill(); hideCast(); }
             if (!pipActive && was) pipReturnedAt = Date.now();
         }
     };
@@ -1664,6 +1676,13 @@
         } });
         if (tsh) items.unshift({ label: T("Back to Live"), icon: "fwd10", run: function () { tsLive(); } });
         else if (tsOn()) items.unshift({ label: T("Pause Live TV"), icon: "pause", run: function () { tsPause(); } });
+        if (TV.ANDROID && TV.pref && TV.pref("playerBrightness") !== null && TV.pref("playerBrightness") !== undefined) {
+            items.push({ label: "Reset Brightness to Auto", icon: "sun", run: function () {
+                if (TV.setPref) TV.setPref("playerBrightness", null);
+                try { if (global.APLAndroid && global.APLAndroid.resetBrightness) global.APLAndroid.resetBrightness(); } catch (e) {}
+                TV.toast("Brightness reset to automatic");
+            } });
+        }
         sleepItem(items);
         TV.menu(ch.num + "  " + ch.name, items);
     }
@@ -2097,6 +2116,7 @@
             },
             onSubtitle: function (s) { if (s && s.text && !ext && ownLines.length < 200 && ownLines[ownLines.length - 1] !== s.text) ownLines.push(s.text); if (subsOn && !ext) showSub(s); },
             onEnded: function () {
+                cancelSwipeSeek(true);
                 o.ended = true;
                 save(true);
                 if (o.next && o.onEpisode && TV.pref("autoNext")) {
@@ -2351,7 +2371,7 @@
         }
         var img = new Image();
         img.onload = function () {
-            if (myGen !== trickGen || vod !== myVod || (!scrub && !touchSeek) || !vb || !vb.trick) return;
+            if (myGen !== trickGen || vod !== myVod || (!scrub && !touchSeek && !swipeSeek) || !vb || !vb.trick) return;
             trickCache[url] = 1;
             trickOrder.push(url);
             while (trickOrder.length > TRICK_MAX) delete trickCache[trickOrder.shift()];
@@ -2434,6 +2454,7 @@
         if (!open || mode !== "vod") return;
         if (Math.abs(s.target - s.base) >= 0.5) {
             lastSeekAt = Date.now();
+            putSub("");
             TV.player.seekTo(TV.clamp(s.target, 0, Math.max(0, s.duration - 2)));
         }
         drawVod();
@@ -2570,7 +2591,7 @@
         var dur = TV.player.duration(), pos = TV.player.position();
         if (!dur || dur < 300 || dur - pos > 40) return;
         nextShown = true;
-        nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + vod.art.replace(/'/g, "%27") + "')\"" : "") + "></div>" +
+        nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + esc(TV.cssUrl ? TV.cssUrl(vod.art) : String(vod.art).replace(/['"\\()]/g, "")) + "')\"" : "") + "></div>" +
             "<div class='osd__nexttxt'><small>" + esc(T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
             "<div class='osd__nextbtn'>" + TV.icon("play", 24) + "<span>" + esc(T("Play")) + "</span><i></i></div></div>";
         nextEl.classList.add("is-on");
@@ -2638,7 +2659,7 @@
         rateIndex = disliked ? 1 : 0;
         zone = "rate";
         rateEl.innerHTML = "<div class='osd__ratebox'>" +
-            (o.art ? "<div class='osd__rateart' style=\"background-image:url('" + o.art.replace(/'/g, "%27") + "')\"></div>" : "") +
+            (o.art ? "<div class='osd__rateart' style=\"background-image:url('" + esc(TV.cssUrl ? TV.cssUrl(o.art) : String(o.art).replace(/['"\\()]/g, "")) + "')\"></div>" : "") +
             "<div class='osd__ratebody'>" +
             "<div class='osd__ratekicker'>" + esc(T("Finished watching")) + "</div>" +
             "<div class='osd__ratetitle'>" + esc(o.title || "") + "</div>" +
@@ -2670,6 +2691,13 @@
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });
         if (vod && vod.next) items.push({ label: T("Next Episode") + "  ·  " + vod.next.label, icon: "fwd10", run: function () { goEpisode(vod.next); } });
+        if (TV.ANDROID && TV.pref && TV.pref("playerBrightness") !== null && TV.pref("playerBrightness") !== undefined) {
+            items.push({ label: "Reset Brightness to Auto", icon: "sun", run: function () {
+                if (TV.setPref) TV.setPref("playerBrightness", null);
+                try { if (global.APLAndroid && global.APLAndroid.resetBrightness) global.APLAndroid.resetBrightness(); } catch (e) {}
+                TV.toast("Brightness reset to automatic");
+            } });
+        }
         sleepItem(items);
         TV.menu(vod.title, items);
     }
@@ -2831,6 +2859,8 @@
             case K.LEFT: case K.INFO: drawLive(); tickClock(); show(); return;
             case K.PREV_CH: case K.PREV: if (prevCh) zapTo(prevCh); return;
             case K.CH_LIST: openList(); return;
+            case K.MENU: liveMenu(); return;
+            case K.CAPTIONS: openPop("subs"); return;
         }
         if (TV.isBack(code)) {
             if (shown) { hideBar(); return; }
@@ -2880,6 +2910,8 @@
                 if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(0); return; }
                 drawVod(); show(); return;
             case K.INFO: drawVod(); if (!scrub) openPop("info"); else show(); return;
+            case K.MENU: vodMenu(); return;
+            case K.CAPTIONS: openPop("subs"); return;
             case K.PLAY: hideCast(); TV.player.resume(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(); return;
             case K.PAUSE: TV.player.pause(); save(false); scheduleCastOnPause(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(0); return;
             case K.PLAYPAUSE:
@@ -3005,6 +3037,45 @@
         });
     }
 
+    function togglePlay() {
+        if (!open) { TV.player.toggle(); return; }
+        if (mode === "live") {
+            if (tsh && tsh.paused) tsResume(); else if (tsOn()) tsPause(); else TV.player.toggle();
+            drawLive(); show(1500);
+            return;
+        }
+        TV.player.toggle();
+        if (TV.player.state() === "PAUSED") {
+            save(false);
+            scheduleCastOnPause();
+            if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration());
+        } else {
+            hideCast();
+            if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+        }
+        drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
+    }
+    function touchPicture() {
+        if (!open || rateOpen) return;
+        if (mode === "live") {
+            if (tsh && tsh.paused) { tsResume(); drawLive(); show(1500); return; }
+            if (root.classList.contains("is-shown")) hideBar(); else touchShow();
+            return;
+        }
+        if (zone === "err" || zone === "next" || scrub) { screen.ok(); return; }
+        togglePlay();
+    }
+    function onRestore() {
+        if (!open) return;
+        if (mode === "vod" && vod) {
+            drawVod();
+            if (TV.player.state() === "PLAYING") {
+                hideCast();
+                if (TV.traktSync && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+            }
+        }
+    }
+
     TV.osd = {
         live: live, vod: vodPlay, isOpen: function () { return open; }, activeVod: function () { return open && mode === "vod" ? vod : null; }, buffering: buffering, error: error, number: number,
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
@@ -3012,6 +3083,7 @@
         previewTouchSeek: previewTouchSeek, endTouchSeek: endTouchSeek,
         swipeSeekStart: swipeSeekStart, swipeSeekMove: swipeSeekMove, swipeSeekPauseCommit: swipeSeekPauseCommit, swipeSeekEnd: swipeSeekEnd,
         swipeSeeking: function () { return !!swipeSeek; },
+        togglePlay: togglePlay, touchPicture: touchPicture, _onRestore: onRestore,
         touchBack: function () {
             if (!open || TV.topNav() !== screen) return false;
             if (swipeSeek || pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {

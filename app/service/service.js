@@ -62,7 +62,8 @@ function isLocal(req) {
    served here are let in; any other website is refused. Requests without an Origin are not from a page. */
 function originOk(req) {
     var o = String(req.headers.origin || "");
-    if (!o || o === "null" || /^(file|app|wgt):/i.test(o)) return true;
+    if (!o) return true;
+    if (o === "null" || /^(file|app|wgt):/i.test(o)) return isLocal(req);
     var m = /^https?:\/\/([^\/:]+)(?::(\d+))?$/i.exec(o);
     return !!m && String(m[2] || "80") === String(PORT) && (m[1] === "127.0.0.1" || m[1] === "localhost" || lanAddresses().indexOf(m[1]) !== -1);
 }
@@ -106,6 +107,12 @@ function redact(s) {
 
 /* ---------- outgoing requests (redirects, gzip) ---------- */
 var TLS_RETRY = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|DEPTH_ZERO/i;
+function requiresStrictTls(target) {
+    var m = /^https:\/\/([^\/:?#]+)/i.exec(String(target || ""));
+    if (!m) return false;
+    var h = m[1].toLowerCase();
+    return /(^|\.)(imdbws\.com|themoviedb\.org|mdblist\.com|trakt\.tv|simkl\.com|opensubtitles\.com|opensubtitles\.org|subdl\.com|subsource\.net|github\.com|githubusercontent\.com|real-debrid\.com|torbox\.app)$/.test(h);
+}
 function get(target, timeoutMs, cb, hops, insecure, extra) {
     hops = hops || 0;
     var lib = /^https:/i.test(target) ? https : http, finished = false;
@@ -137,8 +144,8 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
             finish(null, { status: res.statusCode, type: res.headers["content-type"] || "", body: out });
         });
         rq.on("error", function (e) {
-            // IPTV providers often have expired or self-made certificates: once more without the check
-            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message))) {
+            // IPTV providers often have expired or self-made certificates: once more without the check (never for API/auth/update hosts)
+            if (!insecure && /^https:/i.test(target) && !requiresStrictTls(target) && TLS_RETRY.test(String(e.code || e.message))) {
                 if (finished) return;
                 finished = true; clearTimeout(timer);
                 log("certificate not valid (" + (e.code || e.message) + "), retried without the check: " + redact(target).replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
@@ -737,9 +744,45 @@ var PHONE_IT = {
     "Device ID 1 (optional)": "Device ID 1 (facoltativo)",
     "Device ID 2 (optional)": "Device ID 2 (facoltativo)"
 };
+var PHONE_ES = {
+    "This code has expired": "Este código ha caducado",
+    "On the screen, open Aura TV › Settings › From your phone, then scan the new code.": "En la pantalla, abre Aura TV › Ajustes › Desde tu teléfono y escanea el nuevo código.",
+    "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Envía tu lista a la pantalla. Va directamente por tu Wi-Fi, sin pasar por ningún otro sitio.",
+    "Server": "Servidor",
+    "Username": "Usuario",
+    "Password": "Contraseña",
+    "The three details your provider gave you. A get.php link pasted in Server works too.": "Los tres datos de tu proveedor. También funciona pegar un enlace get.php en Servidor.",
+    "Playlist address (M3U)": "Dirección de la lista (M3U)",
+    "Paste the link of your M3U playlist.": "Pega el enlace de tu lista M3U.",
+    "Portal address": "Dirección del portal",
+    "MAC address": "Dirección MAC",
+    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "El portal (MAG, Ministra) y la dirección MAC registrada por tu proveedor. El número de serie y los IDs solo si los pide.",
+    "Serial number (optional)": "Número de serie (opcional)",
+    "Device ID 1 (optional)": "ID de dispositivo 1 (opcional)",
+    "Device ID 2 (optional)": "ID de dispositivo 2 (opcional)",
+    "Your Jellyfin or Emby server: its address, your user name and your password.": "Tu servidor Jellyfin o Emby: dirección, usuario y contraseña.",
+    "Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.": "Plex se vincula con un código: toca el botón, aparecerá un código en la TV y escríbelo en plex.tv/link.",
+    "Name (optional)": "Nombre (opcional)",
+    "My TV": "Mi TV",
+    "TV guide address, XMLTV (optional)": "Dirección de guía TV, XMLTV (opcional)",
+    "Send to the screen": "Enviar a la pantalla",
+    "Sent!": "¡Enviado!",
+    "Look at your screen: Aura TV is loading your playlist.": "Mira la pantalla: Aura TV está cargando tu lista.",
+    "Show the Plex code on the TV": "Mostrar código Plex en la TV",
+    "Fill in the server, the username and the password.": "Completa el servidor, usuario y contraseña.",
+    "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Completa el portal y una MAC como 00:1A:79:12:34:56.",
+    "Fill in the server's address and your user name.": "Completa la dirección del servidor y el usuario.",
+    "Paste the playlist's link.": "Pega el enlace de la lista.",
+    "Look at your TV: the Plex code is there. Type it on plex.tv/link.": "Mira la TV: ahí está el código Plex. Escríbelo en plex.tv/link.",
+    "This code has expired: scan the new one on the screen.": "Este código ha caducado: escanea el nuevo en la pantalla.",
+    "The screen did not answer. Is the phone on the same Wi-Fi?": "La pantalla no respondió. ¿El teléfono está en el mismo Wi-Fi?",
+    "TMDB key (optional)": "Clave TMDB (opcional)",
+    "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Para pósters, sinopsis y notas: tu clave gratis de themoviedb.org (Ajustes › API). Puedes enviarla sola.",
+    "Look at your screen: Aura TV is checking your TMDB key.": "Mira la pantalla: Aura TV está comprobando tu clave TMDB."
+};
 function phonePage(lang, token, ok) {
-    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || "");
-    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || en; }
+    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), es = /^es/i.test(lang || "");
+    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (es && PHONE_ES[en]) || en; }
     var css = phoneCss();
     if (!ok) {
         return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Aura TV</title><style>" + css + "</style></head><body>" +
@@ -858,7 +901,8 @@ var EDIT_TEXT = {
           names: "Nazwy", namesHint: "Nadaj kana\u0142owi dowoln\u0105 nazw\u0119: telewizor poka\u017Ce j\u0105 wsz\u0119dzie (TV na \u017Cywo, przewodnik, wyszukiwanie, Kontynuuj ogl\u0105danie) i zachowa j\u0105 po aktualizacji playlisty. Zostaw pole puste, aby przywr\u00F3ci\u0107 nazw\u0119 od dostawcy.",
           hideCh: "Ukryj", showCh: "Poka\u017C", hiddenCh: "Ukryte",
           renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u." },
-    it: {"sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri Aura TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"}
+    it: {"sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri Aura TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"},
+    es: {"sub":"Oculta o mueve categorías, crea tus grupos de canales, ordena favoritos, renombra u oculta canales. Luego envía todo a la TV.","cats":"Categorías","groups":"Grupos","favs":"Favoritos","live":"TV","movies":"Películas","series":"Series","catsHint":"El interruptor oculta o muestra una categoría en toda la TV; Ocultar todo / Mostrar todo actúa sobre la lista completa o lo encontrado por tu búsqueda. Mantén ≡ y arrastra para mover, o toca categorías para seleccionarlas.","none":"Nada aquí.","groupsHint":"Tus propias listas de canales, mostradas en TV en directo y la Guía después de Favoritos. Mantén ≡ y arrastra para mover un canal.","rename":"Renombrar","del":"Eliminar","addChans":"Añadir canales","newGroup":"Nuevo grupo","favsHint":"Tus canales favoritos en el orden que muestra la TV. Mantén ≡ y arrastra para mover uno.","noChans":"Sin canales todavía.","search":"Buscar un canal","done":"Listo","noMatch":"Ningún canal con ese nombre.","groupName":"Nombre del grupo","delGroup":"¿Eliminar el grupo “{name}”?","send":"Enviar a la TV","sent":"¡Enviado!","sentHow":"Mira la TV: tus cambios ya están ahí.","again":"Seguir editando","expired":"Este código ha caducado","expiredHow":"En la TV, abre Aura TV › Ajustes › Editar desde tu teléfono y escanea el nuevo código.","noAnswer":"La TV no respondió. ¿El teléfono está en el mismo Wi-Fi?","error":"Algo salió mal. Escanea el código de nuevo.","loading":"Cargando tu lista…","findCat":"Buscar una categoría","noCat":"Ninguna categoría con ese nombre.","sel1":"1 seleccionada","seln":"{n} seleccionadas","toTop":"Arriba","toBottom":"Abajo","moveAfter":"Poner después de…","placeHint":"Ahora toca la categoría tras la cual colocarlas.","cancel":"Cancelar","hideAll":"Ocultar todo","showAll":"Mostrar todo","hideN":"Ocultar estas {n}","showN":"Mostrar estas {n}","hideSel":"Ocultar","showSel":"Mostrar","shownOf":"{n} de {t} visibles en la TV","names":"Canales","namesHint":"Da a un canal el nombre que quieras: la TV lo muestra en todas partes y lo conserva al actualizar la lista. Déjalo vacío para volver al nombre del proveedor.","hideCh":"Ocultar","showCh":"Mostrar","hiddenCh":"Ocultos","renamed":"Renombrados","findChan":"Buscar un canal para renombrar u ocultar","newName":"Nombre del canal","was":"antes: {name}","reset":"Nombre del proveedor","typeMore":"Escribe algunas letras del canal."}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -1279,6 +1323,7 @@ function ytScript() {
             } });
     };
     window.addEventListener("message", function (ev) {
+        if (ev.source && ev.source !== parent) return;
         var c; try { c = JSON.parse(ev.data); } catch (x) { return; }
         if (!c || !c.apltvCmd) return;
         if (!pl || !pl.getPlayerState) { if (c.apltvCmd === "play") going = true; return; }   // pressed before it was ready: it plays when ready
@@ -1292,7 +1337,7 @@ function ytScript() {
     });
 }
 function editPage(lang, token, ok) {
-    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : "en"], k;
+    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^es/i.test(lang || "") ? "es" : "en"], k;
     for (k in EDIT_TEXT.en) L[k] = mine[k] || EDIT_TEXT.en[k];          // a text not translated yet: in English
     var head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Aura TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
     if (!ok) return head + "<div class=done><div class=big>\u231B</div><h2>" + L.expired + "</h2><p>" + L.expiredHow + "</p></div></body></html>";
@@ -1351,6 +1396,7 @@ function handler(req, res) {
     if (devLog && req.headers.origin && !seenOrigins[req.headers.origin] && Object.keys(seenOrigins).length < 6) { seenOrigins[req.headers.origin] = 1; log("origin seen: " + req.headers.origin); }
     res._origin = req.headers.origin && req.headers.origin !== "null" ? req.headers.origin : (req.headers.origin === "null" ? "null" : "");
     if (req.method === "OPTIONS") { cors(res); res.writeHead(204); res.end(); return; }
+    if (devHandler(req, res, local)) return;
 
     if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session }); return; }
     if (path === "/stremio/engine") {
@@ -1586,9 +1632,10 @@ function handler(req, res) {
     send(res, 404, { error: "not found" });
 }
 
-/* While testing, the PC reads the app's log here (only when the app turned it on) */
-function devHandler(req, res) {
+/* While testing, the PC reads the app's log here (only when the app turned it on, local only) */
+function devHandler(req, res, local) {
     var path = (req.url || "/").split("?")[0];
+    if (!local) return false;
     if (path === "/dev/log" && devLog) { send(res, 200, logs.map(redact).join("\n"), "text/plain; charset=utf-8"); return true; }
     // Test remote (development builds only): keys go to the app itself, not through the screen's input devices
     if (path === "/dev/key" && devLog && req.method === "POST") {
@@ -1598,10 +1645,10 @@ function devHandler(req, res) {
         });
         return true;
     }
-    if (path === "/dev/keys" && isLocal(req)) { var k = devKeys; devKeys = []; send(res, 200, { keys: k }); return true; }
+    if (path === "/dev/keys") { var k = devKeys; devKeys = []; send(res, 200, { keys: k }); return true; }
     // Test of the automatic updates (development builds only): a version put in /tmp/apltv-update from the PC
     var um = /^\/dev\/update\/((?:js|css)\/[\w.-]+\.(?:js|css)|version\.json)$/.exec(path);
-    if (um && devLog && req.method === "GET" && isLocal(req)) {
+    if (um && devLog && req.method === "GET") {
         require("fs").readFile("/tmp/apltv-update/" + um[1], "utf8", function (err, txt) {
             if (err) send(res, 404, { error: "not found" }); else send(res, 200, txt, "text/plain; charset=utf-8");
         });
@@ -1614,7 +1661,7 @@ var devKeys = [];
 function start() {
     if (server) return;
     server = http.createServer(function (req, res) {
-        try { if (devHandler(req, res)) return; handler(req, res); }
+        try { handler(req, res); }
         catch (e) { log("error " + e.message); try { send(res, 500, { error: e.message }); } catch (e2) {} }
     });
     /* 8765 first; when another program holds it, the next free one up to 8769 (#22: on a Samsung on Tizen 9, SmartThings

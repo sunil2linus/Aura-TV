@@ -224,12 +224,17 @@
         if (TV.traktAccount && TV.traktAccount.onProfileRemoved) TV.traktAccount.onProfileRemoved(id);
         if (id === activeId) apply("default");
         list = list.filter(function (p) { return p.id !== id; }); saveList();
-        // its own data goes too (localStorage "apltv.p:<id>:…" and the homevod caches "p:<id>:aura_…")
+        // its own data goes too (localStorage "apltv.p:<id>:…", homevod caches "p:<id>:aura_…", and per-profile IDB caches)
         try {
             var ls = global.localStorage, drop = [], pre = "p:" + id + ":", i, k;
             for (i = 0; i < ls.length; i++) { k = ls.key(i); if (k && (k.indexOf("apltv." + pre) === 0 || k.indexOf(pre) === 0)) drop.push(k); }
             drop.forEach(function (x) { ls.removeItem(x); });
         } catch (e) {}
+        if (TV.idb && TV.idb.prune) {
+            TV.idb.prune("p:" + id + ":");
+            TV.idb.prune("trakt:v1:" + id + ":");
+            TV.idb.prune("mdblist:v1:" + id + ":");
+        }
         return true;
     }
 
@@ -237,7 +242,8 @@
     function avatar(p, size) {
         p = p || active();
         var s = size || 44;
-        return "<span class='pavatar" + (p.kids ? " is-kids" : "") + "' style='width:" + s + "px;height:" + s + "px;line-height:" + s + "px;font-size:" + Math.round(s * 0.5) + "px;background:" + p.color + "'>" +
+        var col = /^#[0-9a-f]{6}$/i.test(p.color || "") ? p.color : COLORS[0];
+        return "<span class='pavatar" + (p.kids ? " is-kids" : "") + "' style='width:" + s + "px;height:" + s + "px;line-height:" + s + "px;font-size:" + Math.round(s * 0.5) + "px;background:" + col + "'>" +
             esc((p.name || "?").charAt(0).toUpperCase()) + "</span>";
     }
     function label(p) { return p.name + (p.kids ? " (Kids)" : "") + (p.pin ? " · PIN" : ""); }
@@ -361,7 +367,10 @@
     }
     function replaceProfiles(snap) {
         if (!Array.isArray(snap) || !snap.length) return false;
-        var next = snap.map(function (p) { return Object.assign({}, p); });
+        var next = [], seen = Object.create(null);
+        snap.forEach(function (p) { var c = clean(p); if (c && !seen[c.id]) { seen[c.id] = 1; next.push(c); } });
+        if (!next.length) return false;
+        if (!seen["default"]) next.unshift(clean(DEFAULT_PROFILE));
         if (TV.save("profiles", next) === false) return false;
         list = next;
         if (!byId(activeId)) activeId = list[0].id;

@@ -13,7 +13,12 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t;
 
     /* ---------- backdrop ---------- */
-    var bgFlip = false, bgUrl = "", bgTimer = null, bgPoster = false;
+    var bgFlip = false, bgUrl = "", bgTimer = null, bgClearTimer = null, bgPoster = false;
+    function clearBgSlot(el) {
+        if (!el) return;
+        el.classList.remove("is-on");
+        el.style.backgroundImage = "";
+    }
     TV.bg = function (url, mode) {
         url = TV.bgUrl ? TV.bgUrl(url, mode === "poster") : TV.sized(url, mode === "poster" ? "w780" : "original");
         var b = TV.$("bg");
@@ -23,10 +28,10 @@
         bgPoster = poster;
         bgUrl = url;
         TV.uncalm(bgTimer);
+        clearTimeout(bgClearTimer);
         if (!url) {
-            var a0 = TV.$("bgImgA"), o0 = TV.$("bgImgB");
-            if (a0) a0.classList.remove("is-on");
-            if (o0) o0.classList.remove("is-on");
+            clearBgSlot(TV.$("bgImgA"));
+            clearBgSlot(TV.$("bgImgB"));
             return;
         }
         bgTimer = TV.calm(function () {
@@ -42,12 +47,30 @@
                         a.style.backgroundImage = TV.cssUrl(url);
                         a.classList.add("is-on"); o.classList.remove("is-on");
                         bgFlip = !bgFlip;
+                        clearTimeout(bgClearTimer);
+                        bgClearTimer = setTimeout(function () {
+                            if (o && !o.classList.contains("is-on")) o.style.backgroundImage = "";
+                        }, 750);
                     }, 380);
                 };
                 if (im.decode) im.decode().then(swap, swap); else swap();
             };
             im.src = url;
         }, 380);
+    };
+    TV._onTrimMemory = TV._onTrimMemory || [];
+    TV.trimMemory = function (level) {
+        try {
+            var a0 = TV.$("bgImgA"), b0 = TV.$("bgImgB");
+            if (a0 && !a0.classList.contains("is-on")) a0.style.backgroundImage = "";
+            if (b0 && !b0.classList.contains("is-on")) b0.style.backgroundImage = "";
+            if (document.body && document.body.classList.contains("is-fullscreen")) {
+                clearBgSlot(a0); clearBgSlot(b0); bgUrl = "";
+            }
+            for (var i = 0; i < TV._onTrimMemory.length; i++) {
+                try { TV._onTrimMemory[i](level); } catch (e) {}
+            }
+        } catch (e) {}
     };
 
     /* ---------- VList ----------
@@ -683,6 +706,7 @@
         }
         this.syncMetrics();
         if (!this.items.length) return;
+        for (var rk in this.cards) if (this.cards[rk]) TV.card.release(this.cards[rk]);
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
         if (oldScroll > 0 || visIdx > 0) {
@@ -715,6 +739,7 @@
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.anchorIdx = this.index;
         this.anchorId = (this.items[this.index] && this.items[this.index].id) || "";
+        for (var sk in this.cards) if (this.cards[sk]) TV.card.release(this.cards[sk]);
         this.scroll = 0; this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;     // as VList and HList do (#4)
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
         this.draw();
@@ -741,7 +766,7 @@
     Grid.prototype.fillSlowly = function (firstRow, lastRow) {
         var self = this, todo = [], keep = {};
         for (var i = Math.max(0, firstRow) * this.cols; i < Math.min(this.items.length, lastRow * this.cols); i++) { keep[i] = 1; if (!this.cards[i]) todo.push(i); }
-        for (var k in this.cards) if (!keep[k]) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; }
+        for (var k in this.cards) if (!keep[k]) { TV.card.release(this.cards[k]); this.inner.removeChild(this.cards[k]); delete this.cards[k]; }
         var gen = this.gen = (this.gen || 0) + 1;
         (function step() {
             if (self.gen !== gen) return;
@@ -770,7 +795,7 @@
             }
             keep[i] = 1;
         }
-        if (prune) for (var k in this.cards) if (!keep[k]) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; }
+        if (prune) for (var k in this.cards) if (!keep[k]) { TV.card.release(this.cards[k]); this.inner.removeChild(this.cards[k]); delete this.cards[k]; }
     };
     Grid.prototype.focus = function (i) {
         if (!this.items.length) return false;
@@ -954,9 +979,9 @@
         if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
         want.free();
     }
-    // Pick one poster size per device (w500 on standard devices, w185 on low-RAM Android), never a second fetch on focus.
+    // Pick one poster size per device (w500 on standard devices, w185 in Light Mode or low-RAM Android), never a second fetch on focus.
     function posterUrl(url) {
-        var compact = TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304);
+        var compact = TV.SMALL || (TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304));
         return TV.sized(url, compact ? "w185" : "w500", true);
     }
     function artLoader(node, url, size, onFail, live, onShown) {
@@ -1146,7 +1171,7 @@
             art.appendChild(rate);
             c.appendChild(art);
             c.appendChild(el("div", "card__cap", esc(displayName)));
-            var sub = el("div", "card__sub", item.year ? String(item.year) : "");
+            var sub = el("div", "card__sub", item.year ? esc(String(item.year)) : "");
             c.appendChild(sub);
             marks(art, item);
             // what the card shows (TV.card.rebind compares the next item with this, not with the item it was made
@@ -1446,8 +1471,9 @@
             },
             onBack: function () { close(); if (o.onCancel) o.onCancel(); }
         });
-        function close() { if (closed) return; closed = true; if (closeOpenAlert === close) closeOpenAlert = null; root.classList.remove("is-open"); TV.popNav(nav); }
+        function close() { if (closed) return; closed = true; if (closeOpenAlert === close) closeOpenAlert = null; root.classList.remove("is-open", "is-kprompt"); TV.popNav(nav); }
         closeOpenAlert = close;
+        root.classList.toggle("is-kprompt", !!(o.node && o.node.classList && o.node.classList.contains("kprompt")));
         root.classList.add("is-open"); root._openedAt = Date.now();
         TV.pushNav(nav);
         nav.setTiles(tiles, o.focus || 0);
@@ -1514,11 +1540,12 @@
         close = TV.alert({ title: o.title, message: o.message, node: wrap, buttons: buttons, onCancel: cancel });
         global.addEventListener("keydown", onBackKey, true);
         inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); if (close) close(); save(); } });
+        pageTyping(true);
         setTimeout(function () {
             if (ended) return;
             try { inp.focus(); if (inp.setSelectionRange && inp.type !== "url") inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
             pageTyping(true);
-        }, 300);
+        }, 120);
         return close;
     };
 
@@ -1538,7 +1565,8 @@
         bar.appendChild(inp); bar.appendChild(done);
         // o.anchor (the search's own field): the bar takes its place, so there is one field, not two
         var anc = o.anchor, ancVis = "";
-        if (anc && anc.getBoundingClientRect) {
+        function placeBar() {
+            if (!anc || !anc.getBoundingClientRect) return false;
             var rc = anc.getBoundingClientRect();
             if (rc.height > 0) {
                 bar.className = "tbar tbar--at";
@@ -1546,16 +1574,23 @@
                 bar.style.left = Math.round(rc.left) + "px";
                 bar.style.width = Math.round(rc.width) + "px";
                 inp.style.height = done.style.height = done.style.lineHeight = Math.round(rc.height) + "px";
-                ancVis = anc.style.visibility; anc.style.visibility = "hidden";
-            } else anc = null;
+                return true;
+            }
+            return false;
         }
+        if (placeBar()) {
+            ancVis = anc.style.visibility; anc.style.visibility = "hidden";
+        } else anc = null;
         document.body.appendChild(bar);
+        var onBarLayout = function () { if (!finished) placeBar(); };
+        if (TV.onLayout) TV.onLayout.push(onBarLayout);
         var finished = false;
         var blocker = { key: function (code) { if (TV.isBack(code) || code === TV.KEY.CANCEL) finish(code !== TV.KEY.CANCEL && code !== 27); return true; } };
         TV.pushNav(blocker);
         function finish(keep) {
             if (finished) return;
             finished = true;
+            if (TV.onLayout) { var li = TV.onLayout.indexOf(onBarLayout); if (li >= 0) TV.onLayout.splice(li, 1); }
             inp.removeEventListener("blur", onBlur);
             try { inp.blur(); } catch (e) {}
             pageTyping(false);

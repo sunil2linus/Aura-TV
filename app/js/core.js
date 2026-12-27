@@ -108,8 +108,11 @@
     var SMALLER = { w342: "w185", w500: "w342", w780: "w500", w1280: "w780", original: "w780" };     // little memory: covers of a third of the pixels
     TV.sized = function (u, w, exact) { if (!exact && TV.SMALL && SMALLER[w]) w = SMALLER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     TV.bgUrl = function (u, poster) {
+        var cellular = TV.isWifi && !TV.isWifi();
         var compact = TV.SMALL || (TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304));
-        return TV.sized(u, poster ? (compact ? "w500" : "w780") : (compact ? "w1280" : "original"), true);
+        var mobile = !!(global.document && document.body && document.body.classList.contains("is-mobile"));
+        if (cellular) return TV.sized(u, poster ? "w500" : "w780", true);
+        return TV.sized(u, poster ? (compact ? "w500" : "w780") : (compact || mobile ? "w1280" : "original"), true);
     };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
@@ -156,11 +159,38 @@
         key = TV.storeKey(key);
         var raw;
         try { raw = JSON.stringify(value); } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
-        if (!TV.writeLocal(PFX + key, raw)) { TV.log("save failed " + key); return false; }
+        if (!TV.writeLocal(PFX + key, raw)) { delete memo[key]; TV.log("save failed " + key); return false; }
         memo[key] = value;
         return true;
     };
     TV.drop = function (key) { key = TV.storeKey(key); delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
+    TV.secureGet = function (key) {
+        var k = String(key || "");
+        if (!k) return "";
+        try {
+            var A = global.APLAndroid;
+            if (TV.ANDROID && A && typeof A.secureGet === "function") {
+                var sv = A.secureGet(k);
+                if (sv) return String(sv);
+            }
+        } catch (e) {}
+        try { return global.localStorage.getItem("aura.sec." + k) || ""; } catch (e2) { return ""; }
+    };
+    TV.secureSet = function (key, val) {
+        var k = String(key || ""), v = (val === null || val === undefined) ? "" : String(val);
+        if (!k) return false;
+        try {
+            var A = global.APLAndroid;
+            if (TV.ANDROID && A && typeof A.secureSet === "function") {
+                if (A.secureSet(k, v) !== false) {
+                    try { global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
+                    return true;
+                }
+            }
+        } catch (e) {}
+        if (!v) { try { global.localStorage.removeItem("aura.sec." + k); } catch (e1) {} return true; }
+        return TV.writeLocal("aura.sec." + k, v);
+    };
 
     var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, skipIntro: true, autoPip: true, autoUpdate: true, screenSaver: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto" };
@@ -212,10 +242,14 @@
         dbp = new Promise(function (resolve) {
             try {
                 var rq = global.indexedDB.open("apltv", 1);
-                rq.onupgradeneeded = function () { rq.result.createObjectStore("kv"); };
-                rq.onsuccess = function () { resolve(rq.result); };
-                rq.onerror = function () { resolve(null); };
-            } catch (e) { resolve(null); }
+                rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains("kv")) rq.result.createObjectStore("kv"); };
+                rq.onsuccess = function () {
+                    var d = rq.result;
+                    d.onclose = d.onversionchange = function () { dbp = null; };
+                    resolve(d);
+                };
+                rq.onerror = rq.onblocked = function () { dbp = null; resolve(null); };
+            } catch (e) { dbp = null; resolve(null); }
         });
         return dbp;
     }
@@ -277,6 +311,39 @@
                         tx.oncomplete = function () { resolve(n); };
                         tx.onerror = tx.onabort = function () { resolve(n); };
                     } catch (e) { resolve(n); }
+                });
+            });
+        },
+        /* Keeps at most maxKeys newest entries under prefix (ordered by value.at), evicting oldest */
+        pruneOld: function (prefix, maxKeys) {
+            maxKeys = Math.max(0, maxKeys || 0);
+            return db().then(function (d) {
+                if (!d) return 0;
+                return new Promise(function (resolve) {
+                    var rows = [];
+                    try {
+                        var tx = d.transaction("kv", "readonly"), store = tx.objectStore("kv");
+                        var rq = store.openCursor(global.IDBKeyRange ? global.IDBKeyRange.bound(prefix, prefix + "\uffff") : null);
+                        rq.onsuccess = function () {
+                            var c = rq.result;
+                            if (!c) return;
+                            var k = String(c.key);
+                            if (k.indexOf(prefix) === 0) rows.push([k, (c.value && (c.value.at || c.value._at)) || 0]);
+                            c.continue();
+                        };
+                        tx.oncomplete = function () {
+                            if (rows.length <= maxKeys) { resolve(0); return; }
+                            rows.sort(function (a, b) { return a[1] - b[1]; });
+                            var drop = rows.slice(0, rows.length - maxKeys);
+                            try {
+                                var wtx = d.transaction("kv", "readwrite"), ws = wtx.objectStore("kv");
+                                for (var i = 0; i < drop.length; i++) ws.delete(drop[i][0]);
+                                wtx.oncomplete = function () { resolve(drop.length); };
+                                wtx.onerror = wtx.onabort = function () { resolve(0); };
+                            } catch (e2) { resolve(0); }
+                        };
+                        tx.onerror = tx.onabort = function () { resolve(0); };
+                    } catch (e) { resolve(0); }
                 });
             });
         },
@@ -357,10 +424,11 @@
     };
     TV.redact = function (s) {
         return String(s)
-            .replace(/(username|password|user|pass|token|key|api_key|access_token|refresh_token|device_code|user_code)=([^&\s"]+)/gi, "$1=***")
+            .replace(/(username|password|user|pass|token|key|api_key|apikey|authKey|auth_key|access_token|refresh_token|device_code|user_code)=([^&\s"]+)/gi, "$1=***")
             .replace(/Bearer\s+[^\s"]+/gi, "Bearer ***")
-            .replace(/(["']?(?:trakt-api-key|access_token|refresh_token|device_code|user_code)["']?\s*[:=]\s*["']?)([^&\s"',}]+)/gi, "$1***")
+            .replace(/(["']?(?:trakt-api-key|access_token|refresh_token|device_code|user_code|authKey|apikey)["']?\s*[:=]\s*["']?)([^&\s"',}]+)/gi, "$1***")
             .replace(/\/(live|movie|series|timeshift)\/[^\/\s"]+\/[^\/\s"]+\//gi, "/$1/***/***/")
+            .replace(/\/(real-debrid|torbox)\/[^\/\s"]+/gi, "/$1/***")
             .replace(/\/\/[^\/\s"@]+:[^\/\s"@]+@/g, "//***@");
     };
 
@@ -850,21 +918,13 @@
 
     TV.exit = function () {
         if (TV.blackbox) TV.blackbox.end("quit");      // left on purpose: no "Oops" at the next start
-        if (TV.IOS) {
-        document.documentElement.classList.add("is-ios");
-        if (document.body) document.body.classList.add("is-ios");
-    }
-    if (TV.WEBOS) { try { global.close(); } catch (e) {} return; }
+        if (TV.WEBOS) { try { global.close(); } catch (e) {} return; }
         if (TV.ANDROID) { try { global.APLAndroid.exit(); } catch (e) {} return; }
         try { global.tizen.application.getCurrentApplication().exit(); } catch (e) { TV.toast("Exit (preview)"); }
     };
     TV.hide = function () {
         if (TV.ANDROID) { try { global.APLAndroid.background(); } catch (e) { TV.exit(); } return; }
-        if (TV.IOS) {
-        document.documentElement.classList.add("is-ios");
-        if (document.body) document.body.classList.add("is-ios");
-    }
-    if (TV.WEBOS) {
+        if (TV.WEBOS) {
             var S = global.webOSSystem || global.PalmSystem;
             try { S.platformBack(); } catch (e) { TV.exit(); }
             return;

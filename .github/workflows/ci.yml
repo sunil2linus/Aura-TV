@@ -46,3 +46,5 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
       - name: Compile Android Java
         run: gradle -p android :app:compileReleaseJavaWithJavac
+      - name: Run Android host JVM checks
+        run: python3 tools/run-android-checks.py

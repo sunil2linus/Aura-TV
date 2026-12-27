@@ -5,6 +5,8 @@
 
     var ACCOUNT_ID = "main";
     var outboxMem = Object.create(null);   // pid -> array of pending ops
+    var outboxLoaded = Object.create(null); // pid -> boolean (IDB hydrated)
+    var outboxLoading = Object.create(null); // pid -> Promise
     var syncStateMem = Object.create(null); // pid -> { lastSync, firstSyncDone, activities }
     var flushing = Object.create(null);    // pid -> boolean
     var retryTimers = Object.create(null); // pid -> timerId
@@ -67,17 +69,36 @@
         return outboxMem[pid];
     }
     function loadOutbox(pid) {
-        if (outboxMem[pid]) return Promise.resolve(outboxMem[pid]);
-        if (!TV.idb || !TV.idb.get) { outboxMem[pid] = []; return Promise.resolve(outboxMem[pid]); }
-        return TV.idb.get(outboxKey(pid)).then(function (arr) {
-            outboxMem[pid] = Array.isArray(arr) ? arr : [];
+        if (outboxLoaded[pid]) return Promise.resolve(getOutbox(pid));
+        if (outboxLoading[pid]) return outboxLoading[pid];
+        if (!TV.idb || !TV.idb.get) {
+            outboxLoaded[pid] = true;
+            return Promise.resolve(getOutbox(pid));
+        }
+        var p = TV.idb.get(outboxKey(pid)).then(function (arr) {
+            delete outboxLoading[pid];
+            outboxLoaded[pid] = true;
+            var disk = Array.isArray(arr) ? arr : [];
+            var pending = outboxMem[pid] || [];
+            if (disk.length) {
+                var merged = disk.slice();
+                for (var i = 0; i < pending.length; i++) appendCollapsed(merged, pending[i]);
+                outboxMem[pid] = merged;
+                if (pending.length) persistOutbox(pid);
+            } else if (!outboxMem[pid]) {
+                outboxMem[pid] = [];
+            }
             return outboxMem[pid];
         }, function () {
-            outboxMem[pid] = [];
-            return outboxMem[pid];
+            delete outboxLoading[pid];
+            outboxLoaded[pid] = true;
+            return getOutbox(pid);
         });
+        outboxLoading[pid] = p;
+        return p;
     }
     function persistOutbox(pid) {
+        if (!outboxLoaded[pid] && TV.idb && TV.idb.get) return; // wait until hydrated so we never overwrite disk outbox
         var list = getOutbox(pid);
         if (TV.idb && TV.idb.set) {
             try { TV.idb.set(outboxKey(pid), list.slice()); } catch (e) {}
@@ -156,10 +177,8 @@
     }
 
     /* ---------- Outbox queue & collapsing (D2.5) ---------- */
-    function enqueue(pid, op) {
-        var q = getOutbox(pid), i;
-        // Never queue scrobble/start offline
-        if (op.type === "start") return;
+    function appendCollapsed(q, op) {
+        var i;
         if (op.type === "pause") {
             for (i = q.length - 1; i >= 0; i--) {
                 if (q[i].mediaKey === op.mediaKey && q[i].type === "pause") q.splice(i, 1);
@@ -173,12 +192,23 @@
                 if (q[i].mediaKey === op.mediaKey && (q[i].type === "history_add" || q[i].type === "history_remove")) q.splice(i, 1);
             }
         }
+        q.push(op);
+        if (q.length > 200) q.splice(0, q.length - 200);
+    }
+    function enqueue(pid, op) {
+        // Never queue scrobble/start offline
+        if (op.type === "start") return;
         op.opId = "op_" + Date.now().toString(36) + "_" + (++sessionSeq);
         op.createdAt = Date.now();
         op.attempts = 0;
-        q.push(op);
-        if (q.length > 200) q.splice(0, q.length - 200);
-        persistOutbox(pid);
+        var q = getOutbox(pid);
+        appendCollapsed(q, op);
+        if (outboxLoaded[pid] || !TV.idb || !TV.idb.get) {
+            outboxLoaded[pid] = true;
+            persistOutbox(pid);
+        } else {
+            loadOutbox(pid);
+        }
     }
 
     function sendOp(op) {
@@ -405,9 +435,16 @@
     }
     function findLocalEp(show, s, e) {
         var eps = show && show.eps;
-        if (!Array.isArray(eps)) return null;
-        for (var i = 0; i < eps.length; i++) {
-            if (parseInt(eps[i].season, 10) === s && parseInt(eps[i].episode, 10) === e) return eps[i];
+        if (Array.isArray(eps) && eps.length) {
+            for (var i = 0; i < eps.length; i++) {
+                if (parseInt(eps[i].season, 10) === s && parseInt(eps[i].episode, 10) === e) return eps[i];
+            }
+            return null;
+        }
+        // Non-M3U series (Xtream, Stalker, Jellyfin, Plex, Stremio) load episodes on demand:
+        // synthesize a canonical S/E key so watched/resume state still persists across syncs.
+        if (show && show.id && isFinite(s) && s >= 0 && isFinite(e) && e > 0) {
+            return { id: "s" + s + "e" + e, season: s, episode: e, dur: 2700, synthetic: true };
         }
         return null;
     }
@@ -578,10 +615,10 @@
                 var wantPM = !!(o.resume && act.movies && act.movies.paused_at && act.movies.paused_at !== prevAct.mp);
                 var wantPE = !!(o.resume && act.episodes && act.episodes.paused_at && act.episodes.paused_at !== prevAct.ep);
                 function fetchOr(cond, path) {
-                    if (!cond) return Promise.resolve([]);
+                    if (!cond) return Promise.resolve({ ok: false, skipped: true, data: [] });
                     return acct().authedRequest(path, { noCoalesce: true, priority: false }).then(function (res) {
-                        return (res && Array.isArray(res.data)) ? res.data : [];
-                    }, function () { return []; });
+                        return { ok: true, skipped: false, data: (res && Array.isArray(res.data)) ? res.data : [] };
+                    }, function () { return { ok: false, skipped: false, data: [] }; });
                 }
                 return Promise.all([
                     fetchOr(wantWM, "/sync/watched/movies"),
@@ -590,13 +627,13 @@
                     fetchOr(wantPE, "/sync/playback/episodes")
                 ]).then(function (arr) {
                     if (epoch(pid) !== myEpoch) return { synced: pushed };
-                    var applied = applyPull(arr[0], arr[1], arr[2], arr[3]);
+                    var applied = applyPull(arr[0].data, arr[1].data, arr[2].data, arr[3].data);
                     st.lastSync = Date.now();
                     st.activities = {
-                        mw: (act.movies && act.movies.watched_at) || prevAct.mw || "",
-                        ew: (act.episodes && act.episodes.watched_at) || prevAct.ew || "",
-                        mp: (act.movies && act.movies.paused_at) || prevAct.mp || "",
-                        ep: (act.episodes && act.episodes.paused_at) || prevAct.ep || ""
+                        mw: (o.history && (arr[0].ok || !wantWM) && act.movies && act.movies.watched_at) ? act.movies.watched_at : (prevAct.mw || ""),
+                        ew: (o.history && (arr[1].ok || !wantWS) && act.episodes && act.episodes.watched_at) ? act.episodes.watched_at : (prevAct.ew || ""),
+                        mp: (o.resume && (arr[2].ok || !wantPM) && act.movies && act.movies.paused_at) ? act.movies.paused_at : (prevAct.mp || ""),
+                        ep: (o.resume && (arr[3].ok || !wantPE) && act.episodes && act.episodes.paused_at) ? act.episodes.paused_at : (prevAct.ep || "")
                     };
                     saveState(pid, st);
                     return { synced: pushed + applied, pushed: pushed, applied: applied };
@@ -660,6 +697,8 @@
     function onDisconnect(pid) {
         pid = pid || profileId();
         delete outboxMem[pid];
+        delete outboxLoaded[pid];
+        delete outboxLoading[pid];
         delete syncStateMem[pid];
         delete syncing[pid];
         flushing[pid] = false;

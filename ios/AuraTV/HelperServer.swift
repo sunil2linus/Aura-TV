@@ -23,10 +23,12 @@ final class HelperServer {
     private static let tsMaxBytes: Int64 = 800 * 1024 * 1024
 
     private(set) var boundPort: UInt16 = 8765
+    private var preferredPort: UInt16 = 0
     private var listenFd: Int32 = -1
     private var running = false
     private let stateLock = NSLock()
     private let workerQueue = DispatchQueue(label: "com.sunil2linus.auratv.helper.workers", attributes: .concurrent)
+    private var lanCache: (at: Int64, addrs: [String]) = (0, [])
 
     // Session / edit / diag state
     private var sessionToken: String?
@@ -71,7 +73,7 @@ final class HelperServer {
     private var imdbGeneration: UInt64 = 0
 
     // Timeshift recorder
-    private final class TsSeg { let n: Int; let t: Int64; var bytes: Int64 = 0; let url: URL; var done = false
+    private final class TsSeg { let n: Int; let t: Int64; var bytes: Int64 = 0; let url: URL; var done = false; var writeHandle: FileHandle?
         init(n: Int, t: Int64, url: URL) { self.n = n; self.t = t; self.url = url } }
     private final class TsRec {
         let id: String; let streamUrl: String; var err = ""; var segs: [TsSeg] = []; var next = 0
@@ -101,6 +103,11 @@ final class HelperServer {
         URL(string: "http://127.0.0.1:\(boundPort)/app/index.html")!
     }
 
+    var isTimeshiftActive: Bool {
+        tsLock.lock(); defer { tsLock.unlock() }
+        return tsRec != nil && !(tsRec?.stopped ?? true)
+    }
+
     func ensureRunning() {
         stateLock.lock()
         if running && listenFd >= 0 {
@@ -111,6 +118,48 @@ final class HelperServer {
         start()
     }
 
+    func pauseForBackground() {
+        // Close the listening socket cleanly before iOS suspends the process so
+        // accept() never wakes into an EBADF 100%-CPU spin on foreground resume.
+        stateLock.lock()
+        running = false
+        let fd = listenFd
+        listenFd = -1
+        stateLock.unlock()
+        if fd >= 0 {
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
+    }
+
+    func resumeFromBackground() {
+        ensureRunning()
+    }
+
+    private func tryBind(port: UInt16) -> Int32 {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        if s < 0 { return -1 }
+        var yes: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY)
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if ok == 0 && listen(s, 32) == 0 {
+            return s
+        }
+        close(s)
+        return -1
+    }
+
     @discardableResult
     func start() -> UInt16 {
         stateLock.lock()
@@ -119,28 +168,34 @@ final class HelperServer {
             stateLock.unlock()
             return p
         }
+        let targetPreferred = preferredPort
+        stateLock.unlock()
+
         var fd: Int32 = -1
-        var chosen: UInt16 = 8765
-        for p in Self.ports {
-            let s = socket(AF_INET, SOCK_STREAM, 0)
-            if s < 0 { continue }
-            var yes: Int32 = 1
-            setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-            setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-            var addr = sockaddr_in()
-            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            addr.sin_family = sa_family_t(AF_INET)
-            addr.sin_port = p.bigEndian
-            addr.sin_addr = in_addr(s_addr: INADDR_ANY)
-            let ok = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
+        var chosen: UInt16 = targetPreferred > 0 ? targetPreferred : 8765
+
+        if targetPreferred > 0 {
+            // Rebind deterministically on the original WebKit origin port so localStorage/IndexedDB
+            // and WebBridge.trusted() never drift across background/foreground cycles.
+            for attempt in 0..<10 {
+                let s = tryBind(port: targetPreferred)
+                if s >= 0 { fd = s; chosen = targetPreferred; break }
+                if attempt < 9 { usleep(50_000) }
             }
-            if ok == 0 && listen(s, 32) == 0 {
-                fd = s; chosen = p; break
+        }
+        if fd < 0 {
+            for p in Self.ports {
+                let s = tryBind(port: p)
+                if s >= 0 { fd = s; chosen = p; break }
             }
-            close(s)
+        }
+
+        stateLock.lock()
+        if running && listenFd >= 0 {
+            let p = boundPort
+            stateLock.unlock()
+            if fd >= 0 { close(fd) }
+            return p
         }
         guard fd >= 0 else {
             stateLock.unlock()
@@ -149,6 +204,7 @@ final class HelperServer {
         }
         listenFd = fd
         boundPort = chosen
+        if preferredPort == 0 { preferredPort = chosen }
         running = true
         stateLock.unlock()
         log("listening on \(chosen)")
@@ -166,7 +222,10 @@ final class HelperServer {
         let fd = listenFd
         listenFd = -1
         stateLock.unlock()
-        if fd >= 0 { close(fd) }
+        if fd >= 0 {
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
     }
 
     func trim(_ why: String) {
@@ -202,10 +261,20 @@ final class HelperServer {
             var len = socklen_t(MemoryLayout<sockaddr>.size)
             let client = accept(fd, &clientAddr, &len)
             if client < 0 {
+                let err = errno
+                if err == EINTR { continue }
                 stateLock.lock()
                 let still = running && listenFd == fd
+                if still && (err == EBADF || err == EINVAL || err == ENOTSOCK || err == EOPNOTSUPP) {
+                    running = false
+                    listenFd = -1
+                    stateLock.unlock()
+                    close(fd)
+                    break
+                }
                 stateLock.unlock()
                 if !still { break }
+                usleep(50_000)
                 continue
             }
             var yes: Int32 = 1
@@ -376,8 +445,9 @@ final class HelperServer {
         let post = req.method == "POST"
         let p = req.path
 
-        // Bundled WebAssets static server (serves http://127.0.0.1:<port>/app/...)
+        // Bundled WebAssets static server (serves http://127.0.0.1:<port>/app/... locally only)
         if p.hasPrefix("/app/") || p == "/app" {
+            guard isLocal(req) else { sendResp(fd, req, status: 403, type: "text/plain", body: Data()); return }
             serveBundledAsset(req, fd: fd, relPath: String(p.dropFirst(4)))
             return
         }
@@ -389,6 +459,7 @@ final class HelperServer {
             return
         }
         if p == "/dev/log" && devLog {
+            guard isLocal(req) else { sendResp(fd, req, status: 403, type: "text/plain", body: Data()); return }
             stateLock.lock()
             let text = logs.map { redact($0) }.joined(separator: "\n")
             stateLock.unlock()
@@ -724,16 +795,88 @@ final class HelperServer {
 
     private func relayFetch(_ req: Req, fd: Int32, urlStr: String, timeoutSec: TimeInterval,
                             headers: [String: String], jsonHint: Bool) {
-        do {
-            let res = try syncFetch(urlStr, timeoutSec: timeoutSec, headers: headers)
-            var extra: [String: String] = [:]
-            if !res.retryAfter.isEmpty { extra["Retry-After"] = res.retryAfter }
-            let ct = (jsonHint && res.contentType.lowercased().contains("json"))
-                ? "application/json; charset=utf-8" : "text/plain; charset=utf-8"
-            sendResp(fd, req, status: res.status > 0 ? res.status : 502, type: ct, body: res.data, extraHeaders: extra)
-        } catch {
-            log("fetch failed: \(error.localizedDescription)")
-            sendJson(fd, req, status: 502, errJson(error.localizedDescription))
+        guard let url = URL(string: urlStr) else {
+            sendJson(fd, req, status: 400, errJson("Invalid URL")); return
+        }
+        var uReq = URLRequest(url: url, timeoutInterval: min(timeoutSec, 180))
+        uReq.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
+        uReq.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+        uReq.setValue("*/*", forHTTPHeaderField: "Accept")
+        for (k, v) in headers { uReq.setValue(v, forHTTPHeaderField: k) }
+
+        let sem = DispatchSemaphore(value: 0)
+        var tempCopy: URL?
+        var outResp: URLResponse?
+        var outErr: Error?
+        let task = secureSession.downloadTask(with: uReq) { loc, r, e in
+            outResp = r; outErr = e
+            if let loc = loc {
+                let dst = FileManager.default.temporaryDirectory.appendingPathComponent("aura-fetch-\(UUID().uuidString)")
+                do {
+                    try FileManager.default.moveItem(at: loc, to: dst)
+                    tempCopy = dst
+                } catch {
+                    outErr = error
+                }
+            }
+            sem.signal()
+        }
+        task.resume()
+        if sem.wait(timeout: .now() + min(timeoutSec, 185)) == .timedOut {
+            task.cancel()
+            sendJson(fd, req, status: 502, errJson("timeout")); return
+        }
+        defer {
+            if let f = tempCopy { try? FileManager.default.removeItem(at: f) }
+        }
+        if let err = outErr {
+            log("fetch failed: \(err.localizedDescription)")
+            sendJson(fd, req, status: 502, errJson(err.localizedDescription))
+            return
+        }
+        let http = outResp as? HTTPURLResponse
+        let status = (http?.statusCode ?? 0) > 0 ? (http?.statusCode ?? 502) : 502
+        let contentType = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        let retryAfter = (http?.value(forHTTPHeaderField: "Retry-After") ?? "").trimmingCharacters(in: .whitespaces)
+        var extra: [String: String] = [:]
+        if !retryAfter.isEmpty { extra["Retry-After"] = retryAfter }
+        let ct = (jsonHint && contentType.lowercased().contains("json"))
+            ? "application/json; charset=utf-8" : "text/plain; charset=utf-8"
+
+        guard let fileURL = tempCopy,
+              let fh = try? FileHandle(forReadingFrom: fileURL) else {
+            sendResp(fd, req, status: status, type: ct, body: Data(), extraHeaders: extra)
+            return
+        }
+        defer { try? fh.close() }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
+        let head2 = fh.readData(ofLength: 2)
+        let isGzip = head2.count == 2 && head2[0] == 0x1f && head2[1] == 0x8b
+        if isGzip && fileSize <= 64 * 1024 * 1024 {
+            fh.seek(toFileOffset: 0)
+            let raw = fh.readDataToEndOfFile()
+            let body = ZlibHelper.gunzip(raw) ?? raw
+            sendResp(fd, req, status: status, type: ct, body: body, extraHeaders: extra)
+            return
+        }
+        // Stream directly from disk in 64 KB chunks to prevent Jetsam OOM on large M3U/XMLTV files.
+        let reason = status == 200 ? "OK" : (status == 204 ? "No Content" : "Status")
+        var hd = "HTTP/1.1 \(status) \(reason)\r\n"
+        if let o = req.origin, !o.isEmpty {
+            hd += "Access-Control-Allow-Origin: \(o)\r\nVary: Origin\r\n"
+        }
+        hd += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        hd += "Access-Control-Allow-Headers: Content-Type\r\n"
+        hd += "Access-Control-Expose-Headers: Retry-After\r\n"
+        for (k, v) in extra { hd += "\(k): \(v)\r\n" }
+        hd += "Content-Type: \(ct)\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \(fileSize)\r\n\r\n"
+        guard writeAll(fd, Data(hd.utf8)) else { return }
+        fh.seek(toFileOffset: 0)
+        while true {
+            let chunk = autoreleasepool { fh.readData(ofLength: 65536) }
+            if chunk.isEmpty { break }
+            if !writeAll(fd, chunk) { break }
         }
     }
 
@@ -1229,7 +1372,11 @@ final class HelperServer {
             rec.stopped = true
             task = rec.task
             rec.task = nil
-            for seg in rec.segs { try? FileManager.default.removeItem(at: seg.url) }
+            for seg in rec.segs {
+                try? seg.writeHandle?.close()
+                seg.writeHandle = nil
+                try? FileManager.default.removeItem(at: seg.url)
+            }
             rec.segs.removeAll()
         }
         tsLock.unlock()
@@ -1356,18 +1503,27 @@ final class HelperServer {
         guard !rec.stopped else { tsLock.unlock(); return }
         var seg = rec.segs.last
         if seg == nil || seg!.done || now - seg!.t >= Self.tsSegMs {
-            seg?.done = true
+            if let prev = seg {
+                prev.done = true
+                try? prev.writeHandle?.close()
+                prev.writeHandle = nil
+            }
             let nextN = rec.next; rec.next += 1
             let newSeg = TsSeg(n: nextN, t: now, url: tsDir().appendingPathComponent("s\(nextN).ts"))
+            FileManager.default.createFile(atPath: newSeg.url.path, contents: nil)
+            newSeg.writeHandle = try? FileHandle(forWritingTo: newSeg.url)
             rec.segs.append(newSeg)
             seg = newSeg
         }
         let targetSeg = seg!
+        let fh = targetSeg.writeHandle
         tsLock.unlock()
 
-        if FileManager.default.fileExists(atPath: targetSeg.url.path),
-           let fh = try? FileHandle(forWritingTo: targetSeg.url) {
-            fh.seekToEndOfFile(); fh.write(chunk); try? fh.close()
+        if let fh = fh {
+            fh.write(chunk)
+        } else if FileManager.default.fileExists(atPath: targetSeg.url.path),
+                  let tmp = try? FileHandle(forWritingTo: targetSeg.url) {
+            tmp.seekToEndOfFile(); tmp.write(chunk); try? tmp.close()
         } else {
             try? chunk.write(to: targetSeg.url)
         }
@@ -1378,6 +1534,8 @@ final class HelperServer {
         rec.total += Int64(chunk.count)
         while rec.segs.count > 2 && (rec.total > rec.maxBytes || now - rec.segs[0].t > Self.tsMaxMs) {
             let old = rec.segs.removeFirst()
+            try? old.writeHandle?.close()
+            old.writeHandle = nil
             rec.total -= old.bytes
             try? FileManager.default.removeItem(at: old.url)
         }
@@ -1431,8 +1589,8 @@ final class HelperServer {
 
     private func helperPage(prefix: String, lang: String, token: String?) -> String {
         let l = lang.lowercased()
-        let code = l.hasPrefix("fr") ? "fr" : (l.hasPrefix("pl") ? "pl" : (l.hasPrefix("it") ? "it" : "en"))
-        guard let data = readWebAsset("helper/\(prefix)-\(code).html") else {
+        let code = l.hasPrefix("fr") ? "fr" : (l.hasPrefix("es") ? "es" : (l.hasPrefix("pl") ? "pl" : (l.hasPrefix("it") ? "it" : "en")))
+        guard let data = readWebAsset("helper/\(prefix)-\(code).html") ?? readWebAsset("helper/\(prefix)-en.html") else {
             return "<!doctype html><meta charset=utf-8><p>Aura TV</p>"
         }
         let html = String(decoding: data, as: UTF8.self)
@@ -1485,22 +1643,49 @@ final class HelperServer {
     }
 
     private func lanAddresses() -> [String] {
-        var out: [String] = []
+        let now = nowMs()
+        stateLock.lock()
+        if now - lanCache.at < 10_000 && !lanCache.addrs.isEmpty {
+            let cached = lanCache.addrs
+            stateLock.unlock()
+            return cached
+        }
+        stateLock.unlock()
+
+        var primary: [String] = []
+        var secondary: [String] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return out }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
         defer { freeifaddrs(ifaddr) }
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = ptr {
             let flags = Int32(cur.pointee.ifa_flags)
-            if (flags & IFF_UP) != 0 && (flags & IFF_LOOPBACK) == 0, let sa = cur.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
-                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                    out.append(String(cString: host))
+            if (flags & IFF_UP) != 0 && (flags & IFF_LOOPBACK) == 0,
+               let sa = cur.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
+                let ifName = cur.pointee.ifa_name.map { String(cString: $0) } ?? ""
+                // Skip cellular (pdp_ip*), VPN/tunnel (utun*, ipsec*, ppp*), and Apple peer-to-peer (awdl*, llw*)
+                let skip = ifName.hasPrefix("pdp_ip") || ifName.hasPrefix("utun")
+                    || ifName.hasPrefix("ipsec") || ifName.hasPrefix("ppp")
+                    || ifName.hasPrefix("awdl") || ifName.hasPrefix("llw")
+                if !skip {
+                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let ip = String(cString: host)
+                        if !ip.hasPrefix("169.254.") {
+                            if ifName == "en0" { primary.append(ip) }
+                            else if ifName.hasPrefix("en") { secondary.append(ip) }
+                            else { secondary.append(ip) }
+                        }
+                    }
                 }
             }
             ptr = cur.pointee.ifa_next
         }
-        return out
+        let result = primary + secondary
+        stateLock.lock()
+        lanCache = (now, result)
+        stateLock.unlock()
+        return result
     }
 
     private func newToken() -> String {

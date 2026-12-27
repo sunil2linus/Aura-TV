@@ -347,13 +347,14 @@
             });
             rows.sort(how === "az" ? function (a, b) { return a.v < b.v ? -1 : a.v > b.v ? 1 : a.i - b.i; }
                                    : function (a, b) { return (b.v - a.v) || (a.i - b.i); });
+            var out = rows.map(function (r) { return r.x; });
             if (how === "rating" && TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.fetchBatch) {
                 var wantCat = catId;
-                TV.mdblist.fetchBatch(list.slice(0, 200)).then(function (changed) {
+                TV.mdblist.fetchBatch(out.slice(0, 200)).then(function (changed) {
                     if (changed && visible && catId === wantCat && sortNow() === "rating") load(catId, true);
                 });
             }
-            return rows.map(function (r) { return r.x; });
+            return out;
         }
         function chooseSort() {
             var cur = sortNow();

@@ -52,6 +52,14 @@ public class MainActivity extends Activity {
     private String pendingApkUrl;
     private volatile java.io.File downloadedApk;
     private volatile String downloadedVersion = "";
+    private final java.util.concurrent.atomic.AtomicBoolean apkCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private android.window.OnBackInvokedCallback backCallback;
+    private volatile int insetT = 0, insetB = 0, insetL = 0, insetR = 0;
+    private final java.util.concurrent.ExecutorService bridgePool = java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "aura-bridge");
+        t.setDaemon(true);
+        return t;
+    });
     private final Runnable installerTimeout = () -> {
         if (installerOpen && resumed && hasWindowFocus()) installerReturned();
     };
@@ -78,6 +86,8 @@ public class MainActivity extends Activity {
         KEYS.put(KeyEvent.KEYCODE_MEDIA_STOP, 413);
         KEYS.put(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 417);
         KEYS.put(KeyEvent.KEYCODE_MEDIA_REWIND, 412);
+        KEYS.put(KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, 417);
+        KEYS.put(KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, 412);
         KEYS.put(KeyEvent.KEYCODE_MEDIA_NEXT, 10233);
         KEYS.put(KeyEvent.KEYCODE_MEDIA_PREVIOUS, 10232);
         KEYS.put(KeyEvent.KEYCODE_CHANNEL_UP, 427);
@@ -86,6 +96,9 @@ public class MainActivity extends Activity {
         KEYS.put(KeyEvent.KEYCODE_PAGE_DOWN, 428);
         KEYS.put(KeyEvent.KEYCODE_LAST_CHANNEL, 10190);
         KEYS.put(KeyEvent.KEYCODE_INFO, 457);
+        KEYS.put(KeyEvent.KEYCODE_MENU, 18);
+        KEYS.put(KeyEvent.KEYCODE_CAPTIONS, 10221);
+        KEYS.put(KeyEvent.KEYCODE_SEARCH, 84);
         KEYS.put(KeyEvent.KEYCODE_GUIDE, 458);
         KEYS.put(KeyEvent.KEYCODE_TV_INPUT, 10073);
         KEYS.put(KeyEvent.KEYCODE_PROG_RED, 403);
@@ -111,13 +124,17 @@ public class MainActivity extends Activity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
         takeRequest(getIntent());
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyKeepScreenOn();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         // Aura TV: stage fills the entire display edge-to-edge (including across phone front camera cutouts)
         // so video plays full-screen; the 1920x1080 WebView UI fits cleanly centered inside stage.
         final FrameLayout stage = new FrameLayout(this);
         root.addView(stage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        root.setOnApplyWindowInsetsListener((v, wi) -> {
+            captureInsets(wi);
+            return v.onApplyWindowInsets(wi);
+        });
 
         this.stage = stage;
         player = new Player(this, stage, this::updateAutoPip);
@@ -144,11 +161,57 @@ public class MainActivity extends Activity {
         web.requestFocus();
         if (Build.VERSION.SDK_INT >= 33) {
             try {
+                backCallback = () -> {
+                    if (typing) { endTyping(true, true); return; }
+                    if (web != null) { sendKey("keydown", 10009, false); sendKey("keyup", 10009, false); }
+                };
                 getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                        () -> { if (web != null) { sendKey("keydown", 10009, false); sendKey("keyup", 10009, false); } });
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
             } catch (Throwable ignored) {}
         }
+    }
+
+    private void applyKeepScreenOn() {
+        try {
+            boolean keepOn = !isMobileMode() || (player != null && player.isActivelyPlaying() && !inPip);
+            if (keepOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {}
+    }
+
+    private void captureInsets(WindowInsets wi) {
+        if (wi == null) return;
+        int t = 0, b = 0, l = 0, r = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets cut = wi.getInsets(WindowInsets.Type.displayCutout());
+                android.graphics.Insets bars = videoFullscreen
+                    ? wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
+                    : wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                t = Math.max(cut.top, bars.top);
+                b = Math.max(cut.bottom, bars.bottom);
+                l = Math.max(cut.left, bars.left);
+                r = Math.max(cut.right, bars.right);
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                android.view.DisplayCutout dc = wi.getDisplayCutout();
+                if (dc != null) {
+                    t = dc.getSafeInsetTop();
+                    b = dc.getSafeInsetBottom();
+                    l = dc.getSafeInsetLeft();
+                    r = dc.getSafeInsetRight();
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (t != insetT || b != insetB || l != insetL || r != insetR) {
+            insetT = t; insetB = b; insetL = l; insetR = r;
+            if (stage != null) stage.post(this::fitWebView);
+        }
+    }
+
+    private String insetsJson() {
+        if (!isMobileMode()) return "null";
+        if (insetT == 0 && insetB == 0 && insetL == 0 && insetR == 0) return "null";
+        return "{\"t\":" + insetT + ",\"b\":" + insetB + ",\"l\":" + insetL + ",\"r\":" + insetR + "}";
     }
 
     private boolean isTvDevice() {
@@ -177,10 +240,11 @@ public class MainActivity extends Activity {
     }
 
     private void notifyViewport(int sw, int sh) {
-        if (web == null || sw <= 0 || sh <= 0) return;
+        if (web == null || sw <= 0 || sh <= 0 || inPip) return;
         final boolean mob = isMobileMode();
         final int lw = logicalWidthDp(sw);
-        final String js = "window.__aplViewport&&__aplViewport(" + sw + "," + sh + "," + mob + ",null," + lw + ")";
+        final String ins = insetsJson();
+        final String js = "window.__aplViewport&&__aplViewport(" + sw + "," + sh + "," + mob + "," + ins + "," + lw + ")";
         web.evaluateJavascript(js, null);
     }
 
@@ -188,7 +252,7 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         applyFullscreen();
-        if (stage != null) stage.post(this::fitWebView);
+        if (stage != null) stage.post(() -> { fitWebView(); updateAutoPip(); });
     }
 
     /* The side menu's swipe (js/touch.js): a band at the left edge where Android leaves the touch to the page and draws
@@ -259,6 +323,13 @@ public class MainActivity extends Activity {
 
     private float hdrDimAlpha(float brightness, boolean nativeHdr) {
         if (!nativeHdr || brightness < 0f || brightness >= 0.99f) return 0f;
+        // On Android 15+ (API 35+) setDesiredHdrHeadroom already scales HDR boost down to 1.0x at <= 0.5,
+        // so apply a gentler overlay below 0.55 to avoid triple-dimming and crushing shadow detail.
+        if (Build.VERSION.SDK_INT >= 35) {
+            if (brightness >= 0.55f) return 0f;
+            float t = (0.55f - brightness) / 0.54f;
+            return Math.max(0f, Math.min(0.68f, (float) Math.pow(t, 1.25) * 0.68f));
+        }
         return Math.max(0f, Math.min(0.85f, (float) Math.pow(1f - brightness, 1.15) * 0.84f));
     }
 
@@ -465,13 +536,6 @@ public class MainActivity extends Activity {
         player.page(web);
         web.loadUrl(PAGE);
         web.requestFocus();
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                        () -> { if (web != null) { sendKey("keydown", 10009, false); sendKey("keyup", 10009, false); } });
-            } catch (Throwable ignored) {}
-        }
     }
 
     /* ---------- what APL TV is opened for ----------
@@ -648,6 +712,10 @@ public class MainActivity extends Activity {
             }
         }
         @JavascriptInterface public boolean isCatalogScanRunning() { return CatalogService.running; }
+        @JavascriptInterface public boolean supportsCatalogScan() { return !isTvDevice(); }
+        @JavascriptInterface public String helperToken() { return helper != null ? helper.token() : ""; }
+        @JavascriptInterface public String secureGet(String key) { return MainActivity.this.secureGet(key); }
+        @JavascriptInterface public void secureSet(String key, String value) { MainActivity.this.secureSet(key, value); }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
@@ -657,8 +725,9 @@ public class MainActivity extends Activity {
            opened (not allowed, or nothing to open it with), the page shows the link instead. */
         private final String[] LINKS = {
             "https://www.youtube.com/watch?v=",
-            "https://github.com/sunil2linus/APL-TV/releases/",
-            "https://real-debrid.com", "https://torbox.app", "https://www.themoviedb.org/signup"
+            "https://github.com/sunil2linus/Aura-TV/releases/",
+            "https://real-debrid.com", "https://torbox.app", "https://www.themoviedb.org/signup",
+            "https://trakt.tv", "https://simkl.com"
         };
         private boolean linkAllowed(String url) {
             if (url == null || url.indexOf('\\') >= 0 || url.indexOf('@') >= 0) return false;
@@ -685,7 +754,7 @@ public class MainActivity extends Activity {
         // What APL TV was opened for, once ("" when nothing)
         @JavascriptInterface public String request() { String r = request; request = ""; return r; }
         // APL Launcher's Top Shelf (ShelfProvider.java)
-        @JavascriptInterface public void shelf(String json) { ShelfProvider.write(MainActivity.this, json); }
+        @JavascriptInterface public void shelf(String json) { bridgePool.execute(() -> ShelfProvider.write(MainActivity.this, json)); }
         @JavascriptInterface public void editing(boolean on) {
             editing = on;
             runOnUiThread(() -> {
@@ -744,7 +813,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void prepare() {
             String url = pendingUrl;
             pendingUrl = null;
-            if (url == null) return;
+            if (url == null || player == null) return;
             player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone);
             for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
             pendingProps.clear();
@@ -878,7 +947,7 @@ public class MainActivity extends Activity {
             int sw = stage != null ? stage.getWidth() : getResources().getDisplayMetrics().widthPixels;
             int sh = stage != null ? stage.getHeight() : getResources().getDisplayMetrics().heightPixels;
             int lw = logicalWidthDp(sw);
-            return "{\"w\":" + sw + ",\"h\":" + sh + ",\"logicalWidth\":" + lw + ",\"mobile\":" + isMobileMode() + ",\"tv\":" + isTvDevice() + "}";
+            return "{\"w\":" + sw + ",\"h\":" + sh + ",\"logicalWidth\":" + lw + ",\"mobile\":" + isMobileMode() + ",\"tv\":" + isTvDevice() + ",\"insets\":" + insetsJson() + "}";
         }
         @JavascriptInterface public void setDisplayMode(String mode) {
             String norm = "tv".equals(mode) || "mobile".equals(mode) ? mode : "auto";
@@ -890,6 +959,7 @@ public class MainActivity extends Activity {
                 } else {
                     setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 }
+                applyKeepScreenOn();
                 applyFullscreen();
                 fitWebView();
             });
@@ -898,7 +968,10 @@ public class MainActivity extends Activity {
             videoFullscreen = on;
             runOnUiThread(() -> {
                 applyFullscreen();
-                if (stage != null) stage.post(MainActivity.this::fitWebView);
+                if (stage != null) {
+                    stage.requestApplyInsets();
+                    stage.post(() -> { fitWebView(); updateAutoPip(); });
+                }
             });
         }
         @JavascriptInterface public void leftEdge(double at) {
@@ -917,6 +990,7 @@ public class MainActivity extends Activity {
                 } else {
                     setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 }
+                updateAutoPip();
             });
         }
         @JavascriptInterface public boolean isWifi() {
@@ -1001,10 +1075,10 @@ public class MainActivity extends Activity {
         /* Torrentio-style indexes the on-device scraper asks (js/stremio.js NATIVE_INDEXES), JSON [{name,url}] */
         @JavascriptInterface public void setScraperIndexes(String json) { Scraper.setIndexes(MainActivity.this, json); }
         @JavascriptInterface public void testDebridAsync(int reqId, String service, String key) {
-            new Thread(() -> {
+            bridgePool.execute(() -> {
                 boolean ok = "rd".equalsIgnoreCase(service) ? Debrid.testRd(key) : "tb".equalsIgnoreCase(service) && Debrid.testTb(key);
                 auraCb(reqId, "{\"ok\":" + ok + "}");
-            }, "aura-debrid-test").start();
+            });
         }
         @JavascriptInterface public void scrapeAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
             runScrape(reqId, type, imdb, title, year, season, ep, false, false);
@@ -1017,13 +1091,13 @@ public class MainActivity extends Activity {
             runScrape(reqId, type, imdb, title, year, season, ep, true, background);
         }
         private void runScrape(int reqId, String type, String imdb, String title, int year, int season, int ep, boolean includeStatus, boolean background) {
-            new Thread(() -> {
+            bridgePool.execute(() -> {
                 Scraper.ScrapeResult result = Scraper.scrape(MainActivity.this, type, imdb, title, year, season, ep, background);
                 auraCb(reqId, includeStatus ? result.statusJson() : result.streams.toString());
-            }, "aura-scrape").start();
+            });
         }
         @JavascriptInterface public void resolveDebridAsync(int reqId, String debridUri) {
-            new Thread(() -> {
+            bridgePool.execute(() -> {
                 try {
                     String url = Debrid.resolve(MainActivity.this, debridUri);
                     org.json.JSONObject o = new org.json.JSONObject();
@@ -1039,7 +1113,7 @@ public class MainActivity extends Activity {
                         auraCb(reqId, o.toString());
                     } catch (Throwable ignored) { auraCb(reqId, "{\"url\":\"\",\"error\":\"Debrid resolution failed\"}"); }
                 }
-            }, "aura-debrid-resolve").start();
+            });
         }
         @JavascriptInterface public void vodLog(String tag, String msg) {
             VodTrace.init(MainActivity.this);
@@ -1129,6 +1203,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static long pkgVersionCode(android.content.pm.PackageInfo info) {
+        if (info == null) return 0L;
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
+    private static final String SECURE_ALIAS = "aura_secure_v1";
+    private synchronized javax.crypto.SecretKey secureKey() throws Exception {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(SECURE_ALIAS)) {
+            java.security.Key k = ks.getKey(SECURE_ALIAS, null);
+            if (k instanceof javax.crypto.SecretKey) return (javax.crypto.SecretKey) k;
+        }
+        javax.crypto.KeyGenerator kg = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new android.security.keystore.KeyGenParameterSpec.Builder(
+            SECURE_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build());
+        return kg.generateKey();
+    }
+
+    private String secureGet(String key) {
+        if (key == null || key.isEmpty()) return "";
+        try {
+            String raw = getSharedPreferences("aura_secure", Context.MODE_PRIVATE).getString(key, null);
+            if (raw == null || raw.isEmpty()) return "";
+            byte[] blob = android.util.Base64.decode(raw, android.util.Base64.NO_WRAP);
+            if (blob.length < 13) return "";
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, secureKey(), new javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12));
+            return new String(c.doFinal(blob, 12, blob.length - 12), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void secureSet(String key, String value) {
+        if (key == null || key.isEmpty()) return;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("aura_secure", Context.MODE_PRIVATE);
+            if (value == null || value.isEmpty()) {
+                sp.edit().remove(key).apply();
+                return;
+            }
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, secureKey());
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] blob = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, blob, 0, iv.length);
+            System.arraycopy(ct, 0, blob, iv.length, ct.length);
+            sp.edit().putString(key, android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)).apply();
+        } catch (Throwable ignored) {}
+    }
+
     private boolean canRequestInstalls() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls();
     }
@@ -1145,7 +1278,7 @@ public class MainActivity extends Activity {
                     if (f.getName().equals("aura-tv-update.apk")) {
                         android.content.pm.PackageInfo pkg = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
                         if (pkg != null && getPackageName().equals(pkg.packageName) && pkg.versionName != null
-                                && pkg.versionCode > getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
+                                && pkgVersionCode(pkg) > pkgVersionCode(getPackageManager().getPackageInfo(getPackageName(), 0))) {
                             downloadedVersion = pkg.versionName;
                             downloadedApk = f;
                             VodTrace.log("UPDATE", "Kept the downloaded APK " + pkg.versionName);
@@ -1196,20 +1329,27 @@ public class MainActivity extends Activity {
         });
     }
 
-    private boolean isAllowedApkUrl(String urlStr) {
+    private boolean isAllowedApkUrl(String urlStr, boolean isRedirect) {
         try {
             android.net.Uri u = android.net.Uri.parse(urlStr);
             if (u == null || !"https".equalsIgnoreCase(u.getScheme())) return false;
             String host = u.getHost();
             if (host == null) return false;
             String h = host.toLowerCase(java.util.Locale.US);
-            return "github.com".equals(h) || h.endsWith(".github.com") || h.endsWith(".githubusercontent.com");
+            String path = u.getPath() != null ? u.getPath() : "";
+            if ("github.com".equals(h)) {
+                return path.startsWith("/sunil2linus/Aura-TV/releases/");
+            }
+            if (!isRedirect) return false;
+            return "objects.githubusercontent.com".equals(h)
+                || "release-assets.githubusercontent.com".equals(h)
+                || "github-releases.githubusercontent.com".equals(h);
         } catch (Throwable ignored) { return false; }
     }
 
     private void downloadAndInstallApk(final String urlStr) {
         if (apkUpdating || launchWhenFocused || installerOpen || isDestroyed() || isFinishing()) return;
-        if (!isAllowedApkUrl(urlStr)) {
+        if (!isAllowedApkUrl(urlStr, false)) {
             emitUpdateState("error", 0, 0, 0, "Invalid update URL");
             return;
         }
@@ -1222,6 +1362,7 @@ public class MainActivity extends Activity {
         pendingApkUrl = null;
         downloadedApk = null;
         downloadedVersion = "";
+        apkCancelled.set(false);
         apkUpdating = true;
         VodTrace.log("UPDATE", "APK download started");
         emitUpdateState("downloading", 0, 0, 0, "");
@@ -1240,7 +1381,8 @@ public class MainActivity extends Activity {
 
                 String curUrl = urlStr;
                 for (int hop = 0; hop < 6; hop++) {
-                    if (!isAllowedApkUrl(curUrl)) throw new java.io.IOException("Untrusted redirect URL");
+                    if (apkCancelled.get()) throw new java.io.IOException("Download cancelled");
+                    if (!isAllowedApkUrl(curUrl, hop > 0)) throw new java.io.IOException("Untrusted redirect URL");
                     conn = (java.net.HttpURLConnection) new java.net.URL(curUrl).openConnection();
                     conn.setUseCaches(false);
                     conn.setInstanceFollowRedirects(false);
@@ -1272,6 +1414,7 @@ public class MainActivity extends Activity {
                      java.io.FileOutputStream out = new java.io.FileOutputStream(partFile)) {
                     int n;
                     while ((n = in.read(buf)) != -1) {
+                        if (apkCancelled.get()) throw new java.io.IOException("Download cancelled");
                         if (headRead < 2) {
                             int take = Math.min(2 - headRead, n);
                             System.arraycopy(buf, 0, head, headRead, take);
@@ -1301,7 +1444,7 @@ public class MainActivity extends Activity {
                 if (pkg == null || !getPackageName().equals(pkg.packageName)) {
                     throw new java.io.IOException("Downloaded package is not Aura TV");
                 }
-                if (pkg.versionCode <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
+                if (pkgVersionCode(pkg) <= pkgVersionCode(getPackageManager().getPackageInfo(getPackageName(), 0))) {
                     throw new java.io.IOException("The newer APK is not available yet. Check again shortly.");
                 }
                 VodTrace.log("UPDATE", "APK downloaded " + pkg.versionName + " bytes=" + loaded);
@@ -1369,6 +1512,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         applyWindowBrightness();
+        applyKeepScreenOn();
         super.onPause();
         VodTrace.log("LIFECYCLE", "onPause");
         if (web == null) return;
@@ -1381,6 +1525,7 @@ public class MainActivity extends Activity {
         VodTrace.log("LIFECYCLE", "onResume");
         resumed = true;
         applyWindowBrightness();
+        applyKeepScreenOn();
         updateAutoPip();
         if (installerOpen) installerReturned();
         String retryUrl = pendingApkUrl;
@@ -1415,15 +1560,31 @@ public class MainActivity extends Activity {
     private void updateAutoPip() {
         if (isFinishing() || isDestroyed()) return;
         applyWindowBrightness();
+        applyKeepScreenOn();
+        if (Build.VERSION.SDK_INT < 26) return;
+        if (inPip) {
+            // While already in PiP, keep RemoteAction controls alive and flip Pause/Play icon.
+            try {
+                boolean playing = player != null && player.isActivelyPlaying();
+                androidx.media3.common.VideoSize sz = player != null ? player.lastVideoSize() : new androidx.media3.common.VideoSize(16, 9);
+                android.app.PictureInPictureParams.Builder b = pipParams(sz.width, sz.height, playing);
+                if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(playing && autoPipEnabled);
+                setPictureInPictureParams(b.build());
+            } catch (RuntimeException e) {
+                VodTrace.log("PIP", "in-pip update failed: " + e.getMessage());
+            }
+            return;
+        }
         if (Build.VERSION.SDK_INT < 31) return;
         androidx.media3.common.VideoSize video = autoPipVideo();
         if (video == null && !autoPipArmed) return;
         try {
             android.app.PictureInPictureParams.Builder b = video == null
-                ? new android.app.PictureInPictureParams.Builder() : pipParams(video.width, video.height);
+                ? new android.app.PictureInPictureParams.Builder() : pipParams(video.width, video.height, true);
             setPictureInPictureParams(b.setAutoEnterEnabled(video != null).build());
             autoPipArmed = video != null;
-            VodTrace.log("PIP", "automatic=" + autoPipArmed);
+            VodTrace.log("PIP", "automatic=" + autoPipArmed
+                + (video != null ? (" " + video.width + "x" + video.height + " sdr=" + (player != null && player.isSdrActive())) : ""));
         } catch (RuntimeException e) {
             VodTrace.log("PIP", "automatic update failed: " + e.getMessage());
         }
@@ -1436,12 +1597,12 @@ public class MainActivity extends Activity {
         if (video != null) enterPiPNow(video.width, video.height);
     }
 
-    private android.app.PictureInPictureParams.Builder pipParams(int width, int height) {
+    private android.app.PictureInPictureParams.Builder pipParams(int width, int height, boolean playing) {
         if (pipReceiver == null) {
             pipReceiver = new android.content.BroadcastReceiver() {
                 @Override public void onReceive(Context c, android.content.Intent i) {
                     if (inPip && ACTION_PIP_TOGGLE.equals(i.getAction()) && web != null) {
-                        web.evaluateJavascript("window.TV&&TV.player&&TV.player.toggle&&TV.player.toggle()", null);
+                        web.evaluateJavascript("window.TV&&(TV.osd&&TV.osd.togglePlay?TV.osd.togglePlay():TV.player&&TV.player.toggle&&TV.player.toggle())", null);
                     }
                 }
             };
@@ -1451,24 +1612,30 @@ public class MainActivity extends Activity {
         }
         int w = width > 0 ? width : 16, h = height > 0 ? height : 9;
         float r = (float) w / (float) h;
-        if (r < 0.42f) { w = 42; h = 100; }
-        else if (r > 2.39f) { w = 239; h = 100; }
+        // Clamp safely inside Android's [0.4184, 2.39] limits so 2.40:1 CinemaScope VOD never throws.
+        if (r < 0.45f) { w = 45; h = 100; }
+        else if (r > 2.35f) { w = 235; h = 100; }
         android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
             .setAspectRatio(new android.util.Rational(w, h));
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setSeamlessResizeEnabled(player == null || !player.isSdrActive());
+        }
         android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
             this, 101, new android.content.Intent(ACTION_PIP_TOGGLE).setPackage(getPackageName()),
             android.os.Build.VERSION.SDK_INT >= 23
                 ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
                 : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-        android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_play);
-        b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "Play/Pause", "Play or Pause", pi)));
+        int iconRes = playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
+        String title = playing ? "Pause" : "Play";
+        android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, iconRes);
+        b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, title, title, pi)));
         return b;
     }
 
     private void enterPiPNow(int width, int height) {
         if (android.os.Build.VERSION.SDK_INT < 26 || isFinishing() || isDestroyed()) return;
         try {
-            android.app.PictureInPictureParams.Builder b = pipParams(width, height);
+            android.app.PictureInPictureParams.Builder b = pipParams(width, height, true);
             boolean entered = enterPictureInPictureMode(b.build());
             if (!entered) {
                 inPip = false;
@@ -1491,6 +1658,7 @@ public class MainActivity extends Activity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPip = isInPictureInPictureMode;
         applyWindowBrightness();
+        applyKeepScreenOn();
         // A live channel can be playing in a small preview behind the channel
         // browser. Only show the video surface while that preview is pinned.
         if (player != null) player.setPipMode(inPip);
@@ -1499,6 +1667,7 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.evaluateJavascript("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(" + (isInPictureInPictureMode ? "true" : "false") + ")", null);
         }
+        if (!inPip && stage != null) stage.post(() -> { fitWebView(); updateAutoPip(); });
     }
 
     private final androidx.media3.exoplayer.ExoPlayer[] mvPlayers = new androidx.media3.exoplayer.ExoPlayer[4];
@@ -1508,17 +1677,36 @@ public class MainActivity extends Activity {
         mvStopNow(slot);
         if (stage == null || isFinishing() || isDestroyed()) return;
         try {
-            int sw = stage.getWidth() > 0 ? stage.getWidth() : 1920;
-            int sh = stage.getHeight() > 0 ? stage.getHeight() : 1080;
-            int px = Math.round(x * sw / 1920f), py = Math.round(y * sh / 1080f);
-            int pw = Math.max(1, Math.round(w * sw / 1920f)), ph = Math.max(1, Math.round(h * sh / 1080f));
+            int baseW = web != null && web.getWidth() > 0 ? web.getWidth() : (stage.getWidth() > 0 ? stage.getWidth() : 1920);
+            int baseH = web != null && web.getHeight() > 0 ? web.getHeight() : (stage.getHeight() > 0 ? stage.getHeight() : 1080);
+            int offX = web != null ? web.getLeft() : 0;
+            int offY = web != null ? web.getTop() : 0;
+            int px = offX + Math.round(x * baseW / 1920f), py = offY + Math.round(y * baseH / 1080f);
+            int pw = Math.max(1, Math.round(w * baseW / 1920f)), ph = Math.max(1, Math.round(h * baseH / 1080f));
             android.view.SurfaceView sv = new android.view.SurfaceView(this);
             sv.setZOrderMediaOverlay(false);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
             lp.leftMargin = px; lp.topMargin = py;
             int webIdx = web != null ? stage.indexOfChild(web) : stage.getChildCount();
             stage.addView(sv, Math.max(0, webIdx), lp);
-            androidx.media3.exoplayer.ExoPlayer ep = new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();
+            androidx.media3.datasource.DefaultHttpDataSource.Factory http =
+                new androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setUserAgent(player != null ? player.currentUserAgent() : "Mozilla/5.0")
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(12000).setReadTimeoutMs(15000);
+            androidx.media3.extractor.DefaultExtractorsFactory ex =
+                new androidx.media3.extractor.DefaultExtractorsFactory()
+                    .setTsExtractorFlags(androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                        | androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
+            androidx.media3.exoplayer.DefaultLoadControl load =
+                new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(5000, 15000, 1000, 2000)
+                    .setTargetBufferBytes(12 << 20)
+                    .build();
+            androidx.media3.exoplayer.ExoPlayer ep = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http, ex))
+                .setLoadControl(load)
+                .build();
             ep.setVolume(0f); // Only slot 0 (main Player) is audible at a time
             ep.setVideoSurfaceView(sv);
             ep.addListener(new androidx.media3.common.Player.Listener() {
@@ -1531,7 +1719,11 @@ public class MainActivity extends Activity {
                     }
                 }
             });
-            ep.setMediaItem(androidx.media3.common.MediaItem.fromUri(url));
+            androidx.media3.common.MediaItem.Builder mb = new androidx.media3.common.MediaItem.Builder().setUri(android.net.Uri.parse(url));
+            String lu = url.toLowerCase(java.util.Locale.US);
+            if (lu.contains(".m3u8") || lu.contains("/hls/") || lu.contains("format=m3u8")) mb.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+            else if (lu.contains(".mpd")) mb.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD);
+            ep.setMediaItem(mb.build());
             ep.prepare();
             ep.setPlayWhenReady(true);
             mvViews[slot] = sv;
@@ -1560,24 +1752,46 @@ public class MainActivity extends Activity {
         VodTrace.log("LIFECYCLE", "onStop pip=" + inPip);
         // A visible PiP window is STARTED. On dismissal Android can deliver
         // onStop before the PiP exit callback, while the pinned flag is still true.
+        boolean hadMv = mvPlayers[1] != null || mvPlayers[2] != null || mvPlayers[3] != null;
         mvStopAllNow();
+        if (hadMv && web != null) {
+            web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview._onSuspend&&TV.multiview._onSuspend()", null);
+        }
         if (player != null) player.suspend();
+        if (web != null && !CatalogService.running) web.pauseTimers();
     }
-    @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+        VodTrace.log("LIFECYCLE", "onStart");
+        if (web != null) web.resumeTimers();
+        if (pageWanted) newPage();
+        if (player != null) player.restore();
+    }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         VodTrace.log("LIFECYCLE", "onTrimMemory level=" + level);
-        if (helper != null && (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE))
-            helper.trim("Android asked to free memory (" + level + ")");
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) {
+            if (helper != null) helper.trim("Android asked to free memory (" + level + ")");
+            if (web != null) runOnUiThread(() -> {
+                if (web != null) web.evaluateJavascript("window.TV&&TV.trimMemory&&TV.trimMemory(" + level + ")", null);
+            });
+        }
     }
     @Override
     protected void onDestroy() {
+        apkCancelled.set(true);
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            try { getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); } catch (Throwable ignored) {}
+            backCallback = null;
+        }
         mvStopAllNow();
         if (pipReceiver != null) { try { unregisterReceiver(pipReceiver); } catch (Throwable ignored) {} pipReceiver = null; }
         CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();
         if (player != null) player.release();
+        bridgePool.shutdownNow();
         getWindow().getDecorView().removeCallbacks(installerTimeout);
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }
         super.onDestroy();

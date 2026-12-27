@@ -3,10 +3,13 @@ import WebKit
 import AVFoundation
 import MediaPlayer
 import Network
+import AuthenticationServices
+import AVKit
 
-final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, ASWebAuthenticationPresentationContextProviding {
     private let stageView = UIView()
     private let playerContainer = UIView()
+    private let videoDimmer = UIView()
     private var webView: WKWebView!
     private var bridge: WebBridge!
     private var playerEngine: KSPlayerEngine!
@@ -14,7 +17,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var displayMode = "auto"
     private var videoFullscreen = false
     private var wantLandscape = false
-    private var savedBrightness: CGFloat?
+    private var isEditingText = false
+    private var brightnessLevel: CGFloat = 1.0
+    private var keyRepeatTimer: Timer?
+    private var activeAuthSession: ASWebAuthenticationSession?
     private var isWifi = true
     private var pathMonitor: NWPathMonitor?
     private var volumeObs: NSKeyValueObservation?
@@ -54,10 +60,17 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         playerContainer.isHidden = true
         stageView.addSubview(playerContainer)
 
+        videoDimmer.backgroundColor = .black
+        videoDimmer.frame = stageView.bounds
+        videoDimmer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        videoDimmer.isUserInteractionEnabled = false
+        videoDimmer.alpha = 0
+        videoDimmer.isHidden = true
+        stageView.addSubview(videoDimmer)
+
         // Hidden MPVolumeView enables programmatic volume slider control for player right-edge swipe.
         view.addSubview(volumeView)
         startNetworkMonitor()
-        observeVolume()
 
         guard HelperServer.shared.start() != 0 else {
             let error = UILabel(frame: view.bounds)
@@ -83,6 +96,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         )
         self.playerEngine = pe
         br.player = pe
+        observeVolume()
 
         makeWebView()
     }
@@ -141,9 +155,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             "isWifi": isWifi,
             "memory": VodTrace.jsonString(["total": memMB, "free": max(512, memMB / 3), "small": false, "heap": 0]),
             "viewportInfo": VodTrace.jsonString(vp),
-            "brightness": Double(UIScreen.main.brightness),
+            "brightness": Double(brightnessLevel),
             "volume": Double(AVAudioSession.sharedInstance().outputVolume),
             "debridStatus": DebridClient.statusJson(),
+            "supportsPiP": AVPictureInPictureController.isPictureInPictureSupported(),
+            "inPiP": false,
             "duration": 0,
             "position": 0,
             "tracks": "[]",
@@ -157,13 +173,35 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        fitWebViewFrame()
         pushViewportIfNeeded()
+        playerEngine?.setSafeBottomInset(view.safeAreaInsets.bottom)
         playerEngine?.applyLayout(viewportW: stageView.bounds.width, viewportH: stageView.bounds.height)
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        playerEngine?.setSafeBottomInset(view.safeAreaInsets.bottom)
         pushViewportIfNeeded(force: true)
+    }
+
+    private func fitWebViewFrame() {
+        guard let wv = webView else { return }
+        let sb = stageView.bounds
+        guard sb.width > 0 && sb.height > 0 else { return }
+        if isMobileMode() {
+            wv.frame = sb
+            return
+        }
+        // TV (Fixed 16:9) mode: center-letterbox WebView to 16:9 on iPad/wide displays.
+        var tw = sb.width
+        var th = sb.height
+        if sb.width * 9 > sb.height * 16 + 1 {
+            tw = (sb.height * 16.0 / 9.0).rounded()
+        } else if sb.height * 16 > sb.width * 9 + 1 {
+            th = (sb.width * 9.0 / 16.0).rounded()
+        }
+        wv.frame = CGRect(x: ((sb.width - tw) / 2.0).rounded(), y: ((sb.height - th) / 2.0).rounded(), width: tw, height: th)
     }
 
     private func pushViewportIfNeeded(force: Bool = false) {
@@ -186,7 +224,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         ]
         let insJson = "{\"t\":\(it),\"b\":\(ib),\"l\":\(il),\"r\":\(ir)}"
         bridge?.pushSync(["isMobile": mob, "viewportInfo": VodTrace.jsonString(vp)])
-        webView?.evaluateJavaScript("window.__aplViewport&&__aplViewport(\(w),\(h),\(mob),\(insJson),\(w))", completionHandler: nil)
+        if mob {
+            webView?.evaluateJavaScript("window.__aplViewport&&__aplViewport(\(w),\(h),true,\(insJson),\(w))", completionHandler: nil)
+        } else {
+            webView?.evaluateJavaScript("window.__aplViewport&&__aplViewport(1920,1080,false,null,1920)", completionHandler: nil)
+        }
     }
 
     // MARK: - WKNavigationDelegate & WKUIDelegate
@@ -239,6 +281,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         UserDefaults.standard.set(norm, forKey: "aura_display_mode")
         DispatchQueue.main.async { [weak self] in
             self?.refreshOrientation()
+            self?.fitWebViewFrame()
             self?.setNeedsStatusBarAppearanceUpdate()
             self?.pushViewportIfNeeded(force: true)
         }
@@ -268,7 +311,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             if !isMobileMode() || wantLandscape {
                 mask = .landscape
             } else {
-                mask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+                mask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
             }
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         } else {
@@ -279,20 +322,59 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func setBrightness(_ level: CGFloat) {
+        let clamped = max(0.01, min(1.0, level))
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            if self.savedBrightness == nil { self.savedBrightness = UIScreen.main.brightness }
-            UIScreen.main.brightness = max(0.01, min(1.0, level))
+            self.brightnessLevel = clamped
+            // Dim video overlay directly instead of mutating UIScreen.main.brightness so HDR/EDR
+            // highlights dim cleanly and system brightness never leaks on background or jetsam.
+            let dim = clamped >= 0.99 ? 0.0 : max(0.0, min(0.85, pow(1.0 - clamped, 1.15) * 0.85))
+            self.videoDimmer.alpha = dim
+            self.videoDimmer.isHidden = dim <= 0.005
+            self.bridge?.pushSync(["brightness": Double(clamped)])
         }
     }
 
     func resetBrightness() {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let orig = self.savedBrightness else { return }
-            UIScreen.main.brightness = orig
-            self.savedBrightness = nil
-            self.bridge?.pushSync(["brightness": Double(orig)])
+            guard let self = self else { return }
+            self.brightnessLevel = 1.0
+            self.videoDimmer.alpha = 0
+            self.videoDimmer.isHidden = true
+            self.bridge?.pushSync(["brightness": 1.0])
         }
+    }
+
+    func setEditing(_ on: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.isEditingText = on
+            if on { self?.stopKeyRepeat() }
+        }
+    }
+
+    func startWebAuth(urlStr: String, callbackScheme: String, completion: @escaping (String, String) -> Void) {
+        guard let url = URL(string: urlStr) else {
+            completion("", "Invalid auth URL"); return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callbackURL, error in
+                self.activeAuthSession = nil
+                if let cb = callbackURL {
+                    completion(cb.absoluteString, "")
+                } else {
+                    completion("", error?.localizedDescription ?? "Cancelled")
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            self.activeAuthSession = session
+            session.start()
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        view.window ?? ASPresentationAnchor()
     }
 
     func setVolume(_ level: Float) {
@@ -370,6 +452,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     // MARK: - iPad Hardware Keyboard Forwarding
 
     private func samsungKeyCode(for key: UIKey) -> Int? {
+        if key.modifierFlags.contains(.command) && key.charactersIgnoringModifiers.lowercased() == "f" {
+            return 84 // Search
+        }
         switch key.keyCode {
         case .keyboardUpArrow: return 38
         case .keyboardDownArrow: return 40
@@ -377,16 +462,38 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case .keyboardRightArrow: return 39
         case .keyboardReturnOrEnter: return 13
         case .keyboardEscape: return 10009
+        case .keyboardDeleteOrBackspace: return 8
+        case .keyboardTab: return 9
         case .keyboardSpacebar: return 10252
         default: return nil
         }
     }
 
+    private func stopKeyRepeat() {
+        keyRepeatTimer?.invalidate()
+        keyRepeatTimer = nil
+    }
+
+    private func startKeyRepeat(code: Int) {
+        stopKeyRepeat()
+        guard code == 37 || code == 38 || code == 39 || code == 40 else { return }
+        keyRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            guard let self = self, !self.isEditingText else { return }
+            self.webView?.evaluateJavaScript("window.__aplKey&&__aplKey('keydown',\(code),true)", completionHandler: nil)
+            self.keyRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.095, repeats: true) { [weak self] _ in
+                guard let self = self, !self.isEditingText else { self?.stopKeyRepeat(); return }
+                self.webView?.evaluateJavaScript("window.__aplKey&&__aplKey('keydown',\(code),true)", completionHandler: nil)
+            }
+        }
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if isEditingText { super.pressesBegan(presses, with: event); return }
         var handled = false
         for p in presses {
             if let key = p.key, let code = samsungKeyCode(for: key) {
                 webView?.evaluateJavaScript("window.__aplKey&&__aplKey('keydown',\(code),false)", completionHandler: nil)
+                startKeyRepeat(code: code)
                 handled = true
             }
         }
@@ -394,6 +501,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        stopKeyRepeat()
+        if isEditingText { super.pressesEnded(presses, with: event); return }
         var handled = false
         for p in presses {
             if let key = p.key, let code = samsungKeyCode(for: key) {
@@ -404,22 +513,32 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if !handled { super.pressesEnded(presses, with: event) }
     }
 
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        stopKeyRepeat()
+        super.pressesCancelled(presses, with: event)
+    }
+
     // MARK: - Scene Lifecycle Hooks
 
     func handleWillEnterForeground() {
-        HelperServer.shared.ensureRunning()
+        HelperServer.shared.resumeFromBackground()
         playerEngine?.restore()
     }
 
     func handleDidEnterBackground() {
+        stopKeyRepeat()
         webView?.evaluateJavaScript("window.TV&&TV.shelfNow&&TV.shelfNow()", completionHandler: nil)
         resetBrightness()
         playerEngine?.suspend()
+        if !HelperServer.shared.isTimeshiftActive {
+            HelperServer.shared.pauseForBackground()
+        }
     }
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         HelperServer.shared.trim("iOS memory warning")
+        webView?.evaluateJavaScript("window.TV&&TV.trimMemory&&TV.trimMemory(15)", completionHandler: nil)
     }
 
     deinit {

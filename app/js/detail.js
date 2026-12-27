@@ -146,7 +146,7 @@
                 it._dur = parseInt(info.info.duration_secs, 10) || 0;
                 var still = info.info.backdrop_path;
                 if (Array.isArray(still)) still = still[0];
-                if (!it.backdrop && typeof still === "string" && /^https?:\/\//i.test(still)) { it.backdrop = still; setBg(still); }
+                if (!it.backdrop && !(meta && meta.backdrop) && !bgCurrent && typeof still === "string" && /^https?:\/\//i.test(still)) { it.backdrop = still; setBg(still); }
             }
             if (it.kind === "series" && info) {
                 seasons = info.seasons || {};
@@ -201,6 +201,7 @@
         lastClosed = item;
         isOpen = false;
         root.classList.remove("is-open");
+        if (bgEl) { bgEl.style.backgroundImage = ""; bgCurrent = ""; }
         TV.popNav(screen);
         var cb = onCloseCb;
         onCloseCb = null;
@@ -391,7 +392,7 @@
         if (imdbScore) bits.push(TV.meta.imdbBadge(imdbScore));
         var rtInfo = (TV.meta && TV.meta.knownRt) ? TV.meta.knownRt(it, m) : null;
         if (rtInfo && rtInfo.score && TV.meta.rtBadge) bits.push(TV.meta.rtBadge(rtInfo.score, rtInfo.kind));
-        if (m.year || it.year) bits.push("<span>" + (m.year || it.year) + "</span>");
+        if (m.year || it.year) bits.push("<span>" + esc(String(m.year || it.year)) + "</span>");
         if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.join(", ")) + "</span>");
         else if (it.genre) bits.push("<span>" + esc(it.genre) + "</span>");
         if (it.kind === "movie" && (m.runtime || it._dur)) bits.push("<span>" + esc(TV.runtime(m.runtime || Math.round(it._dur / 60))) + "</span>");
@@ -643,7 +644,7 @@
         paint();
     }
     function epSig(e) {
-        var er = D.resumeOf(item.id + "|" + e.id);
+        var er = D.resumeOf(item.id + "|" + e.id) || D.resumeOf(item.id + "|s" + e.season + "e" + e.episode);
         return (e._name || e.title || "") + "|" + (e._still || e.image || "") + "|" + (e.dur || 0) + "|" + (D.watched(item, e) ? "w" : "") + (er && er.dur ? ":" + Math.round(100 * er.pos / er.dur) : "");
     }
     function makeEp(ep) {
@@ -661,7 +662,7 @@
     function fillEp(c, ep) {
         var sig = epSig(ep), first = !c.firstChild;
         c._sig = sig;
-        var art = c.firstChild || el("div", "ep__art"), key = item.id + "|" + ep.id, r = D.resumeOf(key);
+        var art = c.firstChild || el("div", "ep__art"), key = item.id + "|" + ep.id, r = D.resumeOf(key) || D.resumeOf(item.id + "|s" + ep.season + "e" + ep.episode);
         if (first) c.appendChild(art);
         [].slice.call(art.querySelectorAll(".ep__seen, .card__bar")).forEach(function (x) { art.removeChild(x); });
         c.classList.toggle("is-seen", D.watched(item, ep));
@@ -720,7 +721,8 @@
            view no more, and changing season seemed to change nothing */
         var sc = seasonEls[seasonIndex];
         if (seasonRow && sc) {
-            var vw = 1728, x = Math.max(0, Math.min(sc.offsetLeft + sc.offsetWidth / 2 - vw / 2, seasonRow.scrollWidth - vw));
+            var vw = (seasonRow.parentNode && seasonRow.parentNode.clientWidth) || (document.documentElement && document.documentElement.clientWidth) || 1728;
+            var x = Math.max(0, Math.min(sc.offsetLeft + sc.offsetWidth / 2 - vw / 2, seasonRow.scrollWidth - vw));
             seasonRow.style.transform = x > 0 ? "translateX(" + (-Math.round(x)) + "px)" : "";
         }
         if (epStrip) epStrip.setActive(zone === "eps");
@@ -793,7 +795,16 @@
         return effectiveEpOrder(k) === "desc" ? list.reverse() : list;
     }
     function firstEp() { var k = seasonKeys[0]; return k ? seasons[k][0] : null; }
-    function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
+    function findEp(id) {
+        var i, j, l;
+        for (i = 0; i < seasonKeys.length; i++) { l = seasons[seasonKeys[i]]; for (j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; }
+        var sm = /^s(\d+)e(\d+)$/i.exec(String(id || ""));
+        if (sm) {
+            var sn = +sm[1], en = +sm[2];
+            for (i = 0; i < seasonKeys.length; i++) { l = seasons[seasonKeys[i]]; for (j = 0; j < l.length; j++) if (+l[j].season === sn && +l[j].episode === en) return l[j]; }
+        }
+        return null;
+    }
     // fork: only treat the next episode as immediately available if it has already aired (future episodes wait for New Episodes)
     function nextEp(ep) { var all = allEps(), i = all.indexOf(ep), nx = i >= 0 ? all[i + 1] || null : null; return nx && !(nx.released && Date.parse(nx.released) > Date.now()) ? nx : null; }
 
@@ -1097,16 +1108,27 @@
         });
         st.forEach(function (x) {
             var on = pref ? TV.stremio.isPick(url, x) : false;
-            entries.push(streamVersionEntry(x, on, function () {
+            var ent = streamVersionEntry(x, on, function () {
                 // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                 TV.stremio.choose(url, x);
                 var r = D.resumeOf(it.id);
                 play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
-            }));
+            });
+            ent._stream = x;
+            entries.push(ent);
         });
         entries.sort(compareVersionEntries);
         if (!pref && useStreamByDefault && entries.length && !entries.some(function (e) { return e.item.check; })) {
-            entries[0].item.check = true;
+            var bestEntry = null;
+            if (TV.stremio && TV.stremio.pickBest) {
+                var best = TV.stremio.pickBest(st);
+                if (best) {
+                    for (var bi = 0; bi < entries.length; bi++) {
+                        if (entries[bi]._stream === best) { bestEntry = entries[bi]; break; }
+                    }
+                }
+            }
+            (bestEntry || entries[0]).item.check = true;
         }
         var items = entries.map(function (e) { return e.item; }).concat(othersItems(byQuality(others)));
         if (items.length) items[0].focus = true;

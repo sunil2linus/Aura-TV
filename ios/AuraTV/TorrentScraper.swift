@@ -129,26 +129,38 @@ enum TorrentScraper {
     private static var mfFailedAt: Int64 = 0
     private actor ScrapeGate {
         private var available: Int
-        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var waiters: [(id: UUID, cont: CheckedContinuation<Bool, Never>)] = []
 
         init(limit: Int) {
             self.available = limit
         }
 
-        func acquire() async {
+        func acquire(timeoutMs: Int64) async -> Bool {
             if available > 0 {
                 available -= 1
-                return
+                return true
             }
-            await withCheckedContinuation { continuation in
-                waiters.append(continuation)
+            let id = UUID()
+            return await withCheckedContinuation { continuation in
+                waiters.append((id, continuation))
+                Task.detached { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(max(100, timeoutMs)) * 1_000_000)
+                    await self?.cancelWaiter(id: id)
+                }
+            }
+        }
+
+        private func cancelWaiter(id: UUID) {
+            if let idx = waiters.firstIndex(where: { $0.id == id }) {
+                let item = waiters.remove(at: idx)
+                item.cont.resume(returning: false)
             }
         }
 
         func release() {
             if !waiters.isEmpty {
                 let next = waiters.removeFirst()
-                next.resume()
+                next.cont.resume(returning: true)
             } else {
                 available += 1
             }
@@ -269,6 +281,11 @@ enum TorrentScraper {
             seasonPackQuery = ""
         }
 
+        let acquired = await scrapeGate.acquire(timeoutMs: deadlineMs)
+        guard acquired else {
+            progress.hardFail()
+            return progress.result([])
+        }
         let startedAt = nowMs()
         let deadlineAt = startedAt + deadlineMs
 
@@ -303,9 +320,11 @@ enum TorrentScraper {
                 }
             }
         }
-        guard !jobs.isEmpty else { return progress.result([]) }
+        if jobs.isEmpty {
+            await scrapeGate.release()
+            return progress.result([])
+        }
 
-        await scrapeGate.acquire()
         let result = await runScrapeJobs(
             jobs: jobs,
             cacheKey: cacheKey,
@@ -344,17 +363,25 @@ enum TorrentScraper {
         var completed = 0
         let total = jobs.count
 
-        await withTaskGroup(of: [Hit]?.self) { group in
+        enum GroupEvent {
+            case worker([Hit])
+            case fastExitCheck
+            case deadline
+        }
+
+        await withTaskGroup(of: GroupEvent.self) { group in
             for job in jobs {
-                group.addTask { await job() }
+                group.addTask { .worker(await job()) }
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(deadlineMs) * 1_000_000)
-                return nil
+                return .deadline
             }
             var finishedWorkers = 0
-            while let part = await group.next() {
-                if let hits = part {
+            var fastExitArmed = false
+            while let ev = await group.next() {
+                switch ev {
+                case .worker(let hits):
                     finishedWorkers += 1
                     completed = finishedWorkers
                     mergeHits(&deduped, incoming: hits, isSeries: isSeries)
@@ -365,32 +392,45 @@ enum TorrentScraper {
                                                           tbChecked: &tbChecked, tbCachedSoFar: &tbCachedSoFar) {
                                 earlyHit = true
                                 group.cancelAll()
-                                break
+                                return
                             }
                         } catch let partial as ProviderTraffic.PartialError {
                             tbCachedSoFar.formUnion(partial.hits)
                             tbFailed = true
                             progress.hardFail()
-                            if !hasRd { group.cancelAll(); break }
+                            if !hasRd { group.cancelAll(); return }
                         } catch {
                             tbFailed = true
                             progress.hardFail()
-                            if !hasRd { group.cancelAll(); break }
+                            if !hasRd { group.cancelAll(); return }
                         }
                     }
-                    let elapsed = nowMs() - startedAt
                     if finishedWorkers >= total {
                         group.cancelAll()
-                        break
+                        return
                     }
-                    if !background && hasRd && !hasTb && elapsed >= fastExitMinMs && enoughForEarlyExit(deduped) {
+                    if !background && hasRd && !hasTb && enoughForEarlyExit(deduped) {
+                        let elapsed = nowMs() - startedAt
+                        if elapsed >= fastExitMinMs {
+                            group.cancelAll()
+                            return
+                        } else if !fastExitArmed {
+                            fastExitArmed = true
+                            let waitMs = max(50, fastExitMinMs - elapsed)
+                            group.addTask {
+                                try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+                                return .fastExitCheck
+                            }
+                        }
+                    }
+                case .fastExitCheck:
+                    if !background && hasRd && !hasTb && enoughForEarlyExit(deduped) {
                         group.cancelAll()
-                        break
+                        return
                     }
-                } else {
-                    // Deadline hit
+                case .deadline:
                     group.cancelAll()
-                    break
+                    return
                 }
             }
         }

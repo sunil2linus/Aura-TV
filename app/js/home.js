@@ -93,7 +93,7 @@
         if (!item) return;
         var kicker = el("div", "hero__kicker", esc(kickerOf(item)));
         var title = el("div", "hero__title", esc(item.title || item.name));
-        var meta = el("div", "hero__meta", item.year ? "<span>" + item.year + "</span>" : "");
+        var meta = el("div", "hero__meta", item.year ? "<span>" + esc(item.year) + "</span>" : "");
         var desc = el("div", "hero__desc", esc(item.plot || ""));
         var btns = el("div", "hero__btns");
         var r = D.resumeOf(item.id);
@@ -121,7 +121,7 @@
                 if (imdbScore) bits.push(TV.meta.imdbBadge(imdbScore));
                 var rtInfo = (TV.meta && TV.meta.knownRt) ? TV.meta.knownRt(item, m) : null;
                 if (rtInfo && rtInfo.score && TV.meta.rtBadge) bits.push(TV.meta.rtBadge(rtInfo.score, rtInfo.kind));
-                if (m.year || item.year) bits.push("<span>" + (m.year || item.year) + "</span>");
+                if (m.year || item.year) bits.push("<span>" + esc(m.year || item.year) + "</span>");
                 if (m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
                 if (m.runtime && item.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
                 if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");

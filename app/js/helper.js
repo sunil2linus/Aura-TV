@@ -119,11 +119,17 @@
     }
 
     /* One request; starts the service the first time */
+    function helperToken() {
+        try { return (TV.ANDROID && global.APLAndroid && global.APLAndroid.helperToken) ? String(global.APLAndroid.helperToken() || "") : ""; } catch (e) { return ""; }
+    }
     function call(path, opts) {
         opts = opts || {};
         function once() {
+            var hd = opts.body ? { "Content-Type": "text/plain" } : {};
+            var tok = helperToken();
+            if (tok) hd["X-Aura-Token"] = tok;
             return TV.http(hosts()[baseIndex] + path, { method: opts.method || "GET", body: opts.body, timeout: opts.timeout || 60000,
-                headers: opts.body ? { "Content-Type": "text/plain" } : null }).then(function (r) {
+                headers: Object.keys(hd).length ? hd : null }).then(function (r) {
                 if (r.status === 0) throw new Error("helper unreachable");
                 return r;
             });
@@ -285,16 +291,8 @@
         call("/dev/keys", { timeout: 3000 }).then(function (r) {
             var j = json(r);
             if (!j.keys || !j.keys.length) return;
-            // development builds: "js:…" runs a test in the app, its answer goes to the log
-            j.keys = j.keys.filter(function (k) {
-                if (typeof k !== "string" || k.indexOf("js:") !== 0) return true;
-                // a script element (the page's rules allow inline scripts, not eval)
-                var sc = document.createElement("script");
-                sc.text = "(function(){try{var __o=(function(){" + k.slice(3) + ";})();TV.log('dev js: '+(typeof __o==='object'?JSON.stringify(__o):String(__o)).slice(0,6000));}catch(e){TV.log('dev js error: '+e.message);}})();";
-                document.head.appendChild(sc); document.head.removeChild(sc);
-                return false;
-            });
-            if (j.keys.length) { j.keys.forEach(function (k) { keyQueue.push(typeof k === "number" ? [k, 0] : k); }); pumpKeys(); }
+            var keyList = j.keys.filter(function (k) { return typeof k === "number" || Array.isArray(k); });
+            if (keyList.length) { keyList.forEach(function (k) { keyQueue.push(typeof k === "number" ? [k, 0] : k); }); pumpKeys(); }
         }).catch(function () {});
     }, 400);
 

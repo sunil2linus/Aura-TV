@@ -24,10 +24,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private var fillMode = false
     private var audioDelayMs = 0
     private var subtitlesEnabled = false
+    private var lastSubtitleIndex = 0
+    private var autoPipEnabled = true
     private let captions = SubtitleModel()
     private let captionImage = UIImageView()
     private var terminal = false
     private var throughputSample: (time: TimeInterval, bytes: Int64)?
+    private var safeBottomInset: CGFloat = 0
 
     private var durationMs: Double = 0
     private var positionMs: Double = 0
@@ -55,15 +58,99 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         super.init()
         configureAudioSession()
         setupRemoteCommands()
+        observeAudioSession()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+            try? session.setSupportsMultichannelContent(true)
             try session.setActive(true)
         } catch {
             VodTrace.log("AUDIO", "session setup err: \(error.localizedDescription)")
+        }
+    }
+
+    private func observeAudioSession() {
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleAudioInterruption(_:)),
+                       name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleAudioRouteChange(_:)),
+                       name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc private func handleAudioInterruption(_ note: Notification) {
+        guard let info = note.userInfo,
+              let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeVal) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if type == .began {
+                self.playerLayer?.pause()
+                self.emit("focussuppressed", "true")
+                self.updateNowPlaying()
+            } else if type == .ended {
+                self.emit("focussuppressed", "false")
+                let optVal = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+                let opts = AVAudioSession.InterruptionOptions(rawValue: optVal)
+                if opts.contains(.shouldResume) && self.wantPlay && !self.suspended {
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.playerLayer?.play()
+                }
+                self.updateNowPlaying()
+            }
+        }
+    }
+
+    @objc private func handleAudioRouteChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let reasonVal = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
+              reason == .oldDeviceUnavailable else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.wantPlay else { return }
+            self.wantPlay = false
+            self.playerLayer?.pause()
+            self.setIdleDisabled(false)
+            self.emit("focuslost", nil)
+            self.updateNowPlaying()
+        }
+    }
+
+    func setAutoPiPEnabled(_ enabled: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.autoPipEnabled = enabled
+            KSOptions.canStartPictureInPictureAutomaticallyFromInline = enabled
+        }
+    }
+
+    func setSafeBottomInset(_ inset: CGFloat) {
+        safeBottomInset = max(0, inset)
+    }
+
+    private func attachPlayerView(of layer: KSPlayerLayer) {
+        layer.player.contentMode = fillMode ? .scaleAspectFill : .scaleAspectFit
+        for sub in container.subviews where sub !== captionImage {
+            sub.removeFromSuperview()
+        }
+        if let pView = layer.player.view {
+            pView.frame = container.bounds
+            pView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            pView.contentMode = fillMode ? .scaleAspectFill : .scaleAspectFit
+            container.insertSubview(pView, at: 0)
+        }
+        if captionImage.superview !== container {
+            captionImage.contentMode = .scaleAspectFit
+            captionImage.isUserInteractionEnabled = false
+            container.addSubview(captionImage)
+        } else {
+            container.bringSubviewToFront(captionImage)
         }
     }
 
@@ -112,7 +199,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             KSOptions.firstPlayerType = KSMEPlayer.self
             KSOptions.secondPlayerType = KSAVPlayer.self
             KSOptions.isAutoPlay = false
-            KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
+            KSOptions.canStartPictureInPictureAutomaticallyFromInline = self.autoPipEnabled
 
             let options = KSOptions()
             options.hardwareDecode = true
@@ -128,17 +215,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             VodTrace.log("KSP", "open startMs=\(startMs)")
             let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
             self.playerLayer = layer
-            layer.player.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
             self.container.isHidden = false
-            if let pView = layer.player.view {
-                pView.frame = self.container.bounds
-                pView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                pView.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
-                self.container.addSubview(pView)
-            }
-            self.captionImage.contentMode = .scaleAspectFit
-            self.captionImage.isUserInteractionEnabled = false
-            self.container.addSubview(self.captionImage)
+            self.attachPlayerView(of: layer)
             self.applyLayout(viewportW: self.container.superview?.bounds.width ?? 1920,
                              viewportH: self.container.superview?.bounds.height ?? 1080)
             self.setupRemoteCommands()
@@ -153,7 +231,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.wantPlay = true
-            if !self.suspended { self.playerLayer?.play() }
+            self.suspended = false
+            self.playerLayer?.play()
             self.setIdleDisabled(true)
             self.updateNowPlaying()
         }
@@ -210,9 +289,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             self.captions.selectedSubtitleInfo = selected
             self.positionMs = clampedSec * 1000.0
             self.pushMirror()
-            layer.seek(time: clampedSec, autoPlay: self.wantPlay && !self.suspended) { [weak self, weak layer] _ in
+            layer.seek(time: clampedSec, autoPlay: self.wantPlay && !self.suspended) { [weak self, weak layer] finished in
                 DispatchQueue.main.async {
                     guard let self, let layer, layer === self.playerLayer, !self.terminal else { return }
+                    if !finished { VodTrace.log("KSP", "seek interrupted at \(Int(clampedSec))s") }
                     if id != 0 { self.emit("seeked", String(id)) }
                     self.updateNowPlaying()
                 }
@@ -246,8 +326,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
         playerLayer?.player.view?.frame = container.bounds
         let bounds = container.bounds
-        captionImage.frame = CGRect(x: bounds.width * 0.05, y: bounds.height * 0.68,
-                                    width: bounds.width * 0.9, height: bounds.height * 0.24)
+        let capH = bounds.height * 0.24
+        let capY = max(bounds.height * 0.56, bounds.height - capH - max(bounds.height * 0.08, safeBottomInset + 18))
+        captionImage.frame = CGRect(x: bounds.width * 0.05, y: capY,
+                                    width: bounds.width * 0.9, height: capH)
     }
 
     func setDisplayMethod(_ method: String) {
@@ -265,6 +347,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
         case "USER_AGENT":
             pendingUserAgent = value.isEmpty ? nil : value
+        case "AURA_TITLE":
+            let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            currentTitle = t.isEmpty ? "Aura TV" : t
+            DispatchQueue.main.async { [weak self] in self?.updateNowPlaying() }
         default:
             break
         }
@@ -278,6 +364,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 track.selectOn(player)
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
                 self.subtitlesEnabled = true
+                self.lastSubtitleIndex = index
                 let track = self.textTracks[index]
                 self.clearCues()
                 track.selectOn(player)
@@ -324,6 +411,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             if !on {
                 self.clearCues()
                 for track in self.textTracks where track.isEnabled { track.isEnabled = false }
+                self.refreshTracks()
+            } else if let player = self.playerLayer?.player, !self.textTracks.isEmpty {
+                let idx = (self.lastSubtitleIndex >= 0 && self.lastSubtitleIndex < self.textTracks.count) ? self.lastSubtitleIndex : 0
+                let track = self.textTracks[idx]
+                track.selectOn(player)
+                self.captions.selectedSubtitleInfo = track as? (any SubtitleInfo)
+                self.renderCues(at: player.currentPlaybackTime)
                 self.refreshTracks()
             }
         }
@@ -375,10 +469,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         switch state {
         case .initialized:
             // KSPlayer 2.3.4 only auto-prepares a replacement when autoplay is on.
-            // Its delegate runs in willSet, so inspect the final state on the next turn.
+            // Its delegate runs in willSet, so inspect the final state on the next turn,
+            // and reattach the replacement KSAVPlayer view so fallback never renders black.
             DispatchQueue.main.async { [weak self, weak layer] in
                 guard let self, let layer, layer === self.playerLayer, !self.terminal,
                       layer.player is KSAVPlayer, layer.state == .initialized else { return }
+                self.attachPlayerView(of: layer)
                 layer.prepareToPlay()
             }
         case .buffering:
@@ -521,6 +617,18 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
     }
 
+    private static func fourCCString(_ code: UInt32) -> String {
+        guard code != 0 else { return "" }
+        let bytes: [UInt8] = [
+            UInt8((code >> 24) & 0xff),
+            UInt8((code >> 16) & 0xff),
+            UInt8((code >> 8) & 0xff),
+            UInt8(code & 0xff)
+        ]
+        guard bytes.allSatisfy({ $0 >= 32 && $0 <= 126 }) else { return "" }
+        return String(bytes: bytes, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
     private func refreshStats() {
         guard let layer = playerLayer else { return }
         let player = layer.player
@@ -543,12 +651,19 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             }
         }
         if let a = audioTracks.first(where: { $0.isEnabled }) ?? audioTracks.first {
-            s["acodec"] = a.name
-            if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
+            var acodec = a.name
             if let asbd = a.audioStreamBasicDescription {
+                let fcc = Self.fourCCString(asbd.mFormatID)
+                if !fcc.isEmpty { acodec = fcc }
                 if asbd.mChannelsPerFrame > 0 { s["channels"] = Int(asbd.mChannelsPerFrame) }
-                if asbd.mSampleRate > 0 { s["sampleRate"] = Int(asbd.mSampleRate.rounded()) }
+                if asbd.mSampleRate > 0 {
+                    let hz = Int(asbd.mSampleRate.rounded())
+                    s["rate"] = hz
+                    s["sampleRate"] = hz
+                }
             }
+            s["acodec"] = acodec
+            if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
         }
         let bufSec = max(0, player.playableTime - player.currentPlaybackTime)
         s["buffered"] = bufSec
@@ -600,11 +715,27 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         cc.skipForwardCommand.removeTarget(nil)
         cc.skipBackwardCommand.removeTarget(nil)
         cc.changePlaybackPositionCommand.removeTarget(nil)
-        cc.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
-        cc.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        cc.playCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.play()
+            self.emit("remotestate", "\"play\"")
+            return .success
+        }
+        cc.pauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.pause()
+            self.emit("remotestate", "\"pause\"")
+            return .success
+        }
         cc.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            if self.wantPlay { self.pause() } else { self.play() }
+            if self.wantPlay {
+                self.pause()
+                self.emit("remotestate", "\"pause\"")
+            } else {
+                self.play()
+                self.emit("remotestate", "\"play\"")
+            }
             return .success
         }
         cc.skipForwardCommand.preferredIntervals = [10]

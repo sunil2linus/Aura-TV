@@ -174,6 +174,7 @@
         key: function (code) {
             var K = TV.KEY;
             if (!TV.isBack(code)) quitAt = 0;
+            if (code === K.SEARCH && !(TV.firstRun && TV.firstRun.away())) { cancelTabSwitch(); go("search", true); return; }
             // a phone: Back goes to the top of a page scrolled down (a page inside Settings: one page back first)
             var phone = document.body.classList.contains("is-mobile"), away = !!(TV.firstRun && TV.firstRun.away());
             if (phone && !away && TV.isBack(code) && TV.touchTop) {
