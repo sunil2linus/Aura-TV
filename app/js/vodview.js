@@ -444,6 +444,7 @@
         }
         function drawHero(item) {
             var heroKeep = heroNav && heroNav.index === 1 ? 1 : 0;     // the next featured title keeps Play or More Info in focus
+            heroEl.classList.remove("is-hero-enter");
             heroEl.innerHTML = "";
             if (!item) return;
             heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
@@ -467,6 +468,10 @@
             dots.setAttribute("aria-hidden", "true");
             featured.forEach(function (_, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
             heroEl.appendChild(dots);
+            if (document.body && !document.body.classList.contains("is-light") && !document.body.classList.contains("reduce-motion")) {
+                void heroEl.offsetWidth;
+                heroEl.classList.add("is-hero-enter");
+            }
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();

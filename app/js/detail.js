@@ -43,6 +43,7 @@
         im.onload = function () {
             if (myBg !== bgToken || myTok !== token) return;
             bgEl.style.backgroundImage = TV.cssUrl(url);
+            if (TV.ambientTint) TV.ambientTint(im, url);
             var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c);
         };
         im.src = url;
@@ -64,7 +65,9 @@
         var my = ++token, wantResume = !!(opts.resume && it.kind === "series");
         isOpen = true;
         root.classList.add("is-open");
+        root.classList.remove("is-scrolled");
         bgEl.style.backgroundImage = "";
+        bgEl.style.transform = "";
         bgCurrent = "";
         bgIsPoster = false;
         bgToken++;
@@ -201,7 +204,8 @@
         lastClosed = item;
         isOpen = false;
         root.classList.remove("is-open");
-        if (bgEl) { bgEl.style.backgroundImage = ""; bgCurrent = ""; }
+        root.classList.remove("is-scrolled");
+        if (bgEl) { bgEl.style.backgroundImage = ""; bgEl.style.transform = ""; bgCurrent = ""; }
         TV.popNav(screen);
         var cb = onCloseCb;
         onCloseCb = null;
@@ -736,7 +740,14 @@
         var touchUi = document.body && document.body.classList.contains("is-touch");
         if (TV.touchMoving || (touchUi && zone === paintedZone)) return;
         paintedZone = zone;
-        inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
+        var sy = Math.max(0, y);
+        inner.style.transform = "translateY(" + (-sy) + "px)";
+        if (root) root.classList.toggle("is-scrolled", sy > 40);
+        if (bgEl && document.body && !document.body.classList.contains("is-light") && !document.body.classList.contains("reduce-motion")) {
+            bgEl.style.transform = sy > 40 ? "translate3d(0, " + (-Math.min(72, Math.round(sy * 0.12))) + "px, 0) scale(1.04)" : "";
+        } else if (bgEl) {
+            bgEl.style.transform = "";
+        }
     }
 
     /* A rotation with a title open (js/touch.js TV.onLayout, after its rows of cards were measured again): the row in use

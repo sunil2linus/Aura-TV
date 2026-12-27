@@ -12,8 +12,76 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t;
 
-    /* ---------- backdrop ---------- */
+    /* ---------- backdrop & adaptive ambient tint ---------- */
     var bgFlip = false, bgUrl = "", bgTimer = null, bgClearTimer = null, bgPoster = false;
+    var tintCanvas = null, tintCtx = null, tintCache = Object.create(null), tintOrder = [];
+    var TINT_PALETTE = [
+        "108, 152, 232", "134, 118, 224", "72, 172, 186",
+        "212, 146, 86",  "196, 102, 124", "96, 168, 138"
+    ];
+    function tintDisabled() {
+        var b = document.body;
+        return !b || b.classList.contains("is-light") || b.classList.contains("reduce-motion");
+    }
+    function hashTint(url) {
+        var s = String(url || ""), h = 2166136261;
+        for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+        return TINT_PALETTE[h % TINT_PALETTE.length];
+    }
+    function clampTint(r, g, b) {
+        var max = Math.max(r, g, b), min = Math.min(r, g, b), lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (max - min < 16 || lum < 24) return null;
+        if (lum < 88) { var up = 88 / Math.max(1, lum); r = Math.min(230, r * up); g = Math.min(230, g * up); b = Math.min(230, b * up); }
+        else if (lum > 188) { var dn = 188 / lum; r *= dn; g *= dn; b *= dn; }
+        return Math.round(r) + ", " + Math.round(g) + ", " + Math.round(b);
+    }
+    function sampleTint(im, url) {
+        if (url && tintCache[url]) return tintCache[url];
+        var rgb = null;
+        if (im && im.naturalWidth > 0 && im.naturalHeight > 0) {
+            try {
+                if (!tintCanvas) {
+                    tintCanvas = document.createElement("canvas");
+                    tintCanvas.width = 8; tintCanvas.height = 8;
+                    tintCtx = tintCanvas.getContext("2d");
+                }
+                if (tintCtx) {
+                    tintCtx.drawImage(im, 0, 0, 8, 8);
+                    var d = tintCtx.getImageData(0, 0, 8, 8).data;
+                    var br = 0, bg2 = 0, bb = 0, bw = 0;
+                    for (var i = 0; i < d.length; i += 4) {
+                        if (d[i + 3] < 180) continue;
+                        var r = d[i], g = d[i + 1], b = d[i + 2];
+                        var sat = Math.max(r, g, b) - Math.min(r, g, b);
+                        var w = 1 + (sat * sat) / 6400;
+                        br += r * w; bg2 += g * w; bb += b * w; bw += w;
+                    }
+                    if (bw > 0) rgb = clampTint(br / bw, bg2 / bw, bb / bw);
+                }
+            } catch (e) {}
+        }
+        if (!rgb) rgb = hashTint(url);
+        if (url) {
+            tintCache[url] = rgb;
+            tintOrder.push(url);
+            if (tintOrder.length > 96) delete tintCache[tintOrder.shift()];
+        }
+        return rgb;
+    }
+    TV.ambientTint = function (im, url) {
+        var bgEl = TV.$("bg");
+        if (tintDisabled() || !url) {
+            if (bgEl) bgEl.classList.remove("has-aura");
+            return;
+        }
+        var rgb = sampleTint(im, url);
+        if (document.documentElement) document.documentElement.style.setProperty("--aura-rgb", rgb);
+        if (bgEl) bgEl.classList.add("has-aura");
+    };
+    TV.clearAmbientTint = function () {
+        var bgEl = TV.$("bg");
+        if (bgEl) bgEl.classList.remove("has-aura");
+    };
     function clearBgSlot(el) {
         if (!el) return;
         el.classList.remove("is-on");
@@ -32,6 +100,7 @@
         if (!url) {
             clearBgSlot(TV.$("bgImgA"));
             clearBgSlot(TV.$("bgImgB"));
+            TV.clearAmbientTint();
             return;
         }
         bgTimer = TV.calm(function () {
@@ -46,6 +115,7 @@
                         a.classList.toggle("is-poster-bg", bgPoster);
                         a.style.backgroundImage = TV.cssUrl(url);
                         a.classList.add("is-on"); o.classList.remove("is-on");
+                        TV.ambientTint(im, url);
                         bgFlip = !bgFlip;
                         clearTimeout(bgClearTimer);
                         bgClearTimer = setTimeout(function () {

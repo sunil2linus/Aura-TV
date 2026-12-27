@@ -2433,6 +2433,164 @@ body.is-mobile .search__sug { padding: 14px 24px; }
 body.is-mobile .menu__right { font-size: 14px; }
 body.is-mobile .vbadge { font-size: 12px; padding: 2px 7px; }
 
+/* ---------- 20. Cinema Glass & Tactile Neo-Cinema (Option 1+4: Light Mode OFF rich, Light Mode ON crisp matte) ---------- */
+:root { --aura-rgb: 108, 152, 232; }
+
+/* 20a. Adaptive ambient radial wash (Light Mode OFF only, hidden during video/live/guide) */
+#bg::after {
+    content: "";
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 620ms ease;
+    background: radial-gradient(ellipse 72% 58% at 76% 14%, rgba(var(--aura-rgb), 0.24) 0%, rgba(var(--aura-rgb), 0.08) 42%, transparent 72%);
+}
+body:not(.is-light) #bg.has-aura::after { opacity: 1; }
+body.is-light #bg::after, .reduce-motion #bg::after,
+.has-video #bg::after, .in-live #bg::after, .in-guide #bg::after, body.is-fullscreen #bg::after { opacity: 0 !important; display: none; }
+
+body:not(.is-light) .detail__scrim::after {
+    content: "";
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 68% 52% at 82% 16%, rgba(var(--aura-rgb), 0.18) 0%, transparent 66%);
+}
+
+/* 20b. Subtle Ken Burns living hero & detail backdrop (Light Mode OFF, paused while scrolling/cruising) */
+@keyframes kenBurns {
+    0%   { transform: scale(1.00) translate3d(0, 0, 0); }
+    100% { transform: scale(1.055) translate3d(-1.1%, -0.7%, 0); }
+}
+body:not(.is-light):not(.reduce-motion) #bg .bg__img.is-on:not(.is-poster-bg) {
+    animation: kenBurns 26s ease-in-out infinite alternate;
+    will-change: transform;
+}
+body.is-scrolled #bg .bg__img.is-on,
+body.is-touch-moving #bg .bg__img.is-on,
+body.is-fullscreen #bg .bg__img.is-on {
+    animation-play-state: paused !important;
+}
+body.is-light #bg .bg__img, .reduce-motion #bg .bg__img {
+    animation: none !important;
+    transform: none !important;
+}
+
+/* 20c. Liquid Glass surfaces & 1px specular top rim (Light Mode OFF) vs. crisp matte (Light Mode ON) */
+body:not(.is-light) .tab.is-current {
+    background: rgba(255,255,255,0.16);
+    -webkit-backdrop-filter: blur(22px) saturate(1.55);
+    backdrop-filter: blur(22px) saturate(1.55);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), inset 0 0 0 1px rgba(255,255,255,0.14), 0 8px 22px rgba(0,0,0,0.32);
+}
+body:not(.is-light) .hero__btns .btn:not(.is-focused),
+body:not(.is-light) .detail__btns .btn:not(.is-focused) {
+    background: linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.08) 100%);
+    -webkit-backdrop-filter: blur(24px) saturate(1.5);
+    backdrop-filter: blur(24px) saturate(1.5);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), inset 0 0 0 1px rgba(255,255,255,0.12), 0 10px 26px rgba(0,0,0,0.34);
+}
+body:not(.is-light) .osd__bar,
+body:not(.is-light) .osd__pop,
+body:not(.is-light) .osd__nextcard {
+    background: linear-gradient(180deg, rgba(44,47,62,0.82) 0%, rgba(24,26,36,0.88) 100%);
+    -webkit-backdrop-filter: blur(34px) saturate(1.6);
+    backdrop-filter: blur(34px) saturate(1.6);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 1px rgba(255,255,255,0.11), 0 28px 60px rgba(0,0,0,0.55);
+}
+body:not(.is-light) .menu__panel,
+body:not(.is-light) .alert__box {
+    -webkit-backdrop-filter: blur(36px) saturate(1.55);
+    backdrop-filter: blur(36px) saturate(1.55);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 1px rgba(255,255,255,0.11), 0 40px 90px rgba(0,0,0,0.6);
+}
+body:not(.is-light) .mbot,
+body:not(.is-light) .mtop {
+    -webkit-backdrop-filter: blur(26px) saturate(1.55);
+    backdrop-filter: blur(26px) saturate(1.55);
+}
+body.is-light .tab.is-current,
+body.is-light .hero__btns .btn:not(.is-focused),
+body.is-light .detail__btns .btn:not(.is-focused),
+body.is-light .osd__bar,
+body.is-light .osd__pop,
+body.is-light .osd__nextcard,
+body.is-light .menu__panel,
+body.is-light .alert__box,
+body.is-light .mbot,
+body.is-light .mtop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+body.is-light .osd__bar,
+body.is-light .osd__pop,
+body.is-light .osd__nextcard {
+    background: rgba(24,26,34,0.95);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12), 0 16px 36px rgba(0,0,0,0.55);
+}
+
+/* 20d. Cinematic Hero staggered entrance & subtle resting specular card sheen (Light Mode OFF only) */
+@keyframes heroFadeUp {
+    from { opacity: 0; transform: translate3d(0, 12px, 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__kicker { animation: heroFadeUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__title,
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__logo   { animation: heroFadeUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both; }
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__meta   { animation: heroFadeUp 320ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both; }
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__desc   { animation: heroFadeUp 340ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both; }
+body:not(.is-light):not(.reduce-motion) .hero.is-hero-enter > .hero__btns   { animation: heroFadeUp 340ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
+
+body:not(.is-light):not(.is-mobile):not(.reduce-motion) .row:not(.is-cruising):not(.is-level) .card.is-focused .card__art::before {
+    background: linear-gradient(128deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.04) 26%, transparent 52%);
+}
+
+/* 20e. Refined typography, IMDb / Rotten Tomatoes & quality badge hierarchy (BOTH Light Mode ON & OFF) */
+.imdb, .rt {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 11px;
+    border-radius: 9px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.1px;
+    vertical-align: middle;
+}
+.imdb {
+    background: rgba(245, 197, 24, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(245, 197, 24, 0.32);
+}
+.rt {
+    background: rgba(250, 62, 54, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(250, 62, 54, 0.32);
+}
+.hero__meta, .detail__meta { font-variant-numeric: tabular-nums; }
+
+/* 20f. Smooth GPU depth-zoom view transitions & Detail backdrop parallax (Light Mode OFF only) */
+@keyframes depthViewIn {
+    from { opacity: 0; transform: scale(0.978); }
+    to   { opacity: 1; transform: scale(1); }
+}
+body:not(.is-light):not(.reduce-motion) .detail.is-open,
+body:not(.is-light):not(.reduce-motion) .person.is-open {
+    animation: depthViewIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.is-light .detail.is-open,
+body.is-light .person.is-open {
+    animation: none !important;
+}
+body:not(.is-light) .detail__bg { transition: opacity 420ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-light) .detail.is-scrolled .detail__bg { opacity: 0.42; }
+
+/* 20g. Continue Watching progress bar polish */
+body:not(.is-light) .card__bar { background: rgba(255,255,255,0.22); }
+body:not(.is-light) .card__bar i {
+    background: linear-gradient(90deg, rgba(255,255,255,0.88) 0%, #ffffff 100%);
+    box-shadow: 0 0 10px rgba(var(--aura-rgb), 0.7);
+}
+body.is-light .card__bar i { box-shadow: none !important; }
+
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
 .no-gap .tabs > * + * { margin-left: 6px; }
@@ -2443,10 +2601,10 @@ body.is-mobile .vbadge { font-size: 12px; padding: 2px 7px; }
 .no-gap .osd__bar > .dot { margin-left: calc(14px + 34px); }
 .no-gap .tab > * + * { margin-left: 10px; }
 .no-gap .tab > .dot { margin-left: calc(14px + 10px); }
-.no-gap .imdb > * + * { margin-left: 8px; }
-.no-gap .imdb > .dot { margin-left: calc(14px + 8px); }
-.no-gap .rt > * + * { margin-left: 8px; }
-.no-gap .rt > .dot { margin-left: calc(14px + 8px); }
+.no-gap .imdb > * + * { margin-left: 7px; }
+.no-gap .imdb > .dot { margin-left: calc(14px + 7px); }
+.no-gap .rt > * + * { margin-left: 7px; }
+.no-gap .rt > .dot { margin-left: calc(14px + 7px); }
 .no-gap .hero__btns > * + * { margin-left: 22px; }
 .no-gap .hero__btns > .dot { margin-left: calc(14px + 22px); }
 .no-gap .hero__dots > * + * { margin-left: 10px; }
