@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.131",
+ "version": "1.5.0.132",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.131: Hide Home hero backdrop immediately on fullscreen playback to prevent poster flash on Continue Watching",
+ "notes": "Aura TV 1.5.0.132: Fix VLC swipe-to-seek gesture regression, TV.isWifi boolean guard, and legacy boot.js OTA compatibility",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -86,7 +86,7 @@
   "js/lang-pl.js": "80d151db8a19600917b9e0ec87cd777b35fc805710af6691ad240db09f7a760b",
   "js/lang-it.js": "e47b54cde4352fbf3683732d972c285e26a9a46cd605ce281a13ec3b07e4e7cf",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
-  "js/core.js": "7a9b79699320c0fbd9cb0760ae30d26fdd5e8fe30fee7d36538b90de9b0572e1",
+  "js/core.js": "27c889a297cdf4b2e9f5a34597836c71058dc50d1c9bd24cec0fb2791a71ac0e",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
   "js/android.js": "2f185e685b2eefee851449d52f64ba25d9cf58f5c768eff6e2d57675aebf4749",
   "js/nav.js": "2863c941b555b2b1f7a9113ba1beff7c699858a43eb2a14e8634f9f6c1086213",
@@ -128,9 +128,9 @@
   "js/osd.js": "ea33d4a4d8ced429042bc20291b9fe5cfb503096004b92097354e8832e8a745e",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
-  "js/updater.js": "bcd11e12ab9fd43aabd6f3260308293c0aa9ee3d2a8571ec1b23bd2fa4736bde",
+  "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
-  "js/touch.js": "a9978403012981bbdaa4fc9c2e41531df2662b03aea9048b114ae512eef68f7f",
+  "js/touch.js": "4265ff24563ca2800fc788ec34c3787d612fe493dbb6434f82d5a041f159c713",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
   "css/tv.css": "87416d065a57a54b1104da53ce4fff3bef46e6d7da3d0c7015b522edfd930a05",
   "css/tv2.css": "3721512e6b5ae045a55541bc5570dfb4f2fa9ce911ca355c2b24fa5f3cdfe747"

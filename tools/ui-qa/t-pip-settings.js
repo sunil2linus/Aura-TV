@@ -5,7 +5,7 @@ const L = require('./lib');
 (async () => {
     for (const device of ['port', 'land', 'tv', 'ios']) {
         const {page, ctx} = await L.open(device === 'ios' ? 'port' : device, {ios: device === 'ios'});
-        const supported = device === 'port' || device === 'land';
+        const supported = device !== 'tv';
         assert.equal(await page.evaluate(() => qa.pipEnabled), supported ? true : undefined);
         await page.evaluate(() => TV.shell.go('settings', true));
         const category = page.locator('#v-settings .set2__cat').filter({hasText: 'Playback & Video'});

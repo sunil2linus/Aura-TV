@@ -54,8 +54,8 @@
     }
 
     function saveBundle(bundle) {
-        var idbFlag = U.IDB_FLAG || "apltv.bundle.idb";
-        if (TV.idb && TV.idb.set) {
+        if (U.IDB_FLAG && TV.idb && TV.idb.set) {
+            var idbFlag = U.IDB_FLAG;
             return TV.idb.set(U.KEY, bundle).then(function (ok) {
                 if (ok === true) {
                     try { global.localStorage.setItem(idbFlag, "1"); global.localStorage.removeItem(U.KEY); } catch (e) {}

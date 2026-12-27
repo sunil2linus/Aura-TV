@@ -110,4 +110,10 @@ assert.match(osdSrc, /document\.body\.classList\.remove\("is-fullscreen"\);[\s\S
 const tvCss = fs.readFileSync(path.join(__dirname, "..", "app", "css", "tv.css"), "utf8");
 assert.match(tvCss, /\.is-fullscreen\s+\.bg\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden\s*!important;[^}]*transition:\s*none\s*!important;/, "tv.css hides #bg immediately on fullscreen playback so Home hero poster never flashes during stream resolution");
 
+// Regression guards: swipe-to-seek axis isolation, TV.isWifi() boolean check, and legacy boot.js OTA compatibility.
+assert.match(touchSrc, /if\s*\(osdFs && !inOsdUi\)\s*\{[\s\S]*?touchAxis = "vlc-seek";[\s\S]*?\}\s*else\s*\{\s*if\s*\(adx < 6 && ady < 6\) return;/, "touch.js isolates osdFs swipe-to-seek from generic scroller axis assignment");
+assert.match(coreSrc, /if\s*\(global\.APLAndroid && typeof global\.APLAndroid\.isWifi === "function"\)\s*\{\s*var w = global\.APLAndroid\.isWifi\(\);\s*if\s*\(typeof w === "boolean"\) return w;/, "core.js TV.isWifi() requires a boolean return from APLAndroid.isWifi()");
+const updaterSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "updater.js"), "utf8");
+assert.match(updaterSrc, /function saveBundle\(bundle\)\s*\{\s*if\s*\(U\.IDB_FLAG && TV\.idb && TV\.idb\.set\)/, "updater.js only stores OTA bundles in IndexedDB when boot.js advertises U.IDB_FLAG");
+
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

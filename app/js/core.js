@@ -827,7 +827,10 @@
     };
     TV.isWifi = function () {
         try {
-            if (global.APLAndroid && global.APLAndroid.isWifi) return !!global.APLAndroid.isWifi();
+            if (global.APLAndroid && typeof global.APLAndroid.isWifi === "function") {
+                var w = global.APLAndroid.isWifi();
+                if (typeof w === "boolean") return w;
+            }
         } catch (e) {}
         try {
             var c = global.navigator && (global.navigator.connection || global.navigator.mozConnection || global.navigator.webkitConnection);

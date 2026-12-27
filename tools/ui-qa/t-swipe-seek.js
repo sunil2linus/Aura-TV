@@ -115,6 +115,17 @@ async function run(dev) {
     assert.equal(afterChain.bright, 0);
     assert.equal(afterChain.vol, 0);
 
+    // 3b. Backward (left) horizontal swipe seeks backward cleanly with negative delta
+    const baseBeforeBack = afterChain.seeks[2];
+    await swipe(page, width * 0.75, height * 0.5, -width * 0.45, 4, 8, 45);
+    await page.waitForTimeout(900);
+    const afterBack = await page.evaluate(() => ({ seeks: qa.seeks.slice(), bright: qa.brightCalls, vol: qa.volCalls }));
+    assert.equal(afterBack.seeks.length, 4, dev + ': backward swipe commits one seek');
+    const backDelta = afterBack.seeks[3] - baseBeforeBack;
+    assert.ok(backDelta <= -10, dev + ': backward swipe seeks left (' + backDelta + 's)');
+    assert.equal(afterBack.bright, 0, dev + ': backward swipe never changes brightness');
+    assert.equal(afterBack.vol, 0, dev + ': backward swipe never changes volume');
+
     // 4. Diagonal 45-degree swipe on left side: must NOT trigger brightness or volume
     await swipe(page, width * 0.18, height * 0.5, 90, -90, 6, 25);
     await page.waitForTimeout(250);

@@ -754,27 +754,28 @@
                     touchDragged = true;
                     return;
                 }
-            }
-            if (adx < 6 && ady < 6) return;
-            cancelLongPress();
-            var scope = activeRoot();
-            if (adx > ady) {
-                activeScroller = findHScroller(e.target);
-                touchAxis = activeScroller ? "x" : "none";
             } else {
-                activeScroller = findVScroller(e.target, scope);
-                touchAxis = activeScroller ? "y" : "none";
-            }
-            if (!activeScroller) {
+                if (adx < 6 && ady < 6) return;
+                cancelLongPress();
+                var scope = activeRoot();
+                if (adx > ady) {
+                    activeScroller = findHScroller(e.target);
+                    touchAxis = activeScroller ? "x" : "none";
+                } else {
+                    activeScroller = findVScroller(e.target, scope);
+                    touchAxis = activeScroller ? "y" : "none";
+                }
+                if (!activeScroller) {
+                    touchDragged = true;
+                    return;
+                }
                 touchDragged = true;
-                return;
+                lastDragAt = Date.now();
+                scrollerPos = scrollerStart = dragTargetPos = activeScroller.get();
+                dragPending = false;
+                if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
+                setMoving(true);
             }
-            touchDragged = true;
-            lastDragAt = Date.now();
-            scrollerPos = scrollerStart = dragTargetPos = activeScroller.get();
-            dragPending = false;
-            if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
-            setMoving(true);
         }
         if (touchAxis === "vlc-seek") {
             var nowS = Date.now(), dtS = Math.max(8, nowS - touchLastT);

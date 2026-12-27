@@ -14,7 +14,7 @@ window.APLAndroid=new Proxy({viewportInfo:()=>JSON.stringify({w:innerWidth,h:inn
  memory:()=>'{"total":4096}',debridStatus:()=>'{}',canUhd:()=>false,request:()=>'',tracks:()=>'[]',current:()=>'[]',videoTracks:()=>'{}',stats:()=>'{}',
  duration:()=>qa.stream?5400000:0,position:()=>qa.time,open:u=>{qa.stream=u},close:()=>{qa.stream=''},
  prepare:()=>setTimeout(()=>window.__aplEvent&&window.__aplEvent('prepared'),30),play:()=>setTimeout(()=>window.__aplEvent&&window.__aplEvent('time',qa.time||1200),60),
- getVolume:()=>0.5,getBrightness:()=>0.5,debridKeys:()=>false,model:()=>'QA',displayMode:()=>'auto'},
+ getVolume:()=>0.5,getBrightness:()=>0.5,isWifi:()=>true,debridKeys:()=>false,model:()=>'QA',displayMode:()=>'auto'},
  {get:(o,k)=>k in o?o[k]:noop});
 window.addEventListener('resize',()=>window.__aplViewport&&window.__aplViewport(innerWidth,innerHeight,phone));
 })();
