@@ -46,8 +46,8 @@ assert.equal(trial("exo_sdr",false,true,{sdrGamma:"21",sdrMid:"1",sdrTiming:"on"
 assert.equal(trial("exo_sdr",false,true,{sdrGamma:"oops",sdrMid:"77"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 // SDR Cinema Enhancement presets (off / cinema / vivid / custom) append 4 GPU shader parameters.
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"off"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
-assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,30,30,20,40");
-assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,60,60,40,50");
+assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,50,40,60");
+assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,80,90,80,80");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"custom",sdrDetail:"50",sdrContrast:"40",sdrVibrance:"10",sdrDeband:"70"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,40,10,70");
 const only4k = trial("exo_sdr", false, true, { sdr4kMode: "4k", sdrColorMode: "bt709", sdrWinColorMode: "wide" });
 assert.equal(only4k.opens[0].AURA_SDR_4K, "1");

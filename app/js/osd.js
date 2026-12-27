@@ -1361,7 +1361,7 @@
         } else if (i === fields.length+1) {
             if (pop.mode === "sdr") {
                 var defP = TV.tone.defaultSdrPreset ? TV.tone.defaultSdrPreset() : "cinema";
-                var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["30","30","20","40"];
+                var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["50","50","40","60"];
                 pop.values = [defP, dp[0], dp[1], dp[2], dp[3]];
             } else {
                 pop.values = fields.map(function (field) { return field.def; });

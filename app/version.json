@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.141",
+ "version": "1.5.0.142",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.141: Fix GLSL ES 1.00 float->vec3 compile error in SDR Cinema Enhancement shader on Shield TV",
+ "notes": "Aura TV 1.5.0.142: Add skin-tone-aware CAS damping and recalibrate SDR Cinema (50/50/40/60) & Vivid (80/90/80/80) presets",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.141",
+   "package": "1.5.0.142",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
@@ -102,7 +102,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "71e9f68dedc5312532f92f2d396dda475a67242f50811abde2a9bfd5ef5d4d52",
+  "js/player.js": "9ef667c3108f74404a8b48b32130a223912d96a6c64652a545c38a23e04c565c",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "702a24647ebca2f915c543803806abc85b238dd142d13dbe766ca4a3c6de0ef7",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -126,7 +126,7 @@
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "4b1f2bf8b22018636f344dfcd33fb3d6ba7dd4c7c63bee7600b17671b21ef75b",
+  "js/osd.js": "a71face34135c12f519dcbc18bee6def3f55015f3d45f34aaafed4fb00e33a51",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",

@@ -107,8 +107,18 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 vec3 mx = max(c, max(max(n, s), max(e, w2)));
                 vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
                 amp = sqrt(amp);
-                float peak = -1.0 / mix(8.0, 5.0, detail);
-                vec3 wt = amp * (peak * detail);
+                // Ease sharpening on smooth skin patches while keeping eyes, hair & textures crisp.
+                float mxS = max(c.r, max(c.g, c.b));
+                float mnS = min(c.r, min(c.g, c.b));
+                float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
+                float skinS = smoothstep(0.0, 0.08, c.r - c.g)
+                            * smoothstep(0.0, 0.05, c.g - c.b)
+                            * (1.0 - smoothstep(0.45, 0.78, satS));
+                float localRange = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
+                float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localRange));
+                float effDetail = detail * (1.0 - 0.55 * smoothSkin);
+                float peak = -1.0 / mix(8.0, 5.0, effDetail);
+                vec3 wt = amp * (peak * effDetail);
                 vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), vec3(1.0) + 4.0 * wt);
                 c = clamp(sharpened, 0.0, 1.0);
             }

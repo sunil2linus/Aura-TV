@@ -951,8 +951,8 @@
     });
     var SDR_PRESETS = {
         off:    ["0",  "0",  "0",  "0"],
-        cinema: ["30", "30", "20", "40"],
-        vivid:  ["60", "60", "40", "50"]
+        cinema: ["50", "50", "40", "60"],
+        vivid:  ["80", "90", "80", "80"]
     };
     function defaultSdrPreset() {
         try { return (TV.ANDROID && global.APLAndroid && global.APLAndroid.isShield && global.APLAndroid.isShield()) ? "cinema" : "off"; }
@@ -962,13 +962,13 @@
         { key:"sdrEnhance", label:"SDR Cinema Enhancement", def:"off",
           options:[["off","Off"],["cinema","Cinema (Subtle)"],["vivid","Vivid (Pseudo-HDR)"],["custom","Custom"]],
           help:"GPU enhancement for SDR videos on capable devices (Shield TV, modern Android): FidelityFX CAS detail, scene-adaptive highlight pop, skin-safe vibrance, and 8-bit de-banding. Never alters HDR/Dolby Vision." },
-        { key:"sdrDetail", label:"Detail (CAS)", def:"30", options:pctOptions,
+        { key:"sdrDetail", label:"Detail (CAS)", def:"50", options:pctOptions,
           help:"Contrast-adaptive sharpening that restores soft texture detail with zero white edge halos." },
-        { key:"sdrContrast", label:"Contrast & Highlight Pop", def:"30", options:pctOptions,
+        { key:"sdrContrast", label:"Contrast & Highlight Pop", def:"50", options:pctOptions,
           help:"Scene-adaptive filmic S-curve and specular highlight expansion using the live scene brightness meter." },
-        { key:"sdrVibrance", label:"Vibrance (Skin-Safe)", def:"20", options:pctOptions,
+        { key:"sdrVibrance", label:"Vibrance (Skin-Safe)", def:"40", options:pctOptions,
           help:"Enriches muted colors while protecting natural skin tones." },
-        { key:"sdrDeband", label:"8-Bit De-Banding", def:"40", options:pctOptions,
+        { key:"sdrDeband", label:"8-Bit De-Banding", def:"60", options:pctOptions,
           help:"Smooths blocky 8-bit color banding in dark skies, fog, and compressed SDR/IPTV streams." }
     ];
     function toneValue(field) {
