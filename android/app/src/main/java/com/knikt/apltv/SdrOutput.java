@@ -22,6 +22,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     final VideoSink sink;
     VideoFrameReleaseControl.FrameTimingEvaluator renderer;
     volatile boolean configured;
+    volatile boolean sdrSource;
     volatile String input = "";
     private volatile boolean rgb;
     final SdrFrameCheck check = new SdrFrameCheck();
@@ -87,7 +88,20 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     // P8 also covers HLG and SDR. Require explicit BT.2020 PQ for that profile.
     // Never reinterpret a proprietary P5 base layer, an encrypted stream or a missing HDR tag as HDR10.
     final HdrEvidence.Session evidence = new HdrEvidence.Session();
-    boolean accepts(Format f) { return evidence.get(f).convert; }
+    static boolean isEnhanceableSdr(Format f) {
+        if (f == null || f.drmInitData != null || f.cryptoType != C.CRYPTO_TYPE_NONE) return false;
+        if (f.sampleMimeType == null || !MimeTypes.isVideo(f.sampleMimeType)) return false;
+        if (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) return false;
+        ColorInfo c = f.colorInfo;
+        if (c != null && (c.colorTransfer == C.COLOR_TRANSFER_ST2084 || c.colorTransfer == C.COLOR_TRANSFER_HLG)) {
+            return false;
+        }
+        return true;
+    }
+    boolean accepts(Format f) {
+        if (evidence.get(f).convert) return true;
+        return controls != null && controls.sdrEnhanceActive() && isEnhanceableSdr(f);
+    }
 
     static boolean accepts(String mime, String codec, boolean encrypted, int space, int transfer) {
         if (encrypted) return false;
@@ -104,7 +118,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     Format baseLayer(Format f) {
-        if (!accepts(f)) return f;
+        if (!evidence.get(f).convert) return f;
         Format.Builder b = f.buildUpon();
         if (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) {
             b.setSampleMimeType(MimeTypes.VIDEO_H265).setCodecs(null);

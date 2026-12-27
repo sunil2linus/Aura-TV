@@ -343,6 +343,12 @@ final class Player {
         return g != null && g.configured && g.usesRgb() ? g.session : 0;
     }
 
+    String toneMode() {
+        SdrOutput g = sdrOutput;
+        if (g == null || !g.configured || !g.usesRgb()) return "";
+        return g.sdrSource ? "sdr" : "hdr";
+    }
+
     boolean isNativeHdr() {
         if (exo == null) return false;
         if (sdrOutput != null && sdrOutput.configured) return false;
@@ -690,9 +696,12 @@ final class Player {
             if (output != null) output.selectPath();
             super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format)));
             if (output != null) {
-                output.input = MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10";
+                output.sdrSource = !output.evidence.get(format).convert;
+                output.input = output.sdrSource ? "SDR Cinema"
+                    : (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10");
                 output.configured = true;
-                VodTrace.log("SDR", "graph_ready path=" + output.path() + " input=" + formatSummary(format)
+                VodTrace.log("SDR", "graph_ready path=" + output.path() + " sdrSource=" + output.sdrSource
+                    + " input=" + formatSummary(format)
                     + " req4k=" + requestUhd + " reqGamut=" + SdrWindow.gamutName(requestGamut)
                     + " reqWide=" + requestWide + " reqWcgWin=" + requestWcgWin);
             }

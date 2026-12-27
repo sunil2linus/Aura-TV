@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.137",
+ "version": "1.5.0.138",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.137: Cinema Glass & Tactile Neo-Cinema UI polish (adaptive ambient tint, living Ken Burns hero, liquid glass, Detail depth/parallax, and refined badges for Light Mode OFF & ON)",
+ "notes": "Aura TV 1.5.0.138: Add GPU SDR Cinema Enhancement (FidelityFX CAS sharpening, scene-adaptive contrast/highlight pop, skin-safe vibrance, and 8-bit de-banding) for Shield TV and capable Android devices",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.136",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.138",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -101,7 +102,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "36d408f193400ad56e513cce9e8371644e757054c95ce09779f55365b8d8014f",
+  "js/player.js": "71e9f68dedc5312532f92f2d396dda475a67242f50811abde2a9bfd5ef5d4d52",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "702a24647ebca2f915c543803806abc85b238dd142d13dbe766ca4a3c6de0ef7",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -121,11 +122,11 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
-  "js/settings.js": "219c5f9e7de70238e7036fba375b2fb8f0c5954996010fa1880c2648607f4e3f",
+  "js/settings.js": "a9ad49a48551b6a6931621f46fce13db7ca00a64fe184d4bce49b2a081517909",
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "c11105732909c078c0777ee6e8e0d667e43697aeb0d9f521f41a5f3bfa8050c1",
+  "js/osd.js": "4b1f2bf8b22018636f344dfcd33fb3d6ba7dd4c7c63bee7600b17671b21ef75b",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",

@@ -116,6 +116,29 @@ public final class SdrFormatChecks {
         assertTrue(eightBitWin.outputDitherSteps(SdrWindow.MODE_BT709_G22, true) == 0f, "8-bit bt709 no dither");
         assertTrue("8-bit".equals(eightBitWin.bitDepthLabel()), "8-bit label");
 
-        System.out.println("68 SDR format, gamut, resolution, FP16, dither & dataspace checks passed");
+        // SDR Cinema Enhancement ToneSettings parsing & clamping + SDR stream eligibility
+        ToneSettings offTone = ToneSettings.parse("auto,75,0,22,0,0");
+        assertTrue(!offTone.sdrEnhanceActive(), "6-field tone keeps SDR enhancement off");
+        ToneSettings cinemaTone = ToneSettings.parse("auto,75,0,22,0,0,30,30,20,40");
+        assertTrue(cinemaTone.sdrEnhanceActive(), "10-field cinema tone activates SDR enhancement");
+        assertTrue(cinemaTone.sdrDetail == 30 && cinemaTone.sdrContrast == 30 && cinemaTone.sdrVibrance == 20 && cinemaTone.sdrDeband == 40, "10-field values parsed");
+        ToneSettings clampedTone = ToneSettings.parse("auto,75,0,22,0,0,-10,150,20,40");
+        assertTrue(clampedTone.sdrDetail == 0 && clampedTone.sdrContrast == 100, "SDR enhancement values clamped 0..100");
+        assertTrue(SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H264).build()), "Plain H.264 SDR is enhanceable");
+        assertTrue(!SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).build()), "Dolby Vision is not routed to SDR enhance");
+        assertTrue(!SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_ST2084).build()).build()), "HDR10 PQ is not routed to SDR enhance");
+        assertTrue(!SdrOutput.isEnhanceableSdr(new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_HLG).build()).build()), "HLG is not routed to SDR enhance");
+
+        System.out.println("76 SDR format, gamut, resolution, FP16, dither, dataspace & SDR cinema checks passed");
     }
 }

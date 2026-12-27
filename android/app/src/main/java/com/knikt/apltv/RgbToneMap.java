@@ -43,6 +43,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
         uniform float uGamma;
         uniform int uMode;
         uniform float uDitherSteps;
+        uniform int uIsSdrSource;
+        uniform vec2 uTexel;
+        uniform vec4 uSdrParams;
         varying highp vec2 uv;
 
         vec3 safePow(vec3 x, float e) {
@@ -68,8 +71,105 @@ final class RgbToneMap extends BaseGlShaderProgram {
             return 10000.0 * safePow(v, 16384.0 / 2610.0);
         }
 
+        vec3 enhanceSdr(vec3 center) {
+            float detail = uSdrParams.x;
+            float contrast = uSdrParams.y;
+            float vibrance = uSdrParams.z;
+            float deband = uSdrParams.w;
+            vec3 c = clamp(center, 0.0, 1.0);
+
+            // 1. Lightweight 4-tap thresholded de-banding for 8-bit SDR gradients (skies, dark fog, IPTV).
+            if (deband > 0.001) {
+                float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                float ang = h1 * 6.2831853;
+                float rad = mix(6.0, 14.0, h1);
+                vec2 d1 = vec2(cos(ang), sin(ang)) * rad * uTexel;
+                vec2 d2 = vec2(-d1.y, d1.x);
+                vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
+                vec3 s3 = texture2D(uPicture, clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
+                vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                vec3 diff = abs(avg - c);
+                float maxDiff = max(diff.r, max(diff.g, diff.b));
+                float thresh = mix(0.012, 0.036, deband);
+                float w = 1.0 - smoothstep(thresh * 0.45, thresh, maxDiff);
+                c = mix(c, avg, w * deband * 0.85);
+            }
+
+            // 2. Single-pass FidelityFX CAS contrast-adaptive sharpening (zero edge haloing).
+            if (detail > 0.001) {
+                vec3 n = texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb;
+                vec3 s = texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb;
+                vec3 e = texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                vec3 w2 = texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                vec3 mn = min(c, min(min(n, s), min(e, w2)));
+                vec3 mx = max(c, max(max(n, s), max(e, w2)));
+                vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+                amp = sqrt(amp);
+                vec3 peak = -1.0 / mix(8.0, 5.0, detail);
+                vec3 wt = amp * peak * detail;
+                vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), 1.0 + 4.0 * wt);
+                c = clamp(sharpened, 0.0, 1.0);
+            }
+
+            // Convert SDR gamma 2.2 to linear light for contrast expansion and skin-safe vibrance.
+            vec3 lin = safePow(c, 2.2);
+            float y = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+
+            // 3. Scene-adaptive filmic dynamic contrast & specular highlight pop ("Pseudo-HDR").
+            if (contrast > 0.001 && y > 1e-5) {
+                float scene = uAdaptive > 0.5 ? (texture2D(uScene, vec2(0.5)).r - 0.5) : 0.0;
+                // Anchor near-blacks slightly without crushing shadow detail (protects 0..4% toe).
+                float blackTight = 1.0 - contrast * 0.14 * (1.0 - smoothstep(0.01, 0.18, y));
+                // Expand specular highlights when the scene has headroom.
+                float headroom = clamp(1.0 - 0.45 * scene, 0.65, 1.25);
+                float hiBoost = 1.0 + contrast * 0.24 * headroom * smoothstep(0.42, 0.92, y);
+                // Gentle filmic S-curve micro-contrast in midtones.
+                float sCurve = 1.0 + contrast * 0.12 * (y - 0.32) * (1.0 - y);
+                float newY = clamp(y * blackTight * hiBoost * sCurve, 0.0, 1.0);
+                lin = clamp(lin * (newY / y), 0.0, 1.0);
+                y = newY;
+            }
+
+            // 4. Perceptual skin-tone-safe vibrance.
+            if (vibrance > 0.001) {
+                float mxC = max(lin.r, max(lin.g, lin.b));
+                float mnC = min(lin.r, min(lin.g, lin.b));
+                float sat = mxC > 1e-4 ? (mxC - mnC) / mxC : 0.0;
+                // Protect warm skin tones (R > G > B, moderate chroma) so faces stay natural.
+                float skin = smoothstep(0.0, 0.12, lin.r - lin.g)
+                           * smoothstep(0.0, 0.08, lin.g - lin.b)
+                           * (1.0 - smoothstep(0.45, 0.80, sat));
+                float boost = vibrance * 0.38 * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
+                lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
+            }
+
+            vec3 outColor;
+            if (uMode == 1) {
+                outColor = sdr2020(lin);
+            } else if (uMode == 3 || uMode == 5) {
+                outColor = lin;
+            } else if (uMode == 4) {
+                outColor = srgbOetf(lin);
+            } else {
+                outColor = safePow(lin, 1.0 / 2.2);
+            }
+            if (uDitherSteps > 0.5) {
+                float n2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                vec3 dithered = clamp(outColor + (n2 - 0.5) / uDitherSteps, 0.0, 1.0);
+                outColor = mix(outColor, dithered, step(vec3(1.0 / 4096.0), outColor));
+            }
+            return outColor;
+        }
+
         void main() {
-            vec3 wide = pqToNits(texture2D(uPicture, uv).rgb);
+            vec3 raw = texture2D(uPicture, uv).rgb;
+            if (uIsSdrSource == 1) {
+                gl_FragColor = vec4(enhanceSdr(raw), 1.0);
+                return;
+            }
+            vec3 wide = pqToNits(raw);
             float y = dot(wide, vec3(0.2627, 0.6780, 0.0593));
             // Convert BT.2020 primaries to BT.709 or Display-P3 (D65) in linear light. GLSL uses column order.
             vec3 rgb = uMode == 0
@@ -243,20 +343,30 @@ final class RgbToneMap extends BaseGlShaderProgram {
                         + " float=" + signal.isFloatSurface()
                         + " ditherSteps=" + (int) ditherSteps);
             }
+            boolean isSdr = graph.sdrSource;
+            boolean wantMeter = meter != null && (isSdr ? tone.sdrContrast > 0 : tone.adaptive);
             int scene = texture;
-            if (meter != null && tone.adaptive) {
+            if (wantMeter) {
                 try { scene = meter.update(texture, timeUs, w, h); }
-                catch (GlUtil.GlException fail) { disableMeter(); }
+                catch (GlUtil.GlException fail) { disableMeter(); wantMeter = false; }
             }
             program.use();
             program.setSamplerTexIdUniform("uScene", scene, 1);
-            program.setFloatUniform("uAdaptive", meter != null && tone.adaptive ? 1f : 0f);
+            program.setFloatUniform("uAdaptive", wantMeter ? 1f : 0f);
             program.setFloatUniform("uWhite", tone.white * 0.01f);
             program.setFloatUniform("uShadows", tone.shadows * 0.85f);
             program.setFloatUniform("uMid", tone.mid * 0.4f);
             program.setFloatUniform("uGamma", tone.gamma / 22f);
             program.setIntUniform("uMode", curMode);
             program.setFloatUniform("uDitherSteps", ditherSteps);
+            program.setIntUniform("uIsSdrSource", isSdr ? 1 : 0);
+            program.setFloatsUniform("uTexel", new float[] { w > 0 ? 1f / w : 0f, h > 0 ? 1f / h : 0f });
+            program.setFloatsUniform("uSdrParams", new float[] {
+                tone.sdrDetail * 0.01f,
+                tone.sdrContrast * 0.01f,
+                tone.sdrVibrance * 0.01f,
+                tone.sdrDeband * 0.01f
+            });
             program.setSamplerTexIdUniform("uPicture", texture, 0);
             program.bindAttributesAndUniforms();
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);

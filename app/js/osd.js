@@ -1275,25 +1275,40 @@
             return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
         });
         if (mode === "vod" && TV.tone && TV.tone.session()) {
-            items.unshift({ label:"Adjust SDR picture", sub:"Gamma, midtones, shadows and brightness", run:openTone });
+            var isSdrEnh = TV.tone.mode && TV.tone.mode() === "sdr";
+            items.unshift({
+                label: isSdrEnh ? "Enhance SDR picture" : "Adjust SDR picture",
+                sub: isSdrEnh ? "Detail (CAS), contrast pop, vibrance and de-banding" : "Gamma, midtones, shadows and brightness",
+                run: openTone
+            });
         }
         return items;
+    }
+
+    function toneFieldsFor(tMode) {
+        return (tMode === "sdr" && TV.tone.sdrFields) ? TV.tone.sdrFields : TV.tone.fields;
     }
 
     function openTone() {
         var session = TV.tone.session();
         if (!session) { closePop(); return; }
         clearInterval(lineTimer);
-        var before = TV.tone.fields.map(TV.tone.read);
-        pop = { kind:"tone", session:session, index:0, before:before, values:before.slice(), compare:false };
+        var tMode = (TV.tone.mode && TV.tone.mode()) || "hdr";
+        var fields = toneFieldsFor(tMode);
+        var before = fields.map(TV.tone.read);
+        if (tMode === "sdr" && TV.tone.presets && TV.tone.presets[before[0]]) {
+            var p0 = TV.tone.presets[before[0]];
+            before = [before[0], p0[0], p0[1], p0[2], p0[3]];
+        }
+        pop = { kind:"tone", mode:tMode, session:session, index:0, before:before, values:before.slice(), compare:false };
         root.classList.add("is-tuning");
         popEl.className = "osd__pop is-on is-tone";
-        popEl.innerHTML = "<div class='osd__pophead'>SDR picture</div><div class='osd__poplist'>" +
-            TV.tone.fields.map(function (field, i) {
+        popEl.innerHTML = "<div class='osd__pophead'>" + (tMode === "sdr" ? "SDR Cinema Enhancement" : "SDR picture") + "</div><div class='osd__poplist'>" +
+            fields.map(function (field, i) {
                 return "<div class='osd__popitem' data-i='" + i + "'><span class='osd__poptxt'><b>" + esc(field.label) +
                     "</b></span><span class='tone-step' data-step='-1'>‹</span><em></em><span class='tone-step' data-step='1'>›</span></div>";
             }).join("") + ["Compare with saved", "Reset to defaults", "Save and close"].map(function (label, j) {
-                return "<div class='osd__popitem tone-action' data-i='" + (TV.tone.fields.length+j) + "'><b>" + label + "</b></div>";
+                return "<div class='osd__popitem tone-action' data-i='" + (fields.length+j) + "'><b>" + label + "</b></div>";
             }).join("") + "</div><div class='osd__pophint'></div>";
         updateTonePanel();
         show(0);
@@ -1301,7 +1316,7 @@
 
     function updateTonePanel() {
         var listBox = popEl.querySelector(".osd__poplist"), rows = listBox.children;
-        var fields = TV.tone.fields, values = pop.compare ? pop.before : pop.values;
+        var fields = toneFieldsFor(pop.mode), values = pop.compare ? pop.before : pop.values;
         for (var i = 0; i < rows.length; i++) {
             rows[i].classList.toggle("is-focused", i === pop.index);
             if (i < fields.length) {
@@ -1323,7 +1338,7 @@
 
     function toneAction(i, step) {
         if (!pop || pop.kind !== "tone") return;
-        var fields = TV.tone.fields;
+        var fields = toneFieldsFor(pop.mode);
         if (i < 0 || i >= fields.length + 3) return;
         pop.index = i;
         if (i < fields.length) {
@@ -1332,16 +1347,30 @@
             var next = step ? cur + step : (cur+1) % choices.length;
             if (next < 0 || next >= choices.length) { TV.sound.edge(); updateTonePanel(); return; }
             pop.values[i] = choices[next][0];
+            if (pop.mode === "sdr") {
+                if (i === 0 && TV.tone.presets && TV.tone.presets[pop.values[0]]) {
+                    var pr = TV.tone.presets[pop.values[0]];
+                    pop.values[1] = pr[0]; pop.values[2] = pr[1]; pop.values[3] = pr[2]; pop.values[4] = pr[3];
+                } else if (i > 0) {
+                    pop.values[0] = "custom";
+                }
+            }
             pop.compare = false;
         } else if (i === fields.length) {
             pop.compare = !pop.compare;
         } else if (i === fields.length+1) {
-            pop.values = fields.map(function (field) { return field.def; });
+            if (pop.mode === "sdr") {
+                var defP = TV.tone.defaultSdrPreset ? TV.tone.defaultSdrPreset() : "cinema";
+                var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["30","30","20","40"];
+                pop.values = [defP, dp[0], dp[1], dp[2], dp[3]];
+            } else {
+                pop.values = fields.map(function (field) { return field.def; });
+            }
             pop.compare = false;
         } else if (pop.compare) {
             closePop(); return;
         }
-        if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values)) {
+        if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values, pop.mode)) {
             closePop(); TV.toast("SDR controls unavailable for this video"); return;
         }
         if (i === fields.length + 2) {
@@ -1395,7 +1424,7 @@
     function closePop(silent) {
         if (pop && pop.kind === "tone") {
             root.classList.remove("is-tuning");
-            if (!pop.saved) TV.tone.apply(pop.session, pop.before);
+            if (!pop.saved) TV.tone.apply(pop.session, pop.before, pop.mode);
         }
         clearInterval(lineTimer);
         pop = null;
@@ -1461,11 +1490,12 @@
     function popKey(code) {
         if (pop.kind === "tone") {
             if (TV.isBack(code)) { closePop(); return; }
+            var tFields = toneFieldsFor(pop.mode);
             if (code === K.UP || code === K.DOWN) {
                 var next = pop.index + (code === K.DOWN ? 1 : -1);
-                if (next < 0 || next >= TV.tone.fields.length + 3) { TV.sound.edge(); return; }
+                if (next < 0 || next >= tFields.length + 3) { TV.sound.edge(); return; }
                 pop.index = next; TV.sound.tick(); updateTonePanel();
-            } else if ((code === K.LEFT || code === K.RIGHT) && pop.index < TV.tone.fields.length) {
+            } else if ((code === K.LEFT || code === K.RIGHT) && pop.index < tFields.length) {
                 toneAction(pop.index, code === K.RIGHT ? 1 : -1);
             } else if (code === K.PLAY || code === K.PLAYPAUSE || code === K.PAUSE) {
                 if (code === K.PLAY) TV.player.resume();
@@ -2722,7 +2752,10 @@
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
         if (hasVodVersions() && TV.detail && TV.detail.openVersionsForVod) items.push({ label: T("Versions"), icon: "list", run: function () { TV.detail.openVersionsForVod(vod); } });
-        if (TV.tone && TV.tone.session()) items.push({ label:"Adjust SDR picture", icon:"aspect", run:openTone });
+        if (TV.tone && TV.tone.session()) {
+            var isSdrMenu = TV.tone.mode && TV.tone.mode() === "sdr";
+            items.push({ label: isSdrMenu ? "Enhance SDR picture" : "Adjust SDR picture", icon:"aspect", run:openTone });
+        }
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });

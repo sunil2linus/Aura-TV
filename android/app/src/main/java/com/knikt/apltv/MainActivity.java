@@ -810,6 +810,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void typeEnd() { runOnUiThread(() -> endTyping(false, false)); }
         // Live TV and both VOD modes use the same Media3 bridge.
         @JavascriptInterface public int toneSession() { return player == null ? 0 : player.toneSession(); }
+        @JavascriptInterface public String toneMode() { return player == null ? "" : player.toneMode(); }
+        @JavascriptInterface public boolean isShield() {
+            return "NVIDIA".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+                && android.os.Build.MODEL != null
+                && android.os.Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
+        }
         @JavascriptInterface public boolean adjustTone(int session, String values) {
             return player != null && player.adjustTone(session, values);
         }

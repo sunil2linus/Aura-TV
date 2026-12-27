@@ -946,21 +946,62 @@
         { key:"sdrMid", label:"Midtones", def:"0", options:["-3","-2","-1","0","1","2","3"].map(function (v) { return [v,v === "0" ? "Neutral" : (Number(v)>0 ? "+" : "")+v]; }),
           help:"Adjust the brightness of faces and other midtones while keeping black and peak white fixed." }
     ];
+    var pctOptions = ["0","10","20","30","40","50","60","70","80","90","100"].map(function (v) {
+        return [v, v === "0" ? "Off" : v + "%"];
+    });
+    var SDR_PRESETS = {
+        off:    ["0",  "0",  "0",  "0"],
+        cinema: ["30", "30", "20", "40"],
+        vivid:  ["60", "60", "40", "50"]
+    };
+    function defaultSdrPreset() {
+        try { return (TV.ANDROID && global.APLAndroid && global.APLAndroid.isShield && global.APLAndroid.isShield()) ? "cinema" : "off"; }
+        catch (e) { return "off"; }
+    }
+    var sdrFields = [
+        { key:"sdrEnhance", label:"SDR Cinema Enhancement", def:"off",
+          options:[["off","Off"],["cinema","Cinema (Subtle)"],["vivid","Vivid (Pseudo-HDR)"],["custom","Custom"]],
+          help:"GPU enhancement for SDR videos on capable devices (Shield TV, modern Android): FidelityFX CAS detail, scene-adaptive highlight pop, skin-safe vibrance, and 8-bit de-banding. Never alters HDR/Dolby Vision." },
+        { key:"sdrDetail", label:"Detail (CAS)", def:"30", options:pctOptions,
+          help:"Contrast-adaptive sharpening that restores soft texture detail with zero white edge halos." },
+        { key:"sdrContrast", label:"Contrast & Highlight Pop", def:"30", options:pctOptions,
+          help:"Scene-adaptive filmic S-curve and specular highlight expansion using the live scene brightness meter." },
+        { key:"sdrVibrance", label:"Vibrance (Skin-Safe)", def:"20", options:pctOptions,
+          help:"Enriches muted colors while protecting natural skin tones." },
+        { key:"sdrDeband", label:"8-Bit De-Banding", def:"40", options:pctOptions,
+          help:"Smooths blocky 8-bit color banding in dark skies, fog, and compressed SDR/IPTV streams." }
+    ];
     function toneValue(field) {
         var v = TV.pref(field.key);
+        if (field.key === "sdrEnhance" && !v) v = defaultSdrPreset();
         return field.options.some(function (o) { return o[0] === v; }) ? v : field.def;
     }
-    function toneValues(values) {
-        return (values || toneFields.map(toneValue)).concat(TV.pref("sdrTiming") === "on" ? "1" : "0").join(",");
+    function sdrTuple(sdrValues) {
+        var preset = sdrValues ? sdrValues[0] : toneValue(sdrFields[0]);
+        if (SDR_PRESETS[preset]) return SDR_PRESETS[preset].slice();
+        if (sdrValues && sdrValues.length >= 5) return sdrValues.slice(1, 5);
+        return [toneValue(sdrFields[1]), toneValue(sdrFields[2]), toneValue(sdrFields[3]), toneValue(sdrFields[4])];
+    }
+    function toneValues(values, mode) {
+        var hdr = (mode === "sdr" ? toneFields.map(toneValue) : (values || toneFields.map(toneValue)))
+            .concat(TV.pref("sdrTiming") === "on" ? "1" : "0");
+        var sdr = sdrTuple(mode === "sdr" ? values : null);
+        var hasSdr = mode === "sdr" || sdr.some(function (x) { return Number(x) > 0; });
+        return (hasSdr ? hdr.concat(sdr) : hdr).join(",");
     }
     TV.tone = {
-        fields:toneFields, read:toneValue,
+        fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,
+        defaultSdrPreset:defaultSdrPreset,
+        mode:function () {
+            try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneMode ? (global.APLAndroid.toneMode() || "") : ""; }
+            catch (e) { return ""; }
+        },
         session:function () {
             try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneSession ? global.APLAndroid.toneSession() : 0; }
             catch (e) { return 0; }
         },
-        apply:function (id, values) {
-            try { return !!id && global.APLAndroid.adjustTone(id, toneValues(values)); }
+        apply:function (id, values, mode) {
+            try { return !!id && global.APLAndroid.adjustTone(id, toneValues(values, mode)); }
             catch (e) { return false; }
         }
     };
