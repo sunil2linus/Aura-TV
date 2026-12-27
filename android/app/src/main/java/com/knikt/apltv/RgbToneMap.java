@@ -17,6 +17,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
     private final SdrFrameCheck check;
     private final SdrWindow signal;
     private final boolean highPrecisionFbo;
+    private final boolean leanSdr;
     private final SdrOutput graph;
     private ToneSettings lastTone;
     private SceneMeter meter;
@@ -44,6 +45,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
         uniform int uMode;
         uniform float uDitherSteps;
         uniform int uIsSdrSource;
+        uniform int uLean;
         uniform vec2 uTexel;
         uniform vec4 uSdrParams;
         varying highp vec2 uv;
@@ -78,18 +80,23 @@ final class RgbToneMap extends BaseGlShaderProgram {
             float deband = uSdrParams.w;
             vec3 c = clamp(center, 0.0, 1.0);
 
-            // 1. Lightweight 4-tap thresholded de-banding for 8-bit SDR gradients (skies, dark fog, IPTV).
+            // 1. Thresholded de-banding for 8-bit SDR gradients (2-tap on lean TV GPUs, 4-tap on high-tier GPUs).
             if (deband > 0.001) {
                 float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                 float ang = h1 * 6.2831853;
                 float rad = mix(6.0, 14.0, h1);
                 vec2 d1 = vec2(cos(ang), sin(ang)) * rad * uTexel;
-                vec2 d2 = vec2(-d1.y, d1.x);
                 vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
                 vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
-                vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
-                vec3 s3 = texture2D(uPicture, clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
-                vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                vec3 avg;
+                if (uLean == 1) {
+                    avg = 0.5 * (s0 + s1);
+                } else {
+                    vec2 d2 = vec2(-d1.y, d1.x);
+                    vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s3 = texture2D(uPicture, clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
+                    avg = 0.25 * (s0 + s1 + s2 + s3);
+                }
                 vec3 diff = abs(avg - c);
                 float maxDiff = max(diff.r, max(diff.g, diff.b));
                 float thresh = mix(0.012, 0.036, deband);
@@ -97,30 +104,46 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 c = mix(c, avg, w * deband * 0.85);
             }
 
-            // 2. Single-pass FidelityFX CAS contrast-adaptive sharpening (zero edge haloing).
+            // 2. Contrast-adaptive sharpening:
+            //    - Lean TV GPUs (Mali-G52/G57/G31, PowerVR, Fire/Google/TCL/Hisense TV): 2-tap hardware-bilinear luma CAS
+            //    - High-tier GPUs (Shield Tegra, Adreno 6xx+, Mali-G7x+/Immortalis): full 4-tap RGB FidelityFX CAS
             if (detail > 0.001) {
-                vec3 n = texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb;
-                vec3 s = texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb;
-                vec3 e = texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
-                vec3 w2 = texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
-                vec3 mn = min(c, min(min(n, s), min(e, w2)));
-                vec3 mx = max(c, max(max(n, s), max(e, w2)));
-                vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-                amp = sqrt(amp);
-                // Ease sharpening on smooth skin patches while keeping eyes, hair & textures crisp.
-                float mxS = max(c.r, max(c.g, c.b));
-                float mnS = min(c.r, min(c.g, c.b));
-                float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
-                float skinS = smoothstep(0.0, 0.08, c.r - c.g)
-                            * smoothstep(0.0, 0.05, c.g - c.b)
-                            * (1.0 - smoothstep(0.45, 0.78, satS));
-                float localRange = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
-                float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localRange));
-                float effDetail = detail * (1.0 - 0.55 * smoothSkin);
-                float peak = -1.0 / mix(8.0, 5.0, effDetail);
-                vec3 wt = amp * (peak * effDetail);
-                vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), vec3(1.0) + 4.0 * wt);
-                c = clamp(sharpened, 0.0, 1.0);
+                if (uLean == 1) {
+                    vec2 halfStep = uTexel * 0.5;
+                    vec3 a = texture2D(uPicture, clamp(uv + halfStep, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 b = texture2D(uPicture, clamp(uv - halfStep, vec2(0.0), vec2(1.0))).rgb;
+                    float lc = dot(c, vec3(0.299, 0.587, 0.114));
+                    float lavg = 0.5 * dot(a + b, vec3(0.299, 0.587, 0.114));
+                    float hp = lc - lavg;
+                    float ahp = abs(hp);
+                    float core = smoothstep(0.008, 0.032, ahp);
+                    float halo = 1.0 - clamp(ahp * 5.0, 0.0, 0.82);
+                    float delta = clamp(hp * detail * 2.2 * core * halo, -0.18, 0.18);
+                    c = clamp(c + vec3(delta), 0.0, 1.0);
+                } else {
+                    vec3 n = texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s = texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 e = texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 w2 = texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 mn = min(c, min(min(n, s), min(e, w2)));
+                    vec3 mx = max(c, max(max(n, s), max(e, w2)));
+                    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+                    amp = sqrt(amp);
+                    // Ease sharpening on smooth skin patches while keeping eyes, hair & textures crisp.
+                    float mxS = max(c.r, max(c.g, c.b));
+                    float mnS = min(c.r, min(c.g, c.b));
+                    float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
+                    float skinS = smoothstep(0.0, 0.08, c.r - c.g)
+                                * smoothstep(0.0, 0.05, c.g - c.b)
+                                * (1.0 - smoothstep(0.45, 0.78, satS));
+                    float localRange = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
+                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localRange));
+                    float effDetail = detail * (1.0 - 0.55 * smoothSkin);
+                    float peak = -1.0 / mix(8.0, 5.0, effDetail);
+                    vec3 wt = amp * (peak * effDetail);
+                    vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), vec3(1.0) + 4.0 * wt);
+                    c = clamp(sharpened, 0.0, 1.0);
+                }
             }
 
             // Convert SDR gamma 2.2 to linear light for contrast expansion and skin-safe vibrance.
@@ -307,12 +330,42 @@ final class RgbToneMap extends BaseGlShaderProgram {
         return hp;
     }
 
+    /** High-tier GPUs (NVIDIA Tegra/Shield, Adreno 6xx+, Mali-G7x+/Immortalis) run full 9-tap CAS + deband.
+     *  TV SoCs (Mali-G52/G57/G31, PowerVR/IMG, older Adreno — Hisense, TCL, Fire TV, Google TV, Onn) use lean 5-tap. */
+    static boolean isHighTierGpu(String renderer) {
+        if (renderer == null || renderer.isEmpty()) return false;
+        String r = renderer.toUpperCase(java.util.Locale.ROOT);
+        if (r.contains("NVIDIA") || r.contains("TEGRA")) return true;
+        if (r.contains("IMMORTALIS")) return true;
+        if (r.contains("ADRENO")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("ADRENO[^0-9]*([0-9]{3,4})").matcher(r);
+            if (m.find()) {
+                try { return Integer.parseInt(m.group(1)) >= 600; } catch (NumberFormatException ignored) {}
+            }
+            return false;
+        }
+        if (r.contains("MALI-G")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("MALI-G([0-9]+)").matcher(r);
+            if (m.find()) {
+                try {
+                    int num = Integer.parseInt(m.group(1));
+                    // Mali-G71..G79 (two-digit >= 70) and Mali-G710/G715/G720/G610+ (three-digit >= 610)
+                    return (num >= 70 && num < 100) || num >= 610;
+                } catch (NumberFormatException ignored) {}
+            }
+            return false;
+        }
+        return false;
+    }
+
     RgbToneMap(SdrFrameCheck check, SdrWindow signal, SdrOutput graph) throws VideoFrameProcessingException {
         super(selectPrecision(signal, check), 1);
         this.check = check;
         this.signal = signal;
         this.graph = graph;
         this.highPrecisionFbo = signal.fboPrecisionBits >= 16;
+        String gpu = GLES20.glGetString(GLES20.GL_RENDERER);
+        this.leanSdr = !isHighTierGpu(gpu);
         try {
             program = new GlProgram(VERTEX, FRAGMENT);
             program.setBufferAttribute("aPosition", GlUtil.getNormalizedCoordinateBounds(), 4);
@@ -320,8 +373,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
             meter = new SceneMeter();
             try { meter.init(VERTEX); }
             catch (GlUtil.GlException fail) { disableMeter(); }
-            VodTrace.log("SDR", "rgb_shader_ready gpu=" + GLES20.glGetString(GLES20.GL_RENDERER)
-                    + " hpFbo=" + highPrecisionFbo);
+            VodTrace.log("SDR", "rgb_shader_ready gpu=" + gpu
+                    + " hpFbo=" + highPrecisionFbo + " leanSdr=" + leanSdr);
         } catch (GlUtil.GlException e) {
             throw new VideoFrameProcessingException(e);
         }
@@ -383,6 +436,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.setIntUniform("uMode", curMode);
             program.setFloatUniform("uDitherSteps", ditherSteps);
             program.setIntUniform("uIsSdrSource", isSdr ? 1 : 0);
+            program.setIntUniform("uLean", leanSdr ? 1 : 0);
             program.setFloatsUniform("uTexel", new float[] { w > 0 ? 1f / w : 0f, h > 0 ? 1f / h : 0f });
             program.setFloatsUniform("uSdrParams", new float[] {
                 tone.sdrDetail * 0.01f,

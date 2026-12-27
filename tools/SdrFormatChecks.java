@@ -146,6 +146,18 @@ public final class SdrFormatChecks {
                         .setColorSpace(C.COLOR_SPACE_BT709)
                         .setColorTransfer(C.COLOR_TRANSFER_SDR).build()).build()), "Explicit BT.709 SDR HEVC is enhanceable");
 
-        System.out.println("78 SDR format, gamut, resolution, FP16, dither, dataspace & SDR cinema checks passed");
+        // GPU tier auto-detection (Shield/flagships -> full 9-tap, TV SoCs -> lean 5-tap)
+        assertTrue(RgbToneMap.isHighTierGpu("NVIDIA Tegra"), "Shield TV uses full shader");
+        assertTrue(RgbToneMap.isHighTierGpu("Adreno (TM) 750"), "Flagship Adreno 7xx uses full shader");
+        assertTrue(RgbToneMap.isHighTierGpu("Mali-G715"), "Flagship Mali-G715 uses full shader");
+        assertTrue(RgbToneMap.isHighTierGpu("Immortalis-G720"), "Immortalis uses full shader");
+        assertTrue(!RgbToneMap.isHighTierGpu("Mali-G52"), "Hisense 100L9G / TCL Mali-G52 uses lean 5-tap shader");
+        assertTrue(!RgbToneMap.isHighTierGpu("Mali-G57 MC2"), "Mali-G57 TV SoC uses lean 5-tap shader");
+        assertTrue(!RgbToneMap.isHighTierGpu("Mali-G31"), "Chromecast / Onn Mali-G31 uses lean 5-tap shader");
+        assertTrue(!RgbToneMap.isHighTierGpu("PowerVR Rogue GE8300"), "Fire TV Stick PowerVR uses lean 5-tap shader");
+        assertTrue(!RgbToneMap.isHighTierGpu("PowerVR B-Series BXM-8-256"), "Google TV Streamer IMG uses lean 5-tap shader");
+        assertTrue(!RgbToneMap.isHighTierGpu(null), "Unknown GPU safely defaults to lean 5-tap shader");
+
+        System.out.println("88 SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema & GPU tier checks passed");
     }
 }
