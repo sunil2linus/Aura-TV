@@ -616,7 +616,15 @@
         var rowCache = {}, heroSig = "";
         function rowKey(row) { return (row.kind || "poster") + "|" + (row.key || row.title); }
         // a title's id, and its name and picture: a row whose titles stay but one of them was corrected is not "the same"
-        function itemSig(x) { return (x.id || (x.item && x.item.id) || "") + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "")); }
+        // Continue Watching cards also encode resume state so progress updates or Next Episode flips redraw immediately.
+        function itemSig(x) {
+            var base = (x.id || (x.item && x.item.id) || "");
+            if (x.resume) {
+                var r = x.resume;
+                return base + "~r:" + (r.upNext ? "U" : Math.round((r.pos || 0) / 10)) + ":" + (r.dur || 0) + ":" + (r.ep || "") + ":" + (r.epLabel || "") + ":" + (r.done ? "1" : "0");
+            }
+            return base + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || ""));
+        }
         function itemsSig(items) { return (items || []).map(itemSig).join(","); }
         function draw(d) {
             var rows = d.rows || [];
@@ -702,15 +710,16 @@
                 return (r.key || r.title) + ":" + itemsSig(r.items);
             }).join("|");
         }
-        var listChanged = false;
+        var listChanged = false, resumeDirty = false;
         function render() {
             if (glide || TV.waveMoving || TV.touchMoving) { dirty = true; return; }
-            if (page && strips.length && TV.wakeDelay && TV.wakeDelay()) {
+            if (!resumeDirty && page && strips.length && TV.wakeDelay && TV.wakeDelay()) {
                 dirty = true;
                 if (!document.hidden) settle();
                 return;
             }
             listChanged = false;
+            resumeDirty = false;
             dirty = false;
             if (!page) build();
             var mine = ++token;
@@ -1757,7 +1766,13 @@
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
         D.onChange(function (what) {
-            if (what === "resume") { lastSig = ""; dirty = true; }
+            if (what === "resume") {
+                lastSig = "";
+                dirty = true;
+                resumeDirty = true;
+                if (visible && !grid && TV.topNav() === TV.shell.screen) render();
+                return;
+            }
             if (what === "mylist") {
                 // This event covers both Detail and the long-press menu. Back can beat the 220 ms timer.
                 listChanged = dirty = true;
@@ -1861,6 +1876,7 @@
                already, up to the top. */
             homeTap: function (already) {
                 if (!page) return;
+                if (dirty) render();
                 var hadOverlay = !!grid || !!diag;
                 closeGrid(); closeDiag();
                 var mobile = document.body && document.body.classList.contains("is-mobile");
@@ -1884,7 +1900,7 @@
                 if (mobile) document.body.classList.toggle("is-scrolled", (page._touchScrollY || 0) > 40);
                 paint(true);
             },
-            enter: function () { paint(true); },
+            enter: function () { if (resumeDirty && visible) render(); paint(true); },
             blur: function () { finishGlide(); if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; } paint(false); if (dirty && visible) settle(); },
             holdVert: holdVert,
             holdHoriz: function (dir) {

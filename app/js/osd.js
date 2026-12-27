@@ -2264,7 +2264,7 @@
         var activeUrl = String(vod._activeUrl || vod.url || "");
         var isAddon = /^(stremio:|debrid:\/\/)/i.test(activeUrl);
         var prevR = D.resumeOf ? D.resumeOf(vod.resumeKey) : null;
-        if (!dur || pos < 5 || (isAddon && dur < 45) || (prevR && prevR.dur >= 300 && dur < 45)) return;
+        if (!dur || (!ended && pos < 5) || (isAddon && dur < 45) || (prevR && prevR.dur >= 300 && dur < 45)) return;
         var done = ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.85), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
         // Never persist raw HTTP/Xtream URLs containing user/password credentials in history; only keep logical debrid/stremio/media URIs
         var rawStream = String(vod._playedUrl || "");
@@ -2272,6 +2272,10 @@
         var rec = done
             ? { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true }
             : { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" };
+        if (vod.ep && vod.ep.season !== undefined && vod.ep.episode !== undefined) {
+            rec.s = +vod.ep.season || 0;
+            rec.e = +vod.ep.episode || 0;
+        }
         if (safeStream && !done) {
             rec.streamUrl = safeStream;
             var sTxt = (TV.stremio && TV.stremio._lastStreamText) || vod.streamText || "";
@@ -2287,9 +2291,9 @@
         }
         var series = null;
         if (vod.ep) {
-            if (done && vod.next) series = { taste: rec.taste, pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true };
-            else if (done) series = { taste: rec.taste, pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true };
-            else series = { taste: rec.taste, pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true };
+            if (done && vod.next) series = { taste: rec.taste, pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, s: +vod.next.ep.season || 0, e: +vod.next.ep.episode || 0, epLabel: vod.next.label, series: true, upNext: true };
+            else if (done) series = { taste: rec.taste, pos: dur, dur: dur, item: base.item, ep: base.ep, s: rec.s || 0, e: rec.e || 0, epLabel: vod.sub || "", series: true, done: true };
+            else series = { taste: rec.taste, pos: pos, dur: dur, item: base.item, ep: base.ep, s: rec.s || 0, e: rec.e || 0, epLabel: vod.sub || "", series: true };
         }
         D.setResume(vod.resumeKey, rec, series && vod.item.id, series);      // both in one write of the history
     }
@@ -2792,22 +2796,23 @@
     }
     function buffering(b) { stateBox.classList.toggle("is-on", !!b); if (!b) errBox.classList.remove("is-on"); }
     function finish(keepPlayer) {
-        var last = ch;
+        var last = ch, wasVod = mode === "vod";
         if (tsh) tsLive();                                // the picture under Live TV is live again
-        if (mode === "vod") {
-            save(false);
+        if (wasVod) {
+            save(!!(vod && vod.ended));
             tell("stop");
             if (TV.traktSync && vod && vod._traktSession) {
                 TV.traktSync.onStopOrFinish(vod._traktSession, TV.player.position(), TV.player.duration(), !!vod.ended, !!vod._switchingVersion);
             }
             if (!keepPlayer) TV.player.stop();
-            D.resumeChanged();
         }
         stopExt(); clearTimeout(subTimer); putSub(""); clearBufPill();     // no subtitle line left on screen after the video
         closeOsd();
+        // Fire resumeChanged after closeOsd() pops osd.screen so Home refreshes immediately if it is now topNav.
+        if (wasVod) D.resumeChanged();
         if (TV.pushShelf) TV.pushShelf();
         var cb = onClose; onClose = null;
-        if (mode === "vod" && vod && vod.onClose) vod.onClose();
+        if (wasVod && vod && vod.onClose) vod.onClose();
         if (cb) cb(last);
     }
 

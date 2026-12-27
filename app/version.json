@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.132",
+ "version": "1.5.0.133",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.132: Fix VLC swipe-to-seek gesture regression, TV.isWifi boolean guard, and legacy boot.js OTA compatibility",
+ "notes": "Aura TV 1.5.0.133: Immediately remove or update completed movies and episodes in Continue Watching after direct playback",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -97,7 +97,7 @@
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
   "js/stremio.js": "79503e76f71161853001df54b48b2a0a6834a5364fd231f07114e782b52e5c03",
   "js/freefilms.js": "0f16f66d46d4fa3dd0d0a6424ad23535570da532edb1fc4c6e25b8ad1e291690",
-  "js/data.js": "02a01e0ff66a861063d6fc7e9de057e8f50dd0b9ce06f1cbcefeebc8a99c6c28",
+  "js/data.js": "78f0828b8d19a4c1afb2b682682755c2cad5dcf13887615df3d996911a8e0b3c",
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
@@ -116,7 +116,7 @@
   "js/mdblist.js": "d2a78456b2b55c24af59576d80574cd780a3ea0cf7fdd98c4175c43530793787",
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
-  "js/vodview.js": "01aab72390605a1fa4653b839822c34da9bd5bdbb0b79b825be87cda46196dd3",
+  "js/vodview.js": "caeaa95335ca658b490926d3c391fbc8d2700c86a66b2bd8dd6ddde7155904f4",
   "js/homevod.js": "b1c7100e7fdc48947d1fef0ebd908fe34799766bb3189ecf5eec213982ec3e49",
   "js/detail.js": "d44508bfcb96ead7baf3c8431c9d35a8323a4abc592e9f35e5862641a7cdc5df",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
@@ -125,7 +125,7 @@
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "ea33d4a4d8ced429042bc20291b9fe5cfb503096004b92097354e8832e8a745e",
+  "js/osd.js": "2386c6fa9938a5e34a7efc034782facf46089e9644a75799d3a5af3989ae23c9",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",
