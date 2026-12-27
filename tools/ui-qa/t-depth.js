@@ -16,6 +16,23 @@ const L = require('./lib');
     assert.match(mid, /^matrix3d/);
     await page.evaluate(() => document.getAnimations().forEach(a => a.finish()));
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.card.is-focused .card__art')).transform), 'none', 'flat again');
+    // A two-tap burst previously leaned on the final step, even without a hold.
+    await page.waitForTimeout(550);
+    await L.key(page, 'RIGHT', 2, 55);
+    const burst = await page.evaluate(async () => {
+        const row = document.querySelector('.row.is-active');
+        const first = row._strip.index;
+        let lean = false;
+        const start = performance.now();
+        await new Promise(done => requestAnimationFrame(function sample(t) {
+            if (row.getAnimations({subtree:true}).some(a => a.animationName === 'cardSettle')) lean = true;
+            if (t-start < 850) requestAnimationFrame(sample); else done();
+        }));
+        return [lean, row._strip.index - first];
+    });
+    assert.deepEqual(burst, [false,1], 'queued second step stays flat through landing');
+    await L.key(page, 'LEFT', 1, 220);
+    assert.equal(await lean(), 1, 'single steps regain depth');
     const hold = (key, ms) => page.evaluate(async ([key, ms]) => {
         __aplKey('keydown', TV.KEY[key], false);
         const r = setInterval(() => __aplKey('keydown', TV.KEY[key], true), 72);

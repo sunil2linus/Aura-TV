@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private Player player;
     private volatile String pendingUrl = null;
+    private volatile int pendingSession;
     private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin;
     private volatile ToneSettings pendingTone = ToneSettings.DEFAULT;
     private volatile int pendingGamut = SdrWindow.GAMUT_BT709;
@@ -841,7 +842,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void mvStopAll() {
             runOnUiThread(MainActivity.this::mvStopAllNow);
         }
-        @JavascriptInterface public void open(String url) {
+        @JavascriptInterface public void open(String url) { openSession(url, 0); }
+        @JavascriptInterface public void openSession(String url, int session) {
+            pendingSession = session;
             pendingTone = ToneSettings.DEFAULT;
             pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
             pendingGamut = SdrWindow.GAMUT_BT709;
@@ -852,7 +855,7 @@ public class MainActivity extends Activity {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null || player == null) return;
-            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone);
+            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone, pendingSession);
             for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
             pendingProps.clear();
             player.prepare();
@@ -1515,6 +1518,17 @@ public class MainActivity extends Activity {
         }, "aura-apk-update").start();
     }
 
+    static final class ApkInstaller {
+        static int launchFlags() {
+            // Own task so the installer survives if Android closes Aura TV during self-update,
+            // and CLEAR_TASK so Android never resumes a stale previous installer cleanup screen
+            // that closes immediately and bounces back to "Open installer".
+            return Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TASK;
+        }
+    }
+
     private void launchInstallerIfReady() {
         // Downloads can finish while Settings, another app or the lock screen has focus.
         if (!launchWhenFocused || !resumed || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
@@ -1528,8 +1542,7 @@ public class MainActivity extends Activity {
                     this, getPackageName() + ".fileprovider", downloadedApk);
             Intent install = new Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
-                    // Its own task: the installer stays on screen if Android closes this app behind it
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    .addFlags(ApkInstaller.launchFlags());
             installerOpen = true;
             VodTrace.log("UPDATE", "Opening Android installer, " + Crash.memory(this));
             startActivity(install);

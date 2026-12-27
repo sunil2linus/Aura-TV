@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.135",
+ "version": "1.5.0.136",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.135: Prevent stale Next Episode popup at start of next episode and fix Back/tap dismissal of Next Episode card",
+ "notes": "Aura TV 1.5.0.136 improves TV shelf motion, preserves viewing progress, fixes episode controls, autoplay, movie matching, and opens the Android update installer automatically.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,14 +12,15 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.135",
+   "package": "1.5.0.136",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.129",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
+   "package": "1.5.0.136",
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
+   "off": true
   }
  },
  "scripts": [
@@ -89,22 +90,22 @@
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
   "js/core.js": "27c889a297cdf4b2e9f5a34597836c71058dc50d1c9bd24cec0fb2791a71ac0e",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
-  "js/android.js": "2f185e685b2eefee851449d52f64ba25d9cf58f5c768eff6e2d57675aebf4749",
-  "js/nav.js": "2863c941b555b2b1f7a9113ba1beff7c699858a43eb2a14e8634f9f6c1086213",
+  "js/android.js": "6b407c22caea2e179337ad494b0ffc7f54749c5f02eca8f87d155c091b0fe764",
+  "js/nav.js": "ae25a9230ff5e54d8bea0faf81415fd1f726ac094d25edc6413dd2ef9e8e7bac",
   "js/qr.js": "fd730f6b121530ef5d4e216dabde1cd4fccc5cff5d2341607d9400fc00d37fd7",
   "js/helper.js": "9f5ff035b1653c3e5db2936c1ce48be5ab19fcff360761e106c30368093c8283",
   "js/smart.js": "82ac4af5a23bc1dea2bc6c31f0dad5d20910cd406453fc26ebbcb206f9545b6f",
   "js/stalker.js": "476d6c724e936b116eb7cf5c84e10031d55fdcdc09e0a87335f7518c9b99f49c",
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
-  "js/stremio.js": "104807327765d2cd85f6309904e4e8b89b018f3bf7cf8e71fa7fb9e47b3c3bf1",
+  "js/stremio.js": "19f7fcd09f00268991162126f23ef2d5c5e5f777945d6c9e9fb5b7f79cd66fa8",
   "js/freefilms.js": "0f16f66d46d4fa3dd0d0a6424ad23535570da532edb1fc4c6e25b8ad1e291690",
-  "js/data.js": "fed4d6b7e11a38005b47d488c32d3da4e0ae70c7fc75dd2be973333d982739d9",
+  "js/data.js": "310d2b5f585276bb429a27ba56c36364129d63db8b26c0af74cd1681b300461e",
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
   "js/player.js": "36d408f193400ad56e513cce9e8371644e757054c95ce09779f55365b8d8014f",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
-  "js/ui.js": "0e4883e07c9808a1a365de76f1fd26b0c7df18c57f7967f8eca749300021dc0e",
+  "js/ui.js": "05f12035c77631f70f5c223168bc3874a7c56150e4d057118da29ec53307f88c",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
   "js/guide.js": "d2a0f96f217545fa7cf3d0c9291af7a65f5042c09564c9b376d535628d668097",
   "js/sports.js": "e732b545031f2377e11be9269604999e3a4f1e8c82bc0541070ac578ea21af95",
@@ -117,7 +118,7 @@
   "js/mdblist.js": "d2a78456b2b55c24af59576d80574cd780a3ea0cf7fdd98c4175c43530793787",
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
-  "js/vodview.js": "caeaa95335ca658b490926d3c391fbc8d2700c86a66b2bd8dd6ddde7155904f4",
+  "js/vodview.js": "36fc3054b2dd68bf7cb6bdc8fe0631cdaddf37ba74ab5cdccf6ac999d967edd4",
   "js/homevod.js": "b1c7100e7fdc48947d1fef0ebd908fe34799766bb3189ecf5eec213982ec3e49",
   "js/detail.js": "d44508bfcb96ead7baf3c8431c9d35a8323a4abc592e9f35e5862641a7cdc5df",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
@@ -126,15 +127,15 @@
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "1f8883eb5b9803a0b5028030350ed6fdfc65c91e55575dac40da5c9ef3377c3d",
+  "js/osd.js": "c11105732909c078c0777ee6e8e0d667e43697aeb0d9f521f41a5f3bfa8050c1",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
-  "js/touch.js": "bdd32a7c9dfbc66a913d4440a74a272ce87b64587f51b2875fbc0171ae2cfc70",
+  "js/touch.js": "ad9fbfe280cd0a7f9dba49593279b6bf59bb2b6445b6cf19a89ddadde2e3267d",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
   "css/tv.css": "87416d065a57a54b1104da53ce4fff3bef46e6d7da3d0c7015b522edfd930a05",
-  "css/tv2.css": "3721512e6b5ae045a55541bc5570dfb4f2fa9ce911ca355c2b24fa5f3cdfe747"
+  "css/tv2.css": "7bd91f89606587cb211e61af05fd01503ba07b02759fc970a00adb66ff73cd64"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

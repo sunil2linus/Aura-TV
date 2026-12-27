@@ -142,6 +142,42 @@ D.setResume(s1Alt.id + "|ep_alt1", { pos: 3000, dur: 3000, item: s1Alt.id, ep: "
     s1Alt.id, { pos: 3000, dur: 3000, item: s1Alt.id, ep: "ep_alt1", s: 1, e: 1, epLabel: "S1 E1", series: true, done: true });
 assert.deepEqual(Array.from(D.continueWatching()), [], "Completing same episode on sibling series s1Alt removes s1 from CW immediately");
 
+// A listing with no ID must never bridge two unrelated movies with the same title and year.
+win.TV.save("resume", {});
+const unknown = { ...mSameA, id: "xt3|300", tmdb: "" };
+const conflict = { ...mSameA, id: "xt4|300", imdb: "tt2222222" };
+const first = { ...mSameA, id: "xt5|300", imdb: "tt1111111" };
+[unknown, conflict, first].forEach(x => D.addVirtual(x));
+for (const m of [first, mSameB]) D.setResume(m.id, {item:m.id, pos:1080, dur:5400});
+for (const m of [unknown, conflict]) D.setResume(m.id, {item:m.id, pos:5400, dur:5400, done:true});
+assert.equal(D.continueWatching().length, 2);
+for (const m of [first, mSameB]) assert.equal(D.resumeOf(m.id).pos, 1080);
+
+win.TV.save("resume", {});
+const guessed = { ...mSameA, id:"xt6|300", _lookupTmdb:mSameA.tmdb };
+D.addVirtual(guessed);
+win.TV.meta.known = () => ({tmdbId:mSameA.tmdb, imdbId:"tt1111111"});
+D.setResume(first.id, {item:first.id, pos:1080, dur:5400});
+D.setResume(guessed.id, {item:guessed.id, pos:5400, dur:5400, done:true, taste:{tmdb:first.tmdb}});
+assert.equal(D.resumeOf(first.id).pos, 1080, "a title-based lookup cannot overwrite provider progress");
+assert.equal(D.continueWatching().length, 1);
+win.TV.meta.known = () => null;
+
+for (const variant of ["same provider", "missing coordinates", "cross-provider suggestion"]) {
+    win.TV.save("resume", {});
+    const active = {item:s1.id, ep:"ep5", s:1, e:5, pos:650, dur:3000};
+    D.setResume(s1.id+"|ep5", active, s1.id, {...active, series:true}, {remoteAt:1000});
+    const id = variant === "same provider" ? s1.id : s1Alt.id;
+    const end = {item:id, ep:"pilot", pos:3000, dur:3000, done:true};
+    if (variant !== "missing coordinates") Object.assign(end, {s:1, e:1});
+    const summary = variant === "cross-provider suggestion"
+        ? {item:id, series:true, ep:"ep2", s:1, e:2, pos:0, dur:0, upNext:true}
+        : {...end, series:true};
+    D.setResume(id+"|pilot", end, id, summary, {remoteAt:2000});
+    assert.deepEqual(Array.from(D.continueWatching(), x=>[x.resume.e,x.resume.pos]), [[5,650]], variant);
+    assert.equal(D.resumeOf(s1.id).ep, "ep5", "opening the show resumes the active episode");
+}
+
 // 8. P1 performance: 1,500 active entries should build Continue Watching cleanly without quadratic/double-fold blowup
 win.TV.save("resume", {});
 const bulk = {};

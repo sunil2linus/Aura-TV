@@ -166,6 +166,11 @@ eq("safety: rejects undated Aura Scrapers hit on Hindi King 2026", X.matchesTitl
 eq("safety: allows legitimate Hindi King 2026 release", X.matchesTitle(st("Torrentio", "King.2026.1080p.Hindi.WEB-DL.x264.mkv"), "movie", kingInfo), true);
 eq("safety: allows Vin Diesel xXx movie", X.matchesTitle(st("Torrentio", "xXx.2002.1080p.BluRay.x264"), "movie", { title: "xXx", origTitle: "xXx", year: 2002, lang: "en" }), true);
 
+eq("reject wrong undated filename", X.matchesTitle(st("Torrentio", "The.King.Hindi.mkv"), "movie", kingInfo), false);
+for (const [title, year, file] of [["Amélie", 2001, "Amelie.2001.1080p.French.mkv"], ["1917", 2019, "1917.2019.1080p.mkv"], ["2012", 2009, "2012.2009.1080p.mkv"]]) {
+    eq("movie filename " + title, X.matchesTitle(st("Torrentio", file), "movie", {title,year}), true);
+}
+
 // smart step-down ladder: big 4K -> lighter 4K (<=65% size) -> 1080p -> 720p
 var stepList = [
     { link: "u1", s: { name: "Torrentio\n4K", title: "Film.2024.2160p.REMUX.55 GB" } },

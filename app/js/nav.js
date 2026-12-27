@@ -109,6 +109,7 @@
        advance: growing, shrinking and sliding are then only moved by the graphics chip, nothing is
        drawn again. They go back into their row once the remote has been still for a moment. */
     TV.keyAt = 0;
+    TV.shelfBusyUntil = 0;
     TV.calm = function (fn, ms) {
         var h = { t: 0, dead: false };
         ms = ms || 300;
@@ -161,7 +162,8 @@
         artWait = false;
         if (!artQ.length) return;
         // Even during a hold, allow decoded covers to paint promptly, prioritizing the selected row.
-        var moving = TV.waveMoving || TV.touchMoving || Date.now() - TV.keyAt < 320;
+        var now = Date.now();
+        var moving = TV.waveMoving || TV.touchMoving || now < TV.shelfBusyUntil || now - TV.keyAt < 320;
         var budget = moving ? 3 : 10, t0 = Date.now(), n = 0;
         while (artQ.length && n < budget && Date.now() - t0 < (moving ? 2.5 : 6)) {
             var k = -1;
@@ -215,7 +217,7 @@
                 else { y._lift = 0; y.classList.remove("is-lift"); }
             }
             lifted = keep;
-        }, 700);
+        }, Math.max(700, TV.shelfBusyUntil - TV.keyAt + 30));
     };
 
     /* ---------- OK held ---------- */

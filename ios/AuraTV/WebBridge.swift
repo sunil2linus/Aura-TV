@@ -136,6 +136,10 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 adjustTone: function () { return false; },
                 supportsExoSdr: function () { return false; },
                 open: function (url) { post("open", [String(url || "")]); },
+                openSession: function (url, session) {
+                    S.duration = S.position = 0;
+                    post("open", [String(url || ""), session]);
+                },
                 prepare: function () { post("prepare", []); },
                 play: function () { post("play", []); },
                 pause: function () { post("pause", []); },
@@ -218,11 +222,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         handleOp(op, args: args)
     }
 
+    private var playbackSession = 0
+
     private func handleOp(_ op: String, args: [Any]) {
         switch op {
         // Player
         case "open":
-            if let u = args.first as? String { player?.setPendingURL(u) }
+            if let u = args.first as? String {
+                player?.setPendingURL(u)
+                playbackSession = args.count > 1 ? ((args[1] as? NSNumber)?.intValue ?? 0) : 0
+            }
         case "prepare": player?.prepare()
         case "play": player?.play()
         case "pause": player?.pause()
@@ -445,7 +454,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     // MARK: - Outbound JS Calls
 
     func emitEvent(name: String, arg: String?) {
-        let js = "window.__aplEvent&&__aplEvent(\(VodTrace.jsonString([name]).dropFirst().dropLast())\(arg != nil ? "," + arg! : ""))"
+        let payload = arg ?? "null"
+        let js = "window.__aplEvent&&__aplEvent(\(VodTrace.jsonString([name]).dropFirst().dropLast()),\(payload),\(playbackSession))"
         eval(js)
     }
 

@@ -770,7 +770,7 @@ final class Scraper {
         return hits;
     }
 
-    private static final Pattern YEAR_PATTERN = Pattern.compile("(?:^|[^0-9])(19\\d{2}|20\\d{2})(?:$|[^0-9])");
+    private static final Pattern YEAR_PATTERN = Pattern.compile("(?:^|[^0-9])(19\\d{2}|20\\d{2})(?=$|[^0-9])");
     private static final Pattern RELEASE_CUT_PATTERN = Pattern.compile(
             "(?i)(?:^|[\\s._(\\[\\-]+)(?:19\\d{2}|20\\d{2}|2160p|1080p|720p|480p|576p|4k|uhd|web[-_. ]?(?:dl|rip)|blu[-_. ]?ray|bdrip|brrip|hdrip|dvdrip|hdts|hdcam|camrip|telesync|remux|x264|x265|h\\.?264|h\\.?265|hevc|av1)(?:$|[\\s._)\\]\\-])");
     private static final Pattern LEADING_BRACKET_TAG = Pattern.compile("^\\s*(?:\\[[^\\]]+\\]|\\([^)]+\\))\\s*");
@@ -783,6 +783,8 @@ final class Scraper {
     static boolean isAcceptableMovieHit(String name, String expectedTitle, int expectedYear) {
         if (name == null || name.isEmpty()) return false;
         if (SE_PATTERN.matcher(name).find() || SEASON_ONLY_PATTERN.matcher(name).find()) return false;
+        name = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKD).replaceAll("\\p{M}+", "");
+        if (expectedTitle != null) expectedTitle = java.text.Normalizer.normalize(expectedTitle, java.text.Normalizer.Form.NFKD).replaceAll("\\p{M}+", "");
         String[] rawTokens = expectedTitle == null ? new String[0]
                 : expectedTitle.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
         List<String> exactTokens = new ArrayList<>();
@@ -790,8 +792,11 @@ final class Scraper {
             if (!tok.isEmpty()) exactTokens.add(tok);
         }
         boolean isSingleWord = exactTokens.size() == 1;
+        String stripped = LEADING_BRACKET_TAG.matcher(name).replaceFirst("").replaceFirst("(?i)\\.(mkv|mp4|avi|m4v|mov|webm|ts)$", "");
+        int offset = !exactTokens.isEmpty() && exactTokens.get(0).matches("\\d{4}") && stripped.startsWith(exactTokens.get(0)) ? 4 : 0;
+        String metadata = stripped.substring(offset);
         if (expectedYear > 0) {
-            Matcher ym = YEAR_PATTERN.matcher(name);
+            Matcher ym = YEAR_PATTERN.matcher(metadata);
             boolean sawYear = false, matchedYear = false, exactYear = false;
             while (ym.find()) {
                 int y = Integer.parseInt(ym.group(1));
@@ -813,9 +818,8 @@ final class Scraper {
         // For short 1-2 word movie titles, require the release title prefix (before year/quality tag)
         // to match the exact title words rather than matching a substring inside a different film's title.
         if (exactTokens.size() <= 2) {
-            String stripped = LEADING_BRACKET_TAG.matcher(name).replaceFirst("");
-            Matcher cut = RELEASE_CUT_PATTERN.matcher(stripped);
-            String prefix = cut.find() ? stripped.substring(0, cut.start()) : stripped;
+            Matcher cut = RELEASE_CUT_PATTERN.matcher(metadata);
+            String prefix = cut.find() ? stripped.substring(0, offset + cut.start()) : stripped;
             String[] pRaw = prefix.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
             java.util.Set<String> expSet = new java.util.HashSet<>(exactTokens);
             List<String> relTokens = new ArrayList<>();

@@ -1320,9 +1320,12 @@ final class Player {
     };
     private int pendingSeek = 0;
 
+    // Bound on the UI thread after detaching the previous media. Capture before posting to WebView.
+    private volatile int playbackSession;
     private void event(String name, String arg) {
         if (web == null) return;
-        final String js = "window.__aplEvent&&__aplEvent('" + name + "'" + (arg != null ? "," + arg : "") + ")";
+        final int source = playbackSession;
+        final String js = "window.__aplEvent&&__aplEvent('" + name + "'," + (arg != null ? arg : "null") + "," + source + ")";
         // the page of that moment: it may have been replaced in between (MainActivity.pageGone)
         ui.post(() -> { WebView w = web; if (w != null) w.evaluateJavascript(js, null); });
     }
@@ -1485,6 +1488,10 @@ final class Player {
     }
 
     void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings) {
+        open(u, requestSdr, uhd, gamut, wcgWin, settings, 0);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session) {
         final int normGamut = requestSdr && (gamut == SdrWindow.GAMUT_DISPLAY_P3 || gamut == SdrWindow.GAMUT_BT2020)
                 ? gamut : SdrWindow.GAMUT_BT709;
         final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
@@ -1528,6 +1535,7 @@ final class Player {
             selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false));
             exo.stop();
             exo.clearMediaItems();
+            playbackSession = session;
             view.setVisibility(View.VISIBLE);
         });
     }

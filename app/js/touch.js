@@ -983,7 +983,12 @@
             sendOk();
             return;
         }
-        if (closest(target, ".osd__nextcard")) { sendOk(); return; }
+        // The card owns OK. Never translate a tap on another control into OK on the card.
+        if (osdEl.querySelector(".osd__nextcard.is-on")) {
+            if (closest(target, ".osd__nextcard.is-on")) sendOk();
+            else if (TV.osd.touchOutside) TV.osd.touchOutside();
+            return;
+        }
 
         var pvBtn = closest(target, ".pv__btn");
         if (pvBtn && osdEl.classList.contains("is-shown")) {
@@ -1034,11 +1039,6 @@
                 else if (TV.player.seekTo) TV.player.seekTo(sec);
                 return;
             }
-        }
-        // Next Episode card open: tapping anywhere on the picture outside the card dismisses it
-        if (osdEl.querySelector(".osd__nextcard.is-on")) {
-            if (TV.osd.touchOutside) TV.osd.touchOutside();
-            return;
         }
         // controls hidden: the tap only brings them up (the remote's INFO key would open Stream Info too)
         if (!osdEl.classList.contains("is-shown")) { if (TV.osd.touchShow) TV.osd.touchShow(); return; }

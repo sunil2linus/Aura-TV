@@ -1819,7 +1819,9 @@
         remastered: 1, hd: 1, hq: 1, full: 1, movie: 1, esub: 1, esubs: 1, msubs: 1, hc: 1, v2: 1, eng: 1, english: 1
     };
     function latinTokens(s) {
-        return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+        s = String(s || "").toLowerCase();
+        if (s.normalize) s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+        return s.replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
     }
     function shortMovieTitleMatches(x, info) {
         var exp = latinTokens(info && info.title);
@@ -1828,9 +1830,11 @@
         var raw = String((x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || (x.s && (x.s.title || x.s.description)) || "").split(/\r?\n/)[0].trim();
         if (!raw) return true;
         var stripped = raw.replace(/^\s*(?:\[[^\]]+\]|\([^)]+\))\s*/, "");
-        var cut = RELEASE_CUT_RE.exec(stripped);
-        if (!cut || cut.index <= 0) return true;
-        var prefix = stripped.slice(0, cut.index);
+        // In "1917.2019" the first number is the title. An undated filename still has a title.
+        var offset = /^\d{4}\b/.test(stripped) && (stripped.slice(0, 4) === exp[0] || stripped.slice(0, 4) === orig[0]) ? 4 : 0;
+        var cut = RELEASE_CUT_RE.exec(stripped.slice(offset));
+        if (!cut && !/\.(?:mkv|mp4|avi|m4v|mov|webm|ts)$/i.test(stripped) && !(x.s.behaviorHints && x.s.behaviorHints.filename)) return true;
+        var prefix = cut ? stripped.slice(0, offset + cut.index) : stripped.replace(/\.(?:mkv|mp4|avi|m4v|mov|webm|ts)$/i, "");
         var rawToks = latinTokens(prefix);
         if (!rawToks.length) return true;
         function matchesTarget(target) {

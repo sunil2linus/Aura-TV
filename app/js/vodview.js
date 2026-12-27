@@ -373,6 +373,10 @@
                 // Paint cached text immediately, but defer cold metadata until the gesture settles.
                 if (TV.touchMoving) { box._afterSwipe = runMeta; return; }
                 if (TV.waveCruising) { box._mTimer = setTimeout(runMeta, 120); return; }
+                if (box === info && Date.now() < TV.shelfBusyUntil) {
+                    box._mTimer = setTimeout(runMeta, TV.shelfBusyUntil - Date.now() + 20);
+                    return;
+                }
                 if (box === info) warmNeighbors(it, still);
                 var tid = (it._ref && it._ref.id) || it.tmdb || 0;
                 if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
@@ -398,7 +402,7 @@
                         if (m) {
                             lastM = m;
                             if (m.tmdbId && !it.tmdb) {
-                                it.tmdb = m.tmdbId;
+                                it.tmdb = it._lookupTmdb = m.tmdbId;
                                 if (TV.stremio && TV.stremio.rememberTmdb) {
                                     TV.stremio.rememberTmdb(it.kind === "series" ? "series" : "movie", m.tmdbId, m.title || it.title || it.name || "", m.year || it.year || 0, m.original || "", m.olang || m.lang || "");
                                 }
@@ -808,11 +812,20 @@
             return i >= z - 1 && i <= z + (TV.SMALL ? 1 : 2);
         }
         var artRowTimer = null, preloadTimer = null, glide = null, landingTimer = null;
+        // TV.shelfBusyUntil also keeps the artwork queue on its smaller per-frame budget.
+        function prepareShelves() {
+            if (cfg.id !== "home" || isMobile() || TV.SMALL || document.body.classList.contains("reduce-motion")) return;
+            var z = Math.max(0, zone);
+            strips.forEach(function (s, i) {
+                s.root.classList.toggle("is-near", i >= z - 1 && i <= z + 2);
+            });
+        }
         function preloadNext() {
             preloadTimer = null;
             if (!visible || document.hidden) return;
             if (TV.isWifi && !TV.isWifi()) return;
             var pause = TV.wakeDelay && TV.wakeDelay();
+            if (Date.now() < TV.shelfBusyUntil) { preloadTimer = setTimeout(preloadNext, TV.shelfBusyUntil - Date.now() + 20); return; }
             if (pause || glide) { preloadTimer = setTimeout(preloadNext, pause || 500); return; }
             var covered = grid || (TV.detail && TV.detail.isOpen && TV.detail.isOpen());
             if (!covered && TV.artGate.stats().waiting < 30) {
@@ -830,6 +843,7 @@
         }
         function artRows() {
             if (!visible || document.hidden) return;
+            prepareShelves();
             strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
             if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 150);
         }
@@ -937,6 +951,8 @@
             var tNow = global.performance.now();
             glide = { dir: dir, y: y, anchor: anchor, target: target, time: tNow, start: tNow, tap: !!firstStep };
             if (firstStep) {
+                // Keep cold lookups and distant artwork off the first trip through each shelf.
+                if (!TV.SMALL && cfg.id === "home") TV.shelfBusyUntil = Date.now() + 760;
                 // Reserve exactly one row for a tap. Don't focus it or start
                 // synopsis work while the same motion can carry on past it.
                 zone = first;
@@ -1469,6 +1485,9 @@
             i = TV.clamp(i, 0, g.cards.length - 1);
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
+            var now = Date.now();
+            g.el.classList.toggle("is-level", !!g.lastFocus && now - g.lastFocus < 420);
+            g.lastFocus = now;
             if (!g.inPills) { TV.card.glow(g.cards[i]); g.cards[i].classList.add("is-focused"); }
             if (!g.step && g.cards.length > g.first + cols) {
                 g.step = g.cards[g.first + cols].offsetTop - g.cards[g.first].offsetTop;

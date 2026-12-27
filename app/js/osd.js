@@ -1888,6 +1888,10 @@
     // position() also returns startup zero and optimistic seek targets. Only a
     // playback tick from this open may activate a segment, even with cached marks.
     function waitForSkipPosition(sec) {
+        if (open && mode === "vod" && nextEl && nextEl.classList.contains("is-on")) {
+            dismissNext();
+            nextShown = false;
+        }
         skipPosition = null;
         skipTargetMs = Math.floor((sec || 0) * 1000);
         hideSkipPill();
@@ -2601,9 +2605,10 @@
         cb(target.ep);
     }
     function checkNextCard() {
-        if (!vod || !vod.next || nextShown || scrub || pipActive || skipPosition === null || TV.player.state() !== "PLAYING") return;
+        if (!vod || !vod.next || nextShown || scrub || swipeSeek || touchSeek || pop || pipActive ||
+                skipPosition === null || TV.player.state() !== "PLAYING") return;
         var dur = TV.player.duration(), pos = skipPosition;
-        if (!dur || dur < 300 || pos < 60 || dur - pos > 40) return;
+        if (!dur || dur < 300 || pos > dur || dur - pos > 40) return;
         nextShown = true;
         nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + esc(TV.cssUrl ? TV.cssUrl(vod.art) : String(vod.art).replace(/['"\\()]/g, "")) + "')\"" : "") + "></div>" +
             "<div class='osd__nexttxt'><small>" + esc(T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
@@ -2616,8 +2621,18 @@
             var count = nextEl.querySelector(".osd__nextbtn i");
             count.textContent = T("in {n} s", { n: nextLeft });
             clearInterval(nextTimer);
+            var owner = vod;
             nextTimer = setInterval(function () {
-                if (--nextLeft <= 0) { clearInterval(nextTimer); goEpisode(vod.next); return; }
+                if (!open || vod !== owner || zone !== "next" || !TV.pref("autoNext")) {
+                    clearInterval(nextTimer); nextTimer = null;
+                    return;
+                }
+                if (scrub || swipeSeek || touchSeek || pop || pipActive || TV.player.state() !== "PLAYING") return;
+                var duration = TV.player.duration();
+                if (!duration || skipPosition === null || skipPosition > duration || duration - skipPosition > 40) {
+                    dismissNext(); nextShown = false; return;
+                }
+                if (--nextLeft <= 0) { clearInterval(nextTimer); goEpisode(owner.next); return; }
                 count.textContent = T("in {n} s", { n: nextLeft });
             }, 1000);
         }

@@ -30,9 +30,15 @@
     var listener = {}, state = "NONE", focusSuppressed = false, onPrepared = null, onPrepareFail = null, seekCbs = {}, seekId = 0;
     function call(name, a, b) { var f = listener && listener[name]; if (f) { try { f(a, b); } catch (e) { if (global.TV && TV.log) TV.log("player event " + name + ": " + e.message); } } }
 
-    global.__aplEvent = function (name, a) {
+    // The listener is replaced on each open. Reject queued events from the previous decoder.
+    var session = 0, prepared = false;
+    global.__aplEvent = function (name, a, source) {
+        if (source != null && source !== session) return;
+        if (!prepared && (name === "time" || name === "ended")) return;
         switch (name) {
             case "prepared":
+                if (!onPrepared || state === "NONE") return;
+                prepared = true;
                 if (state !== "PLAYING" && state !== "PAUSED") state = "READY";
                 if (onPrepared) { var ok = onPrepared; onPrepared = onPrepareFail = null; ok(); }
                 break;
@@ -79,14 +85,17 @@
             focusSuppressed = false; state = "IDLE"; onPrepared = onPrepareFail = null;
             // Re-evaluate when switching between a single stream and Multiview.
             if (global.TV && TV.pip && TV.pip.sync) TV.pip.sync();
-            B.open(String(url));
+            prepared = false;
+            session++;
+            if ("openSession" in B && B.openSession) B.openSession(String(url), session);
+            else B.open(String(url));
         },
         setListener: function (l) { listener = l || {}; },
         prepareAsync: function (ok, fail) { onPrepared = ok || function () {}; onPrepareFail = fail || null; B.prepare(); },
         play: function () { state = "PLAYING"; B.play(); },
         pause: function () { state = "PAUSED"; B.pause(); },
         stop: function () { state = "IDLE"; B.stop(); },
-        close: function () { state = "NONE"; listener = {}; onPrepared = onPrepareFail = null; B.close(); },
+        close: function () { session++; prepared = false; state = "NONE"; listener = {}; onPrepared = onPrepareFail = null; B.close(); },
         getState: function () { return focusSuppressed && state === "PLAYING" ? "PAUSED" : state; },
         getDuration: function () { return B.duration(); },
         seekTo: function (ms, ok, fail) {

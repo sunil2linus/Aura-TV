@@ -36,7 +36,7 @@ enum TorrentScraper {
     private static let tsExtRe = try! NSRegularExpression(pattern: "(?i)\\.(m2)?ts(?=\\s|$)")
     private static let seRe = try! NSRegularExpression(pattern: "(?i)(?<![A-Za-z0-9])(?:S(\\d{1,2})E(\\d{1,3})(?:-?E(\\d{1,3}))?|(\\d{1,2})x(\\d{1,3}))(?![A-Za-z0-9])")
     private static let seasonOnlyRe = try! NSRegularExpression(pattern: "(?i)(?<![A-Za-z0-9])(?:S(\\d{1,2})(?!E?\\d)|Season[ ._-]*(\\d{1,2}))(?![A-Za-z0-9])")
-    private static let yearRe = try! NSRegularExpression(pattern: "(?:^|[^0-9])(19\\d{2}|20\\d{2})(?:$|[^0-9])")
+    private static let yearRe = try! NSRegularExpression(pattern: "(?:^|[^0-9])(19\\d{2}|20\\d{2})(?=$|[^0-9])")
     private static let idxSeedsRe = try! NSRegularExpression(pattern: "(?:\u{1F464}|\u{1F465})\\s*(\\d+)")
     private static let idxSizeRe = try! NSRegularExpression(pattern: "(?i)(?:\u{1F4BE}|\u{1F4E6})\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B")
     private static let idxSourceRe = try! NSRegularExpression(pattern: "(?:\u{2699}\u{FE0F}?|\u{1F517})\\s*([^\\n]+)")
@@ -823,15 +823,21 @@ enum TorrentScraper {
 
     private static func isAcceptableMovieHit(_ name: String, expectedTitle: String, expectedYear: Int) -> Bool {
         guard !name.isEmpty, !matches(seRe, name), !matches(seasonOnlyRe, name) else { return false }
-        let exactTokens = expectedTitle.lowercased()
+        let name = name.folding(options: .diacriticInsensitive, locale: nil)
+        let exactTokens = expectedTitle.folding(options: .diacriticInsensitive, locale: nil).lowercased()
             .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
             .split(separator: " ").map(String.init).filter { !$0.isEmpty }
         let isSingleWord = exactTokens.count == 1
+        let stripped = leadingBracketTagRe.stringByReplacingMatches(in: name, range: NSRange(location: 0, length: name.utf16.count), withTemplate: "")
+            .replacingOccurrences(of: "(?i)\\.(mkv|mp4|avi|m4v|mov|webm|ts)$", with: "", options: .regularExpression)
+        let first = exactTokens.first ?? ""
+        let offset = first.count == 4 && Int(first) != nil && stripped.hasPrefix(first) ? 4 : 0
+        let metadata = String(stripped.dropFirst(offset))
         if expectedYear > 0 {
-            let ym = yearRe.matches(in: name, range: NSRange(location: 0, length: name.utf16.count))
+            let ym = yearRe.matches(in: metadata, range: NSRange(location: 0, length: metadata.utf16.count))
             var saw = false, matched = false, exact = false
             for m in ym {
-                if let r = Range(m.range(at: 1), in: name), let y = Int(name[r]), y >= 1920 && y <= 2035 {
+                if let r = Range(m.range(at: 1), in: metadata), let y = Int(metadata[r]), y >= 1920 && y <= 2035 {
                     saw = true
                     if y == expectedYear { exact = true; matched = true; break }
                     if abs(y - expectedYear) <= 1 { matched = true }
@@ -845,11 +851,10 @@ enum TorrentScraper {
         }
         guard !exactTokens.isEmpty else { return true }
         if exactTokens.count <= 2 {
-            let stripped = leadingBracketTagRe.stringByReplacingMatches(in: name, range: NSRange(location: 0, length: name.utf16.count), withTemplate: "")
             let prefix: String
-            if let cut = releaseCutRe.firstMatch(in: stripped, range: NSRange(location: 0, length: stripped.utf16.count)),
-               let r = Range(cut.range, in: stripped) {
-                prefix = String(stripped[..<r.lowerBound])
+            if let cut = releaseCutRe.firstMatch(in: metadata, range: NSRange(location: 0, length: metadata.utf16.count)),
+               let r = Range(cut.range, in: metadata) {
+                prefix = String(stripped.prefix(offset)) + String(metadata[..<r.lowerBound])
             } else {
                 prefix = stripped
             }

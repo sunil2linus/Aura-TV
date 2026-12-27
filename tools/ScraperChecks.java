@@ -22,6 +22,10 @@ public final class ScraperChecks {
             if ((boolean)enough.invoke(null, hits) != (i >= 5)) throw new AssertionError("candidate " + i);
         }
         if (hits.size() != 6) throw new AssertionError("duplicate");
+        if (!Scraper.isAcceptableMovieHit("1917.2019.1080p.mkv", "1917", 2019)) throw new AssertionError("1917");
+        if (!Scraper.isAcceptableMovieHit("2012.2009.1080p.mkv", "2012", 2009)) throw new AssertionError("2012");
+        if (Scraper.isAcceptableMovieHit("2012.2015.1080p.mkv", "2012", 2009)) throw new AssertionError("wrong release year");
+        if (!Scraper.isAcceptableMovieHit("Amelie.2001.1080p.French.mkv", "Amélie", 2001)) throw new AssertionError("accent");
         // Short-title movie boundary & exact-year checks (e.g. Hindi "King" 2026, Telugu "Alcohol" 2026)
         if (Scraper.isAcceptableMovieHit("The.King.of.Kings.2025.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king of kings");
         if (Scraper.isAcceptableMovieHit("King.Ivory.2026.1080p.WEB-DL.x264", "King", 2026)) throw new AssertionError("king ivory");

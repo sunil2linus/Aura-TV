@@ -299,6 +299,8 @@
         this.customLeft = opts.left !== undefined;
         this.width = opts.width || 1920;
         if (opts.title) this.root.appendChild(el("div", "row__title", esc(opts.title) + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
+        // Match the reserved offscreen height to the real TV header and clip, including wide rows.
+        if (opts.preloadAll) this.root.style.setProperty("--shelf-height", ((opts.title ? 54 : 0) + (opts.height || 300)) + "px");
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
         this.strip = el("div", "row__strip");
@@ -391,6 +393,7 @@
         on = !!on;
         if (this._cruising === on) return;
         this._cruising = on;
+        if (on) this.root.classList.add("is-level");
         TV.waveMoving = on;
         TV.waveCruising = on;
         if (this.root && this.root.classList) this.root.classList.toggle("is-cruising", on);
@@ -429,7 +432,8 @@
         var w = this.step(), x = i * w;
         if (this.cards[this.index] && this.cards[this.index] !== c) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
-        for (var li = i - 2; li <= i + 2; li++) if (this.cards[li]) TV.lift(this.cards[li]);
+        // One generation keeps the whole focus neighborhood warm through the transition.
+        TV.lift(this.cards[i - 2], this.cards[i - 1], c, this.cards[i + 1], this.cards[i + 2]);
         if (this.active) { glow(c); c.classList.add("is-focused"); }
         this.scroll = this.desiredScroll(i);
         this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
@@ -523,7 +527,7 @@
         on = !!on;
         if (!on && !this.active) return;
         this.active = on;
-        if (!on) { this.stopGlide(); this.clearWave(); }
+        if (!on) { this.stopGlide(); this.clearWave(); this._tapAt = 0; }
         if (this.root && this.root.classList) this.root.classList.toggle("is-active", on);
         var c = this.cards[this.index];
         if (c) c.classList.toggle("is-focused", on);
@@ -538,6 +542,8 @@
                 if ((this._tapQueue > 0 && d < 0) || (this._tapQueue < 0 && d > 0)) this._tapQueue = 0;
                 var target = this.index + this._tapQueue + d;
                 if (target < 0 || target >= this.items.length) return false;
+                // Keep the last step flat too. Clearing this on keyup would restart the lean.
+                this.root.classList.add("is-level");
                 this._tapQueue += d;
                 this._tapAt = now;
                 this._scheduleCruise();
@@ -546,6 +552,7 @@
         }
         var i = this.index + d;
         if (i < 0 || i >= this.items.length) return false;
+        this.root.classList.remove("is-level");
         this._tapAt = now;
         this._lastStepAt = now;
         this.focus(i);
