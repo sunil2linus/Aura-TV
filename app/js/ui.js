@@ -89,6 +89,7 @@
     function clearBgSlot(el) {
         if (!el) return;
         el.classList.remove("is-on");
+        el.classList.remove("is-fading");
         el.style.backgroundImage = "";
     }
     TV.bg = function (url, mode) {
@@ -118,12 +119,18 @@
                         if (TV.mark) TV.mark("bg");
                         a.classList.toggle("is-poster-bg", bgPoster);
                         a.style.backgroundImage = TV.cssUrl(url);
-                        a.classList.add("is-on"); o.classList.remove("is-on");
+                        a.classList.remove("is-fading");
+                        a.classList.add("is-on");
+                        if (o && o.classList.contains("is-on")) o.classList.add("is-fading");
+                        if (o) o.classList.remove("is-on");
                         TV.ambientTint(im, url);
                         bgFlip = !bgFlip;
                         clearTimeout(bgClearTimer);
                         bgClearTimer = setTimeout(function () {
-                            if (o && !o.classList.contains("is-on")) o.style.backgroundImage = "";
+                            if (o && !o.classList.contains("is-on")) {
+                                o.classList.remove("is-fading");
+                                o.style.backgroundImage = "";
+                            }
                         }, 750);
                     }, 380);
                 };

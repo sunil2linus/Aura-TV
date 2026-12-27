@@ -2463,13 +2463,17 @@ body:not(.is-light) .detail__scrim::after {
     0%   { transform: scale(1.00) translate3d(0, 0, 0); }
     100% { transform: scale(1.055) translate3d(-1.1%, -0.7%, 0); }
 }
-body:not(.is-light):not(.reduce-motion) #bg .bg__img:not(.is-poster-bg) {
+body:not(.is-light):not(.reduce-motion) #bg .bg__img.is-on:not(.is-poster-bg),
+body:not(.is-light):not(.reduce-motion) #bg .bg__img.is-fading:not(.is-poster-bg) {
     animation: kenBurns 26s ease-in-out infinite alternate;
     will-change: transform;
 }
-body.is-scrolled #bg .bg__img,
-body.is-touch-moving #bg .bg__img,
-body.is-fullscreen #bg .bg__img {
+body.is-scrolled #bg .bg__img.is-on,
+body.is-scrolled #bg .bg__img.is-fading,
+body.is-touch-moving #bg .bg__img.is-on,
+body.is-touch-moving #bg .bg__img.is-fading,
+body.is-fullscreen #bg .bg__img.is-on,
+body.is-fullscreen #bg .bg__img.is-fading {
     animation-play-state: paused !important;
 }
 body.is-light #bg .bg__img, .reduce-motion #bg .bg__img {

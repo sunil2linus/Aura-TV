@@ -41,8 +41,10 @@ async function run(dev) {
             if (tab && !hadFocus) tab.classList.remove('is-focused');
 
             const bgImg = document.querySelector('#bg .bg__img.is-on');
-            if (bgImg) bgImg.classList.remove('is-on');
+            if (bgImg) { bgImg.classList.remove('is-on'); bgImg.classList.add('is-fading'); }
             const fadeAnim = bgImg ? getComputedStyle(bgImg).animationName : '';
+            if (bgImg) bgImg.classList.remove('is-fading');
+            const idleAnim = bgImg ? getComputedStyle(bgImg).animationName : '';
             if (bgImg) bgImg.classList.add('is-on');
 
             const hero = document.querySelector('.hero');
@@ -55,10 +57,11 @@ async function run(dev) {
                 waitAnim = getComputedStyle(probe).animationName;
                 hero.removeChild(probe);
             }
-            return { tabBg, fadeAnim, waitAnim };
+            return { tabBg, fadeAnim, idleAnim, waitAnim };
         });
         assert.notEqual(v144Checks.tabBg, 'rgba(255, 255, 255, 0.16)', 'focused current tab keeps opaque focus background');
         assert.equal(v144Checks.fadeAnim, 'kenBurns', 'outgoing hero backdrop keeps kenBurns while fading');
+        assert.equal(v144Checks.idleAnim, 'none', 'cleared/hidden background slot stops kenBurns animation');
         assert.equal(v144Checks.waitAnim, 'none', 'waiting hero title does not flash before logo arrives');
 
         // Open Detail page and verify depth-zoom entrance
