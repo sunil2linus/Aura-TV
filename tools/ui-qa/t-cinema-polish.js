@@ -29,6 +29,38 @@ async function run(dev) {
         assert.equal(rich.bgAnim, 'kenBurns', 'Light Mode OFF runs subtle Ken Burns on active hero backdrop');
         assert.match(rich.blur, /blur\(/, 'Light Mode OFF enables frosted backdrop-filter on panels');
 
+        // Verify v144 UI fixes in Light Mode OFF:
+        // 1. Focused current tab keeps bright focus background (not translucent glass)
+        // 2. Outgoing fading backdrop keeps kenBurns animation instead of snapping back
+        // 3. Hero title with .is-waiting does NOT animate opacity 0->1 under .is-hero-enter
+        const v144Checks = await page.evaluate(() => {
+            const tab = document.querySelector('.tab.is-current');
+            const hadFocus = tab && tab.classList.contains('is-focused');
+            if (tab) tab.classList.add('is-focused');
+            const tabBg = tab ? getComputedStyle(tab).backgroundColor : '';
+            if (tab && !hadFocus) tab.classList.remove('is-focused');
+
+            const bgImg = document.querySelector('#bg .bg__img.is-on');
+            if (bgImg) bgImg.classList.remove('is-on');
+            const fadeAnim = bgImg ? getComputedStyle(bgImg).animationName : '';
+            if (bgImg) bgImg.classList.add('is-on');
+
+            const hero = document.querySelector('.hero');
+            let waitAnim = 'none';
+            if (hero) {
+                const probe = document.createElement('div');
+                probe.className = 'hero__title is-waiting';
+                hero.classList.add('is-hero-enter');
+                hero.appendChild(probe);
+                waitAnim = getComputedStyle(probe).animationName;
+                hero.removeChild(probe);
+            }
+            return { tabBg, fadeAnim, waitAnim };
+        });
+        assert.notEqual(v144Checks.tabBg, 'rgba(255, 255, 255, 0.16)', 'focused current tab keeps opaque focus background');
+        assert.equal(v144Checks.fadeAnim, 'kenBurns', 'outgoing hero backdrop keeps kenBurns while fading');
+        assert.equal(v144Checks.waitAnim, 'none', 'waiting hero title does not flash before logo arrives');
+
         // Open Detail page and verify depth-zoom entrance
         await page.evaluate(() => {
             const it = window.qaRows[0].items[0];

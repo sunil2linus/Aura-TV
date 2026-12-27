@@ -160,7 +160,18 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 float hiBoost = 1.0 + contrast * 0.24 * headroom * smoothstep(0.42, 0.92, y);
                 // Gentle filmic S-curve micro-contrast in midtones.
                 float sCurve = 1.0 + contrast * 0.12 * (y - 0.32) * (1.0 - y);
-                float newY = clamp(y * blackTight * hiBoost * sCurve, 0.0, 1.0);
+                float rawY = y * blackTight * hiBoost * sCurve;
+                float peakRaw = 1.0 + contrast * 0.24 * headroom;
+                float newY = rawY;
+                // Smooth C1 shoulder roll-off above 0.72 so specular highlights pop without clipping 234..254 to flat white.
+                if (rawY > 0.72 && peakRaw > 1.0001) {
+                    float head = 0.28;
+                    float d = rawY - 0.72;
+                    float dMax = peakRaw - 0.72;
+                    float a = (head * dMax) / max(1e-4, dMax - head);
+                    newY = 0.72 + head * (d / (d + a)) * ((dMax + a) / dMax);
+                }
+                newY = clamp(newY, 0.0, 1.0);
                 lin = clamp(lin * (newY / y), 0.0, 1.0);
                 y = newY;
             }
@@ -184,7 +195,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 ? mat3( 0.822462,  0.033194,  0.017083,
                         0.177538,  0.966806,  0.072397,
                         0.000000,  0.000000,  0.910520) * lin
-                : (uMode == 1 || uMode == 3)
+                : (uMode == 1 || uMode == 2 || uMode == 3)
                     ? mat3( 0.627404,  0.069097,  0.016391,
                             0.329283,  0.919540,  0.088013,
                             0.043313,  0.011362,  0.895595) * lin

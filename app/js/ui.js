@@ -58,7 +58,11 @@
                     }
                     if (bw > 0) rgb = clampTint(br / bw, bg2 / bw, bb / bw);
                 }
-            } catch (e) {}
+            } catch (e) {
+                // Reset canvas after a cross-origin SecurityError so future untainted images can still be sampled.
+                tintCanvas = null;
+                tintCtx = null;
+            }
         }
         if (!rgb) rgb = hashTint(url);
         if (url) {

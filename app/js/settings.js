@@ -508,7 +508,7 @@
                     var v = TV.tone.read(field), text = "";
                     field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
                     playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
-                        run: function () { choose(field.label, field.key, field.options); } });
+                        run: function () { choose(field.label, field.key, field.options, null, v); } });
                 });
                 if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
                     var sdrPresetVal = TV.tone.read(TV.tone.sdrFields[0]);
@@ -517,7 +517,7 @@
                         var v = TV.tone.read(field), text = "";
                         field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
                         playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
-                            run: function () { choose(field.label, field.key, field.options); } });
+                            run: function () { choose(field.label, field.key, field.options, null, v); } });
                     });
                 }
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
@@ -1183,10 +1183,11 @@
         if (v === "off" || v === "none") return subs ? T("Off") : T("None");
         return TV.langs.name(v);
     }
-    function choose(title, key, list, after) {
+    function choose(title, key, list, after, current) {
+        var cur = current !== undefined ? current : TV.pref(key);
         TV.menu(title, list.map(function (o) {
             // opened on the value in use (the sound delay's list has 41 steps: "None" is in its middle)
-            return { label: o[1], check: TV.pref(key) === o[0], focus: TV.pref(key) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
+            return { label: o[1], check: cur === o[0], focus: cur === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
         }));
     }
     function versionPrefsPage() {
