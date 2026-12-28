@@ -198,7 +198,49 @@
         }
         /* Crossfade the synopsis cleanly whenever the selected title changes (never blanking while swiping). */
         var infoSig = "";
+        var pendingInfo = null, infoTimer = null, lastInfoMove = 0;
+        function cancelInfo() {
+            clearTimeout(infoTimer);
+            pendingInfo = null;
+        }
+        function commitInfo() {
+            var it = pendingInfo;
+            if (!it || !visible || glide || !info || info.style.display === "none") {
+                cancelInfo();
+                return;
+            }
+            // The second tap may be queued before the first cruise frame.
+            // A horizontal hold can also end without another focus event.
+            var strip = strips[zone];
+            if (strip && (strip._tapQueue || strip._holdDir)) {
+                infoTimer = setTimeout(commitInfo, 80);
+                return;
+            }
+            pendingInfo = null;
+            paintInfo(it);
+        }
         function showInfo(it) {
+            if (!info || !it || it === pendingInfo) return;
+            if (cfg.id !== "home" || isMobile() || document.body.classList.contains("is-touch") ||
+                    document.body.classList.contains("reduce-motion")) {
+                cancelInfo();
+                paintInfo(it);
+                return;
+            }
+            if (!pendingInfo && it === infoOf && infoSig === gridSig(it)) return;
+            cancelInfo();
+            // Invalidate old callbacks immediately, but leave the last painted slot visible.
+            clearTimeout(neighborTimer);
+            clearTimeout(info._mTimer);
+            stopPlotScroll(info);
+            infoOf = null;
+            if (!info._stage || info.style.display === "none") { paintInfo(it); return; }
+            var now = Date.now(), rapid = now - lastInfoMove < 320;
+            lastInfoMove = now;
+            pendingInfo = it;
+            infoTimer = setTimeout(commitInfo, rapid ? 280 : 240);
+        }
+        function paintInfo(it) {
             if (!info || !it || (it === infoOf && infoSig === gridSig(it))) return;
             infoOf = it; infoSig = gridSig(it);
             fillInfo(info, it, function () { return infoOf === it; });
@@ -562,7 +604,7 @@
                     if (glide || showsHero()) return;
                     var here = visible && strips[zone] === s && info;
                     // See All has no plot: the box goes until a title has the focus again
-                    if (it.seeAll || it.diag) { if (here) { infoOf = null; info.style.display = "none"; } return; }
+                    if (it.seeAll || it.diag) { if (here) { cancelInfo(); infoOf = null; info.style.display = "none"; } return; }
                     bgSoon(it.item || it);
                     if (visible && strips[zone] === s) {
                         if (here && TV.shell.focusOn() === "view") info.style.display = "";
@@ -886,9 +928,12 @@
                 page.style.transition = "transform " + duration + "ms " + (duration === 145 ? "ease-out" : "cubic-bezier(.25,.2,.4,1)");
                 landingTimer = setTimeout(endLanding, duration + 20);
             }
+            // A single tap already measured and applied its exact destination.
+            // Reuse it only for this release, before any later catalog change.
+            var tapAnchor = glide.tap && cfg.id === "home" ? glide.anchor : undefined;
             glide = null;
             lastKey = TV.keyAt = Date.now();
-            if (visible) paint();
+            if (visible) paint(undefined, tapAnchor);
             if (dirty) settle();
         }
         function glideFrame(now) {
@@ -956,6 +1001,7 @@
             if (firstStep && (y - anchor) * dir < 220) return false;
             var target = rowY(next);
             endLanding();
+            cancelInfo();
             if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; }
             if (zone >= 0 && strips[zone]) strips[zone].setActive(false);
             if (heroNav && zone === -1) heroNav.blur();
@@ -979,7 +1025,7 @@
             glide.frame = global.requestAnimationFrame(glideFrame);
             return true;
         }
-        function scrollTo() {
+        function scrollTo(tapAnchor) {
             artRowsSoon();
             var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
@@ -1018,17 +1064,18 @@
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
             /* TV uses content-visibility:auto on #v-home .row, so off-screen rows change height as they enter the
                viewport; always read the active row's live offsetTop on TV so lower rows never drift under .wfocus. */
+            if (tapAnchor !== undefined) return; // The transform set on keydown is still travelling.
             var topZ = isMobile() ? stripTops()[zone] : rowTop(strips[zone]);
             if (topZ === undefined) topZ = rowTop(strips[zone]);
             page.style.transform = "translate3d(0, " + Math.min(0, -(topZ - spotY())) + "px, 0)";
         }
-        function paint(active) {
+        function paint(active, tapAnchor) {
             if (!page) return;
             if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
             strips.forEach(function (s, i) { s.setActive(active && i === zone); });
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
-            scrollTo();
+            scrollTo(tapAnchor);
             if (glide) return;
             if (visible && showsHero()) heroBackground(featured[heroIndex]);
             else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
@@ -1897,6 +1944,7 @@
                 clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
                 clearTimeout(preloadTimer); preloadTimer = null;
                 finishGlide(); endLanding();
+                cancelInfo();
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
                 // Free Home's decoded w500 bitmaps while away (e.g. during 4K playback on 3 GB TV boxes).

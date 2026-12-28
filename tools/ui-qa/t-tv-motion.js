@@ -45,6 +45,12 @@ const L = require('./lib');
             __aplKey('keydown', key, true);
             await new Promise(done => setTimeout(done, 70));
             __aplKey('keyup', key, false);
+            {
+                if (!previous.classList.contains('is-cur')) throw Error('synopsis changed in the release handler');
+                const start = performance.now();
+                while (previous.classList.contains('is-cur') && performance.now()-start < 600)
+                    await new Promise(done => requestAnimationFrame(done));
+            }
             const current = info.querySelector('.is-cur');
             const duration = getComputedStyle(qa.home).transitionDuration;
             const opacity = el => Number(getComputedStyle(el).opacity);
@@ -64,6 +70,26 @@ const L = require('./lib');
         await page.waitForTimeout(360);
         assert.equal(await idx(), start + (direction === 'DOWN' ? 1 : -1), 'short press lands one row away');
     }
+    // A burst must keep the old slot until the last poster is selected.
+    const burst = await page.evaluate(async () => {
+        const box = document.querySelector('#v-home .wfocus');
+        const title = () => box.querySelector('.is-cur .wfocus__title').textContent;
+        const initial = title(), changes = [];
+        const observer = new MutationObserver(() => {
+            if (title() !== initial && changes.at(-1) !== title()) changes.push(title());
+        });
+        observer.observe(box, {subtree:true, childList:true, attributes:true, attributeFilter:['class']});
+        for (let i=0; i<4; i++) {
+            __aplKey('keydown', TV.KEY.RIGHT, false);
+            __aplKey('keyup', TV.KEY.RIGHT, false);
+            await new Promise(done => setTimeout(done, 70));
+        }
+        await new Promise(done => setTimeout(done, 1150));
+        observer.disconnect();
+        return {initial, changes, focused:qa.home.querySelector('.is-active .card.is-focused')._vodItem.title};
+    });
+    assert.notEqual(burst.initial, burst.focused);
+    assert.deepEqual(burst.changes, [burst.focused], 'only the final title is painted');
     async function hold(direction, duration) {
         return page.evaluate(async ({direction, duration}) => {
             const key = TV.KEY[direction], start = qa.idx();

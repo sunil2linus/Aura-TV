@@ -1521,6 +1521,7 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 /* ---------- 20. Phones & TV: true 2-layer synopsis crossfade & smooth scrolling ----------
    Two stacked synopsis slots (.wfocus__slot) let the old title fade out (1 -> 0) at the exact same time the new
    title fades in (0 -> 1) — never blanking the header during a swipe. Light Mode / reduced-motion swap instantly. */
+body:not(.is-mobile) #v-home > .wfocus { contain: layout paint; }
 .wfocus__stage { position: relative; width: 100%; height: 100%; }
 /* On entry from the hero or after a hold there is no visible slot to crossfade from. */
 body:not(.is-touch):not(.reduce-motion) .wfocus > .wfocus__stage { animation: fadeIn 280ms ease; }
