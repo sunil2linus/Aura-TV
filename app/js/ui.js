@@ -372,6 +372,7 @@
         this.onSelect = opts.onSelect || function () {};
         this.onLong = opts.onLong || null;
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
+        this.primeCursor = !!opts.primeCursor;
         this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
         this._holdDir = 0; this._cruiseTimer = null; this._tapQueue = 0; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
@@ -404,6 +405,7 @@
         for (var i = this.cards.length; i < Math.min(this.items.length, upTo); i++) {
             var c = this.make(this.items[i], i);
             c._idx = i;
+            if (this.primeCursor && i === this.index) c.classList.add("is-cursor");
             this.cards.push(c); this.strip.appendChild(c);
         }
     };
@@ -511,10 +513,12 @@
         i = TV.clamp(i, 0, this.cards.length - 1);
         var c = this.cards[i];
         var w = this.step(), x = i * w;
-        if (this.cards[this.index] && this.cards[this.index] !== c) this.cards[this.index].classList.remove("is-focused");
+        if (this.cards[this.index] && this.cards[this.index] !== c) this.cards[this.index].classList.remove("is-focused", "is-cursor");
         this.index = i;
-        // One generation keeps the whole focus neighborhood warm through the transition.
-        TV.lift(this.cards[i - 2], this.cards[i - 1], c, this.cards[i + 1], this.cards[i + 2]);
+        // TV Home retains one cursor per nearby shelf. Vertical navigation
+        // reuses it without a five-card promotion and timed layer teardown.
+        if (this.primeCursor) c.classList.add("is-cursor");
+        else TV.lift(this.cards[i - 2], this.cards[i - 1], c, this.cards[i + 1], this.cards[i + 2]);
         if (this.active) { glow(c); c.classList.add("is-focused"); }
         this.scroll = this.desiredScroll(i);
         this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
@@ -722,7 +726,7 @@
         var ni = -1;
         if (curId) for (var j = 0; j < items.length; j++) if (idOf(items[j]) === curId) { ni = j; break; }
         if (ni < 0) ni = Math.min(this.index, items.length - 1);
-        for (var q = 0; q < cards.length; q++) if (q !== ni) cards[q].classList.remove("is-focused");
+        for (var q = 0; q < cards.length; q++) if (q !== ni) cards[q].classList.remove("is-focused", "is-cursor");
         if (ni >= 0) { if (ni >= this.cards.length) this.grow(ni + 3); this.focus(ni, true); }
         else this.lazy();
     };

@@ -76,6 +76,18 @@ const experimental = process.argv.includes('--experimental');
         assert.ok(samples.every(s=>s.distance===1 && !s.reversal), 'one step per tap with no backtracking');
         assert.ok(samples.every(s=>s.stable), 'wide and poster offsets stay constant on first visit');
         assert.ok(samples.every(s=>s.prepared>0 && s.prepared<=(experimental ? 6 : 4)), 'bounded TV pre-render window');
+        await page.waitForTimeout(300);
+        const primed = await page.evaluate(() => {
+            const row = qa.rows[qa.index()]._strip;
+            row.focus(2);
+            return qa.rows.filter(r => r.classList.contains('is-near')).map(r => {
+                const s = r._strip, cursor = s.cards[s.index];
+                return r.querySelectorAll('.is-cursor').length === 1 &&
+                    cursor.classList.contains('is-cursor') && !r.querySelector('.is-lift') &&
+                    getComputedStyle(cursor).willChange === 'transform';
+            });
+        });
+        assert.ok(primed.length && primed.every(Boolean), 'one prepared cursor per nearby shelf after horizontal focus');
         assert.deepEqual(await page.evaluate(()=>qa.errors), []);
     } finally { await ctx.close(); }
 })().catch(e=>{ console.error('FAIL',e); process.exitCode=1; }).finally(L.close);

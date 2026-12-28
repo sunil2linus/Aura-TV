@@ -596,6 +596,7 @@
             var opts = {
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
                 preloadAll: true,
+                primeCursor: cfg.id === "home" && !TV.SMALL && !isMobile() && !document.body.classList.contains("is-touch"),
                 artGate: function () { var i = s ? strips.indexOf(s) : -1; return nearRow(i < 0 ? pos : i); },
                 make: function (it) {
                     var mk = (s && s._row) || row;
@@ -1034,7 +1035,8 @@
             glide = { dir: dir, y: y, anchor: anchor, target: target, time: tNow, start: tNow, tap: !!firstStep };
             if (firstStep) {
                 // Keep cold lookups and distant artwork off the first trip through each shelf.
-                if (!TV.SMALL && cfg.id === "home") TV.shelfBusyUntil = Date.now() + 760;
+                // Leave the last frames of the 756 ms slide clear of cold metadata and shelf preparation.
+                if (!TV.SMALL && cfg.id === "home") TV.shelfBusyUntil = Date.now() + 800;
                 // Reserve exactly one row for a tap. Don't focus it or start
                 // synopsis work while the same motion can carry on past it.
                 zone = first;
