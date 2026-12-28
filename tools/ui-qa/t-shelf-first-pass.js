@@ -65,6 +65,10 @@ const experimental = process.argv.includes('--experimental');
         console.log('First pass', JSON.stringify(samples));
         const reads = await page.evaluate(() => qa.rowReads);
         console.log('Row offset reads during key events', reads);
+        if (process.argv.includes('--optimized')) {
+            assert.equal(reads, 0);
+            assert.ok(samples.every(s => s.cards === 201));
+        }
         if (experimental) {
             assert.equal(reads, 0);
             assert.ok(samples.every(s => s.cards > 0 && s.cards <= 6*13));

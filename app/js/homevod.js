@@ -821,10 +821,17 @@
 
     // A genre on a Home without languages: one feed in every language, with enough votes to leave out the unknown titles
     var ANY_LANG = [{ code: "" }];
+    // Latest Hindi Movies combines several discovery feeds. Require a dated
+    // digital release even for the short, zero-vote feed. Ignore older caches
+    // populated using the primary (often theatrical) release alone.
+    function movieFeedKey(k, lang) { return lang === "hi" ? k + "_digital" : k; }
+    function digitalRelease(lang) {
+        return lang === "hi" ? "&with_release_type=4&release_date.lte=" + day() : "";
+    }
     function homeOut(code) {
         return (code === "en"
             ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5"
-            : "&primary_release_date.lte=" + day()) + "&with_runtime.gte=60";
+            : "&primary_release_date.lte=" + day() + digitalRelease(code)) + "&with_runtime.gte=60";
     }
     function withoutGenresParam(baseIds, selectedIds) {
         var sel = {};
@@ -997,7 +1004,7 @@
                         var c = langCfg.code;
                         if (kids && !TV.profiles.kidsDiscover("movies", c, [cat.id]).genres.length) return;   // no US rating to check
                         var votes = c === "" ? 20 : MOVIE_VOTES[c] !== undefined ? MOVIE_VOTES[c] : 2;
-                        var kGm = KP + "gm_" + cat.id + "_" + (c || "any");
+                        var kGm = movieFeedKey(KP + "gm_" + cat.id + "_" + (c || "any"), c);
                         gmFeeds.push(kGm);
                         FEEDS.push({
                             key: kGm, kind: "movies", lang: c, pages: c === "en" ? 2 : 3,
@@ -1070,7 +1077,7 @@
                 // One recipe for every language: the popular releases of the last 2 years first (widely available
                 // streaming hits, probed ahead of 0-vote listings), then the newest. English used to have only the
                 // newest feed, 3 pages: its row stopped at 60 titles (TMDB gives 20 a page) while Korean had 82.
-                var kTm = KP + "tm_" + code + "_" + gSig;
+                var kTm = movieFeedKey(KP + "tm_" + code + "_" + gSig, code);
                 mFeeds.push(kTm);
                 FEEDS.push({
                     key: kTm, kind: "movies", lang: code, pages: code === "id" ? 4 : 3,
@@ -1080,7 +1087,7 @@
                         };
                     })(code, mvWith, mvExclude)
                 });
-                var kLm = KP + "lm_" + code + "_" + gSig;
+                var kLm = movieFeedKey(KP + "lm_" + code + "_" + gSig, code);
                 mFeeds.push(kLm);
                 FEEDS.push({
                     key: kLm, kind: "movies", lang: code, pages: 4,
@@ -1092,18 +1099,18 @@
                     })(code, mvVotes, mvWith, mvExclude, genres.length > 0 || kids)
                 });
                 if (code !== "en") {
-                    var kLn = KP + "ln_" + code + "_" + gSig;
+                    var kLn = movieFeedKey(KP + "ln_" + code + "_" + gSig, code);
                     mFeeds.push(kLn);
                     FEEDS.push({
                         key: kLn, kind: "movies", lang: code, anyLength: true, pages: 1,
-                        q: (function (w, ex) {
+                        q: (function (c, w, ex) {
                             return function () {
-                                return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=0" + w + ex;
+                                return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + digitalRelease(c) + "&vote_count.gte=0" + w + ex;
                             };
-                        })(mvWith, mvExclude)
+                        })(code, mvWith, mvExclude)
                     });
                     if (mvVotes < 2) {
-                        var kLmp = KP + "lmp_" + code + "_" + gSig;
+                        var kLmp = movieFeedKey(KP + "lmp_" + code + "_" + gSig, code);
                         mFeeds.push(kLmp);
                         FEEDS.push({
                             key: kLmp, kind: "movies", lang: code, pages: 3,
@@ -1121,7 +1128,9 @@
                     lang: code,
                     feeds: mFeeds,
                     hero: true,
-                    iptv: !kids && !genres.length && !!CAT_RE[code],
+                    // itemsOf already matches playlist copies to discovered titles.
+                    // An unverified category merge would bypass the digital filter.
+                    iptv: code !== "hi" && !kids && !genres.length && !!CAT_RE[code],
                     byDate: true
                 });
             }

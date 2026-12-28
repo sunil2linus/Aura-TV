@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.148",
+ "version": "1.5.0.149",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Try the experimental TV Home engine in Settings under Display & Content. Switch it off to return to the original Home.",
+ "notes": "Optimized Home preserves classic motion with nearby artwork. Fast scrolling clears the hero backdrop. Latest Hindi Movies now checks for digital releases on TMDB.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -82,10 +82,10 @@
   "css/tv2.css"
  ],
  "hashes": {
-  "js/lang-fr.js": "210a174b5045422b926a48a920c7163f7a11330b3ff164a8b01e51373b3e22d0",
-  "js/lang-es.js": "d4a88d71017265306350a413617b3044d362b34d0f7fc3f82c32dbab25078d18",
-  "js/lang-pl.js": "98681a42ce3494f56b70c3b8889381f11f6fb175c6358c1adc838aed7134d485",
-  "js/lang-it.js": "fb013a424e643d9193298e796797675d1a95e3e2d5fc5f60a95f669578b0a285",
+  "js/lang-fr.js": "c99e3c3aceeb79b4022fe20b687ca7a672cce03c9dae259df8727124b6d887d8",
+  "js/lang-es.js": "4c124b0849ff7567ade933736e98b97ed554404957400b9d3236511248ff6148",
+  "js/lang-pl.js": "595f7a1f2948b515463818dd21e8fcc1add3163f7ff0fb346e7d7fbb65581965",
+  "js/lang-it.js": "e20d66a83dcad30672bcfec8249a0b41550c225e7e96036282729554dd0f99d0",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
   "js/core.js": "27c889a297cdf4b2e9f5a34597836c71058dc50d1c9bd24cec0fb2791a71ac0e",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
@@ -117,13 +117,13 @@
   "js/mdblist.js": "d2a78456b2b55c24af59576d80574cd780a3ea0cf7fdd98c4175c43530793787",
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
-  "js/home-engine.js": "cd4b91cd25a123e5f4aab4eb4d54d9d0d3c4c9aac2371c102437f2a2fe858933",
-  "js/vodview.js": "22da72f54ca9a4b21cdeae76dd83e21404116acaab85bd01979f10a390b5bb9c",
-  "js/homevod.js": "b1c7100e7fdc48947d1fef0ebd908fe34799766bb3189ecf5eec213982ec3e49",
+  "js/home-engine.js": "14c154fbb819f51194c50446f3b783d0f73d5e85628a87bc62ae29df43fef685",
+  "js/vodview.js": "6c4ec7bc0c9f0dcea0db8822d8bc17689f293e5beb749c9a06d6e7e015a96dc0",
+  "js/homevod.js": "2a1bc44fe1d59d6ddedf74f05aeb233e694007f65438793c962d454eb3f56ded",
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
-  "js/settings.js": "b2ebb0653445dd819bcfca0f1ebdebd00f8d31b83db7846c5363a29fc93ef341",
+  "js/settings.js": "d361be3a8ce57f12b84eefa8738104dcf86f2da1f3824c8db105389049258a38",
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

@@ -36,8 +36,8 @@
             root = TV.$("v-" + cfg.id);
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
-            if (cfg.id === "home" && TV.pref("experimentalHome") === true && !isMobile() && !document.body.classList.contains("is-touch")) {
-                engine = TV.homeEngine(page);
+            if (cfg.id === "home" && !isMobile() && !document.body.classList.contains("is-touch") && TV.homeMode() !== "classic") {
+                engine = TV.homeEngine(page, TV.homeMode() === "optimized");
             }
             page.style.willChange = "transform";
             page._touchScrollY = 0;
@@ -949,6 +949,14 @@
             if (visible) paint(undefined, tapAnchor);
             if (dirty) settle();
         }
+        // A held key skips paint() until release. Clear both artwork slots
+        // once on entry to regular shelves, including a hold from Continue Watching.
+        function clearGlideHero() {
+            if (!glide || glide.clearedHero || cfg.id !== "home" || isMobile() || showsHero()) return;
+            glide.clearedHero = true;
+            page.classList.add("is-rows");
+            TV.bg("");
+        }
         function glideFrame(now) {
             var g = glide;
             if (!g) return;
@@ -984,6 +992,7 @@
                 }
                 if ((g.y - (g.anchor + g.target) / 2) * g.dir > 0) break;
                 zone = next;
+                clearGlideHero();
                 g.anchor = g.target;
                 var ahead = zone + g.dir;
                 if (ahead >= -1 && ahead < strips.length) g.target = rowY(ahead);
@@ -1054,7 +1063,7 @@
                 var offset = resume && zone > 0 ? rowTop(strips[zone]) - rowTop(strips[0]) : 0;
                 heroEl.style.transform = offset ? "translateY(" + offset + "px)" : "";
                 if (strips[0]) strips[0].root.style.visibility = offset ? "hidden" : "";
-                if (glide) return;
+                if (glide) { clearGlideHero(); return; }
                 if (resume) {
                     if (info) info.style.display = "none";
                     page.style.transform = "translate3d(0, " + (700 - rowTop(strips[zone])) + "px, 0)";

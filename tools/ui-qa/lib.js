@@ -14,7 +14,9 @@ async function open(dev,{fresh=false,ios=false}={}){
   const page=await ctx.newPage();
   page.on('pageerror',e=>console.log('[pageerror]',dev,e.message));
   const experimental=process.argv.includes('--experimental') ?
-    "const prefs=JSON.parse(localStorage.getItem('apltv.prefs')); prefs.experimentalHome=true; localStorage.setItem('apltv.prefs',JSON.stringify(prefs));" : '';
+    "const prefs=JSON.parse(localStorage.getItem('apltv.prefs')); prefs.experimentalHome=true; localStorage.setItem('apltv.prefs',JSON.stringify(prefs));" :
+    process.argv.includes('--optimized') ?
+    "const prefs=JSON.parse(localStorage.getItem('apltv.prefs')); prefs.homeMode='optimized'; localStorage.setItem('apltv.prefs',JSON.stringify(prefs));" : '';
   await page.addInitScript('window.__DEV='+JSON.stringify(dev)+';window.__fresh='+fresh+';'+BR+(ios?'window.APLAndroid.platform=()=>"ios";':'')+experimental);
   await page.route('**/*',async r=>{const u=r.request().url();
     if(!u.startsWith('http://127.0.0.1:'+PORT))return r.abort();

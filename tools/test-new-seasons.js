@@ -172,5 +172,30 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
         assert.equal(reads, 20, 'all unique shows checked exactly once');
         box.setTimeout = timer;
     }
+    // All paths into Latest Hindi Movies must require a digital release.
+    const today = new Date(time).toISOString().slice(0,10);
+    const movies = [];
+    TV.meta.tmdbReq = async url => {
+        const q = new URL(url).searchParams;
+        movies.push(q);
+        const digital = q.get('with_release_type') === '4' && q.get('release_date.lte') === today;
+        const movie = id => ({id, title:id === 101 ? 'Streaming' : 'Theatrical', original_language:'hi',
+            release_date:day(3), poster_path:'/poster', vote_count:12, genre_ids:[28]});
+        return {total_pages:1, results:digital ? [movie(101)] : [movie(101), movie(102)]};
+    };
+    const copy = (id, name) => ({id, name, title:name, kind:'movie', year:new Date().getFullYear(), cat:'Hindi'});
+    iptv[101] = copy('available', 'Streaming');
+    TV.data.catalog = () => ({ movies:{cats:[{id:'hi', name:'Hindi'}]}, series:{cats:[]} });
+    TV.data.itemsIn = (_, cat) => cat === 'hi' ? [copy('cinema','Theatrical')] : [];
+    for (const k of ['tm','lm','ln']) cache.set('aura_cache_v1_'+k+'_hi_all',
+        JSON.stringify({at:time,pages:1,list:[{id:102,t:'Theatrical',l:'hi'}]}));
+    pick({kind:'lang',code:'hi',type:'movies',genres:[]});
+    assert.deepEqual(await names('Latest Hindi Movies'), ['Streaming']);
+    assert.ok(movies.length >= 3);
+    for (const q of movies) {
+        assert.equal(q.get('with_release_type'), '4');
+        assert.equal(q.get('release_date.lte'), today);
+    }
+    console.log('OK digital Hindi releases and playlist matching');
     console.log('OK new seasons');
 })().catch(e => { console.error(e); process.exitCode = 1; });

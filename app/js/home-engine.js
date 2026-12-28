@@ -13,7 +13,7 @@
     Shelf.prototype.constructor = Shelf;
     Shelf.prototype.build = function () {};
     Shelf.prototype.lazy = function () {
-        if (this.cards.length) this.engine.schedule();
+        if (this.cards.length) this.engine.schedule(this);
     };
     Shelf.prototype.setItems = function (items, reuse) {
         if (this.cards.length) return TV.Strip.prototype.setItems.call(this, items, reuse);
@@ -47,13 +47,26 @@
         this.root.classList.remove("is-near");
     };
 
-    TV.homeEngine = function (page) {
+    TV.homeMode = function () {
+        var mode = TV.pref("homeMode");
+        if (mode === "classic" || mode === "optimized" || mode === "experimental") return mode;
+        return TV.pref("experimentalHome") === true ? "experimental" : "classic";
+    };
+    TV.homeEngine = function (page, fixed) {
         var rows = [], mounted = [], order = [], position = -1, direction = 1;
         var frame = 0, resume, running = false, movingUntil = 0, active = null, spares = [];
-        var engine = { create: function (opts) { return new Shelf(opts, engine); }, schedule: schedule };
-        page.classList.add("home--experimental");
+        var engine = { create: function (opts) {
+            var s = new Shelf(opts, engine);
+            if (fixed) s.grow(s.items.length);
+            return s;
+        }, schedule: schedule };
+        page.classList.add(fixed ? "home--optimized" : "home--experimental");
 
-        function schedule() {
+        function schedule(s) {
+            if (fixed && s && s.active && s.index !== s.lastIndex) {
+                if (s.lastIndex !== undefined) movingUntil = performance.now() + 800;
+                s.lastIndex = s.index;
+            }
             if (running && !frame) frame = requestAnimationFrame(work);
         }
         function mount(s) {
@@ -62,6 +75,23 @@
             if (old >= 0) spares.splice(old, 1);
             s.mount();
             mounted.push(s);
+        }
+        // Optimized keeps the classic DOM and easing. Change the artwork
+        // window only after settling, with extra space in the travel direction.
+        var warm = [];
+        function updateWindow() {
+            warm.forEach(function (s) {
+                if (order.indexOf(s) < 0) {
+                    s.root.classList.remove("is-near");
+                    TV.card.releaseAll(s.cards);
+                }
+            });
+            order.forEach(function (s) {
+                var d = rows.indexOf(s) - position;
+                s.root.classList.toggle("is-near", d >= -1 && d <= 2);
+            });
+            warm = order.slice();
+            windowDirty = false;
         }
         function trim() {
             mounted = mounted.filter(function (s) {
@@ -77,13 +107,15 @@
         function work() {
             frame = 0;
             if (!running || document.hidden) return;
-            trim();
             var moving = performance.now() < movingUntil || TV.waveCruising;
+            if (!fixed) trim();
+            else if (windowDirty && (!moving || warm.length > (TV.SMALL ? 6 : 11))) updateWindow();
             var budget = moving ? 1 : 4;
             for (var i = 0; i < order.length; i++) {
                 var s = order[i];
                 if (!s.cards.length) { mount(s); schedule(); return; }
-                if (!s._step && s.cards.length > 1) s.step();
+                if (fixed && moving && warm.indexOf(s) < 0) warm.push(s);
+                if (!moving && !s._step && s.cards.length > 1 && (!fixed || s.root.classList.contains("is-near"))) s.step();
                 var start = Math.max(0, s.index - 2), end = Math.min(s.cards.length, s.index + (s.kind === "wide" ? 6 : 10));
                 start = Math.max(0, Math.min(start, end - (s.kind === "wide" ? 7 : 11)));
                 for (var j = start; j < end; j++) {
@@ -94,7 +126,7 @@
                         if (!--budget) { schedule(); return; }
                     }
                 }
-                if (moving && i >= 1) {
+                if (moving && (i >= 1 || i === order.length - 1)) {
                     // Don't spin a frame loop while the compositor is moving.
                     clearTimeout(resume);
                     resume = setTimeout(schedule, Math.max(90, movingUntil - performance.now() + 20));
@@ -107,9 +139,11 @@
                 }
             }
         }
+        var windowDirty = false;
         engine.reset = function (list) {
             engine.pause();
             rows = list;
+            warm = warm.filter(function (s) { return rows.indexOf(s) >= 0; });
             order = [];
             mounted = mounted.filter(function (s) { return rows.indexOf(s) >= 0; });
             position = -1;
@@ -135,17 +169,22 @@
             if (z !== position) {
                 if (position >= 0) {
                     direction = z > position ? 1 : -1;
-                    movingUntil = performance.now() + 360;
+                    movingUntil = performance.now() + (fixed ? 800 : 360);
                 }
                 position = z;
-                order = [0, direction, -direction, 2 * direction, -2 * direction, 3 * direction]
-                    .slice(0, TV.SMALL ? 5 : 6).map(function (d) { return rows[z + d]; }).filter(Boolean);
+                windowDirty = true;
+                var offsets = [0, direction, -direction, 2 * direction, -2 * direction, 3 * direction];
+                if (fixed) offsets.push(-3 * direction, 4 * direction, 5 * direction);
+                order = offsets.slice(0, TV.SMALL ? 5 : offsets.length)
+                    .map(function (d) { return rows[z + d]; }).filter(Boolean);
                 // Normally release artwork on the next frame, outside keydown.
                 // Cap the backlog even if multiple presses arrive in one frame.
                 if (mounted.length > 7) trim();
             }
-            mount(rows[z]);
-            mount(rows[z + 1]);
+            if (!fixed) {
+                mount(rows[z]);
+                mount(rows[z + 1]);
+            }
             schedule();
         };
         engine.focus = function (s) {
@@ -153,7 +192,8 @@
             active = s;
             if (s) s.setActive(true);
         };
-        engine.delay = function () { return Math.max(0, movingUntil - performance.now()); };
+        // Single taps keep the original synopsis crossfade timing.
+        engine.delay = function () { return fixed ? 0 : Math.max(0, movingUntil - performance.now()); };
         engine.pause = function () {
             running = false;
             cancelAnimationFrame(frame);

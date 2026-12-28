@@ -5,7 +5,7 @@ const L = require('./lib');
 async function settings(page) {
     await page.evaluate(() => TV.shell.go('settings', true));
     await page.locator('#v-settings .set2__cat').filter({hasText:'Display & Content'}).evaluate(el => el._catRun());
-    return page.locator('#v-settings .srow').filter({hasText:'Experimental Home'});
+    return page.locator('#v-settings .srow').filter({hasText:'Home mode'});
 }
 
 (async () => {
@@ -65,10 +65,15 @@ async function settings(page) {
         assert.ok(await page.locator('#v-home .row .card').count() > 100);
         const row = await settings(page);
         assert.equal(await row.count(), 1);
-        assert.equal(await row.evaluate(el => {
+        assert.deepEqual(await row.evaluate(el => {
+            let choices;
+            const menu = TV.menu;
+            TV.menu = (_, list) => { choices = list; };
             el._srowRun();
-            return JSON.parse(localStorage.getItem('apltv.prefs')).experimentalHome;
-        }), true);
+            TV.menu = menu;
+            choices[1].run();
+            return [choices.map(x => x.label), JSON.parse(localStorage.getItem('apltv.prefs')).homeMode];
+        }), [['Classic', 'Optimized', 'Experimental'], 'optimized']);
         assert.deepEqual(await page.evaluate(() => qa.errors), []);
         console.log('OK bounded Home, catalog refresh, focus, See All, clean teardown and settings');
     } finally { await ctx.close(); }

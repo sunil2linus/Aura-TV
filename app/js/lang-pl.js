@@ -1106,8 +1106,11 @@ window.TV_LANG_PL = {
     "Never": "Nigdy",
     "When APL TV stopped unexpectedly, the next start offers to send a report to the developer: the last lines of APL TV's log, your TV's model and the app's version. Never a password or a playlist address.": "Gdy APL TV zamknęło się bez ostrzeżenia, przy następnym uruchomieniu zaproponuje wysłanie raportu do twórcy: ostatnie wiersze dziennika APL TV, model telewizora i wersję aplikacji. Nigdy hasła ani adresu playlisty.",
     /* Light Mode (core.js TV.SMALL) */
-    "Experimental Home": "Eksperymentalny ekran główny",
-    "Keep nearby shelves ready and update the synopsis after scrolling. Turn off to restore the original Home. Aura TV restarts after a change.": "Przygotowuje sąsiednie rzędy i aktualizuje opis po przewinięciu. Wyłącz tę opcję, aby przywrócić poprzedni ekran główny. Po każdej zmianie Aura TV uruchomi się ponownie.",
+    "Classic": "Klasyczny",
+    "Optimized": "Zoptymalizowany",
+    "Experimental": "Eksperymentalny",
+    "Home mode": "Tryb ekranu głównego",
+    "Classic loads all covers. Optimized keeps the same motion and loads nearby covers. Experimental builds nearby shelves with faster transitions. Aura TV restarts after a change.": "Tryb klasyczny wczytuje wszystkie okładki. Zoptymalizowany zachowuje animacje i wczytuje pobliskie okładki. Eksperymentalny tworzy pobliskie rzędy z szybszymi przejściami. Po zmianie Aura TV uruchomi się ponownie.",
     "Light Mode": "Tryb lekki",
     "GB": "GB",
     "For a TV or a stick with little memory, or one that lags: Home with 2 catalogs, smaller covers, the playlist refreshed only when nothing plays, the TV guide and the animations off. Automatic: on with 1 GB of memory, off with 2 GB or more.": "Dla telewizora lub przystawki z małą ilością pamięci albo działającej wolno: ekran główny z 2 katalogami, lżejsze okładki, playlista odświeżana tylko wtedy, gdy nic nie jest odtwarzane, przewodnik TV i animacje wyłączone. Automatycznie: włączony przy 1 GB pamięci, wyłączony przy 2 GB lub więcej.",
