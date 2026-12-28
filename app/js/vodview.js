@@ -31,11 +31,14 @@
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDay = 0, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null, lastSpot = null;
-        var HERO_SCROLL_LIMIT = 140;
+        var HERO_SCROLL_LIMIT = 140, engine = null;
         function build() {
             root = TV.$("v-" + cfg.id);
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
+            if (cfg.id === "home" && TV.pref("experimentalHome") === true && !isMobile() && !document.body.classList.contains("is-touch")) {
+                engine = TV.homeEngine(page);
+            }
             page.style.willChange = "transform";
             page._touchScrollY = 0;
             page._vodActivate = activate;
@@ -212,6 +215,10 @@
             // The second tap may be queued before the first cruise frame.
             // A horizontal hold can also end without another focus event.
             var strip = strips[zone];
+            if (engine && (!strip || !strip.active || showsHero() || grid || diag || TV.shell.focusOn() !== "view")) {
+                cancelInfo();
+                return;
+            }
             if (strip && (strip._tapQueue || strip._holdDir)) {
                 infoTimer = setTimeout(commitInfo, 80);
                 return;
@@ -238,7 +245,7 @@
             var now = Date.now(), rapid = now - lastInfoMove < 320;
             lastInfoMove = now;
             pendingInfo = it;
-            infoTimer = setTimeout(commitInfo, rapid ? 280 : 240);
+            infoTimer = setTimeout(commitInfo, engine ? Math.max(engine.delay(), rapid ? 280 : 260) : (rapid ? 280 : 240));
         }
         function paintInfo(it) {
             if (!info || !it || (it === infoOf && infoSig === gridSig(it))) return;
@@ -586,7 +593,7 @@
             var items = rowItems(row), kind = row.kind || "poster";
             if (!items.length) return;
             var pos = strips.length;
-            var s = new TV.Strip({
+            var opts = {
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
                 preloadAll: true,
                 artGate: function () { var i = s ? strips.indexOf(s) : -1; return nearRow(i < 0 ? pos : i); },
@@ -611,7 +618,8 @@
                         showInfo(it.item || it);
                     }
                 }
-            });
+            };
+            var s = engine ? engine.create(opts) : new TV.Strip(opts);
             s._title = row.title;
             s._key = row.key || "";
             s._row = row;
@@ -793,6 +801,7 @@
                 lastSig = sig;
                 var z = zone, keep = where(), prevCount = Object.keys(keep).length;
                 draw(d);
+                if (engine) engine.reset(strips);
                 zone = Math.min(z, strips.length - 1);
                 back(keep);
                 if (zone < 0 && !featured.length) zone = 0;
@@ -819,7 +828,8 @@
                 var j = -1;
                 s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
                 if (j < 0) j = Math.min(w.i, s.items.length - 1);
-                if (j > 0) s.focus(j, true);
+                if (engine && !s.cards.length) s.index = Math.max(0, j);
+                else if (j > 0) s.focus(j, true);
                 if (w.on) zone = i;
             });
         }
@@ -849,6 +859,7 @@
             return page._stripTops;
         }
         function rowTop(s) {
+            if (engine && s.homeTop !== undefined) return s.homeTop;
             if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
             return (s.root.offsetTop || 0) + Math.max(0, rowPad);
         }
@@ -890,11 +901,13 @@
         }
         function artRows() {
             if (!visible || document.hidden) return;
+            if (engine) { engine.move(zone); return; }
             prepareShelves();
             strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
             if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 150);
         }
         function artRowsSoon() {
+            if (engine) { if (visible) engine.move(zone); return; }
             if (artRowTimer) return;
             var wait = 60;
             if ((!glide || glide.tap) && !isMobile() && !TV.SMALL && cfg.id === "home" && TV.shelfBusyUntil) {
@@ -995,7 +1008,8 @@
             // Read the displayed position before changing classes. A previous
             // tap can still be settling when the next press arrives.
             var anchor = rowY(first);
-            var y = displayedY(rowY(zone));
+            // Only sample the animated transform when a hold takes over.
+            var y = engine && firstStep ? rowY(zone) : displayedY(rowY(zone));
             // A stationary hero-to-Continue Watching step or a reversal near
             // its target still needs ordinary focus navigation.
             if (firstStep && (y - anchor) * dir < 220) return false;
@@ -1057,8 +1071,10 @@
                 return;
             }
             if (info) {
-                info.style.display = inRows && visible && inView ? "" : "none";
                 var cur = inRows && strips[zone].current();
+                var noInfo = engine && (!cur || cur.seeAll || cur.diag);
+                info.style.display = inRows && visible && inView && !noInfo ? "" : "none";
+                if (noInfo) cancelInfo();
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
@@ -1072,7 +1088,10 @@
         function paint(active, tapAnchor) {
             if (!page) return;
             if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
-            strips.forEach(function (s, i) { s.setActive(active && i === zone); });
+            if (engine) {
+                if (visible) engine.move(zone);
+                engine.focus(active ? strips[zone] : null);
+            } else strips.forEach(function (s, i) { s.setActive(active && i === zone); });
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo(tapAnchor);
@@ -1478,6 +1497,7 @@
         TV.onLayout.push(function () {
             spotAt = 0; rowPad = -1;
             if (page) page._stripTops = null;
+            if (engine) engine.measure();
             if (grid) relayoutGrid(grid);
         });
         /* See All's pictures: the lines on screen and a couple around them load; lines far away give theirs back (1.5.0.4
@@ -1947,6 +1967,7 @@
                 cancelInfo();
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
+                if (engine) { engine.pause(); cancelInfo(); }
                 // Free Home's decoded w500 bitmaps while away (e.g. during 4K playback on 3 GB TV boxes).
                 releaseFarRows(true);
             },

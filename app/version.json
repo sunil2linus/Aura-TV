@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.147",
+ "version": "1.5.0.148",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.147 improves Home scrolling by reusing shelf positions and updating the synopsis after rapid navigation settles.",
+ "notes": "Try the experimental TV Home engine in Settings under Display & Content. Switch it off to return to the original Home.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -59,6 +59,7 @@
   "js/mdblist.js",
   "js/simkl.js",
   "js/config-sync.js",
+  "js/home-engine.js",
   "js/vodview.js",
   "js/homevod.js",
   "js/detail.js",
@@ -81,10 +82,10 @@
   "css/tv2.css"
  ],
  "hashes": {
-  "js/lang-fr.js": "592c14e2218c5927198f0fea0e683630cf8144f2e9c1f4f8c8f11d2a5fd7505a",
-  "js/lang-es.js": "c811a22a9a12d955b3ca6cdd275d083ceecc7b1becbfe8fd08c16aa77f06fe07",
-  "js/lang-pl.js": "80d151db8a19600917b9e0ec87cd777b35fc805710af6691ad240db09f7a760b",
-  "js/lang-it.js": "e47b54cde4352fbf3683732d972c285e26a9a46cd605ce281a13ec3b07e4e7cf",
+  "js/lang-fr.js": "210a174b5045422b926a48a920c7163f7a11330b3ff164a8b01e51373b3e22d0",
+  "js/lang-es.js": "d4a88d71017265306350a413617b3044d362b34d0f7fc3f82c32dbab25078d18",
+  "js/lang-pl.js": "98681a42ce3494f56b70c3b8889381f11f6fb175c6358c1adc838aed7134d485",
+  "js/lang-it.js": "fb013a424e643d9193298e796797675d1a95e3e2d5fc5f60a95f669578b0a285",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
   "js/core.js": "27c889a297cdf4b2e9f5a34597836c71058dc50d1c9bd24cec0fb2791a71ac0e",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
@@ -116,12 +117,13 @@
   "js/mdblist.js": "d2a78456b2b55c24af59576d80574cd780a3ea0cf7fdd98c4175c43530793787",
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
-  "js/vodview.js": "36572234e5db687cab27d0c00b4d9141b406007b2ed0cf192655fa79f7d2a9c2",
+  "js/home-engine.js": "cd4b91cd25a123e5f4aab4eb4d54d9d0d3c4c9aac2371c102437f2a2fe858933",
+  "js/vodview.js": "22da72f54ca9a4b21cdeae76dd83e21404116acaab85bd01979f10a390b5bb9c",
   "js/homevod.js": "b1c7100e7fdc48947d1fef0ebd908fe34799766bb3189ecf5eec213982ec3e49",
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
-  "js/settings.js": "d4a8efbf7a52d8614a81040ee1b716b4b52193940b7e09c39b4e4e2668854ef1",
+  "js/settings.js": "b2ebb0653445dd819bcfca0f1ebdebd00f8d31b83db7846c5363a29fc93ef341",
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
@@ -133,7 +135,7 @@
   "js/touch.js": "ad9fbfe280cd0a7f9dba49593279b6bf59bb2b6445b6cf19a89ddadde2e3267d",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
   "css/tv.css": "87416d065a57a54b1104da53ce4fff3bef46e6d7da3d0c7015b522edfd930a05",
-  "css/tv2.css": "e51b5f3f3176ce1b5ea3e419735b1cc0df54730834cb51c8de0c61b0a27da084"
+  "css/tv2.css": "7eaba24b6f67ca6c641eb6af5f439ca28214f7bc4c0ad1357687dadfb8964062"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

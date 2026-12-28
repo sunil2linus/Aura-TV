@@ -426,6 +426,12 @@ body:not(.is-mobile):not(.is-light):not(.reduce-motion) #v-home .row.is-near {
 body:not(.is-mobile):not(.is-light):not(.reduce-motion) #v-home .row.is-near .row__strip { will-change: transform; }
 .row__strip { will-change: auto; }
 .row.is-active .row__strip, .row__strip.is-touch-drag { will-change: transform; }
+/* Experimental TV Home reserves the same clip heights with or without cards. */
+#v-home .home--experimental .row.is-near { content-visibility: visible; contain: layout style paint; }
+body:not(.reduce-motion):not(.t-noslide) #v-home .home--experimental { transition: transform 360ms cubic-bezier(.22,.65,.28,1); }
+body:not(.reduce-motion):not(.t-noslide) #v-home .home--experimental .row:not(.is-cruising) .row__strip {
+    transition: transform 260ms cubic-bezier(.22,.65,.28,1);
+}
 .row.is-active .card.is-focused, .row.is-active .card.is-wave { will-change: transform; }
 .card, .ep, .pcard { contain: layout style; }
 /* Keep clean borderless poster focus even in Light Mode / Animations Off */

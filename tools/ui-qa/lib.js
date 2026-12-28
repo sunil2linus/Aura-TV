@@ -13,7 +13,9 @@ async function open(dev,{fresh=false,ios=false}={}){
   const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:dev!=='tv',hasTouch:dev!=='tv'});
   const page=await ctx.newPage();
   page.on('pageerror',e=>console.log('[pageerror]',dev,e.message));
-  await page.addInitScript('window.__DEV='+JSON.stringify(dev)+';window.__fresh='+fresh+';'+BR+(ios?'window.APLAndroid.platform=()=>"ios";':''));
+  const experimental=process.argv.includes('--experimental') ?
+    "const prefs=JSON.parse(localStorage.getItem('apltv.prefs')); prefs.experimentalHome=true; localStorage.setItem('apltv.prefs',JSON.stringify(prefs));" : '';
+  await page.addInitScript('window.__DEV='+JSON.stringify(dev)+';window.__fresh='+fresh+';'+BR+(ios?'window.APLAndroid.platform=()=>"ios";':'')+experimental);
   await page.route('**/*',async r=>{const u=r.request().url();
     if(!u.startsWith('http://127.0.0.1:'+PORT))return r.abort();
     if(/\/js\/app\.js/.test(u)){const body=FIX+'\n'+fs.readFileSync(APP+'/js/app.js','utf8');return r.fulfill({contentType:'application/javascript',body});}

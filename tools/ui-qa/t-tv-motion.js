@@ -1,6 +1,7 @@
 // Real Home shelves, synthetic Android remote, no external requests.
 const assert = require('node:assert/strict');
 const L = require('./lib');
+const experimental = process.argv.includes('--experimental');
 
 (async () => {
     const { page, ctx } = await L.open('tv');
@@ -65,7 +66,7 @@ const L = require('./lib');
             });
             return {kept, duration, mixed: mixed && previous !== current, final: [opacity(previous), opacity(current)]};
         }, direction);
-        assert.deepEqual(tap, {kept: true, duration: '0.756s', mixed: true, final: [0, 1]},
+        assert.deepEqual(tap, {kept: true, duration: experimental ? '0.36s' : '0.756s', mixed: true, final: [0, 1]},
             'a real tap keeps the shelf easing and crossfades the two titles without blanking');
         await page.waitForTimeout(360);
         assert.equal(await idx(), start + (direction === 'DOWN' ? 1 : -1), 'short press lands one row away');

@@ -667,6 +667,9 @@
                 var was = TV.pref("lightMode");
                 choose(T("Light Mode"), "lightMode", LIGHT, function () { if (TV.pref("lightMode") !== was) setTimeout(function () { global.location.reload(); }, 300); });
             } });
+        if (!onTouch() && !document.body.classList.contains("is-mobile")) displayRows.push(toggleRow(T("Experimental Home"), "experimentalHome",
+            T("Keep nearby shelves ready and update the synopsis after scrolling. Turn off to restore the original Home. Aura TV restarts after a change."),
+            function () { setTimeout(function () { global.location.reload(); }, 300); }));
         displayRows.push(toggleRow(T("Animations"), "motion", T("Off: everything appears at once."), applyMotion));
         displayRows.push(toggleRow(T("Interface Sounds"), "sounds", T("The sounds of APL Launcher when you move and press OK.")));
         if (TV.saver) {

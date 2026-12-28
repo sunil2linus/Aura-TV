@@ -1083,6 +1083,8 @@ window.TV_LANG_FR = {
     "Never": "Jamais",
     "When APL TV stopped unexpectedly, the next start offers to send a report to the developer: the last lines of APL TV's log, your TV's model and the app's version. Never a password or a playlist address.": "Quand APL TV s'est arrêté sans prévenir, le démarrage suivant propose d'envoyer un rapport au développeur : les dernières lignes du journal d'APL TV, le modèle de ta TV et la version de l'app. Jamais de mot de passe ni d'adresse de playlist.",
     /* Light Mode (core.js TV.SMALL) */
+    "Experimental Home": "Accueil expérimental",
+    "Keep nearby shelves ready and update the synopsis after scrolling. Turn off to restore the original Home. Aura TV restarts after a change.": "Prépare les rangées voisines et actualise le résumé après le défilement. Désactivez cette option pour retrouver l’accueil d’origine. Aura TV redémarre après chaque changement.",
     "Light Mode": "Mode léger",
     "GB": "Go",
     "For a TV or a stick with little memory, or one that lags: Home with 2 catalogs, smaller covers, the playlist refreshed only when nothing plays, the TV guide and the animations off. Automatic: on with 1 GB of memory, off with 2 GB or more.": "Pour une TV ou une clé avec peu de mémoire, ou qui rame : l'accueil avec 2 catalogues, des affiches plus légères, la playlist rafraîchie seulement quand rien ne joue, le guide TV et les animations coupés. Automatique : activé avec 1 Go de mémoire, désactivé avec 2 Go ou plus.",
