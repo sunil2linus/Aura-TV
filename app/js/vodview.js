@@ -882,7 +882,9 @@
             preloadTimer = null;
             if (!visible || document.hidden) return;
             if (TV.isWifi && !TV.isWifi()) return;
-            var pause = TV.wakeDelay && TV.wakeDelay();
+            // Nearby artwork is handled by artRows. Don't start a whole
+            // distant row while a horizontal or vertical transition is active.
+            var pause = Math.max(TV.wakeDelay ? TV.wakeDelay() || 0 : 0, shelfDelay());
             if (Date.now() < TV.shelfBusyUntil) { preloadTimer = setTimeout(preloadNext, TV.shelfBusyUntil - Date.now() + 20); return; }
             if (pause || glide) { preloadTimer = setTimeout(preloadNext, pause || 500); return; }
             var covered = grid || (TV.detail && TV.detail.isOpen && TV.detail.isOpen());
@@ -1867,7 +1869,19 @@
         }
 
         /* ---------- redrawn when the data changes ---------- */
-        var changed = TV.vodTimer(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 220);
+        // A tap ends before the 756 ms CSS transition. Batch background page
+        // arrivals across a run of taps, without delaying initial data or See All.
+        function shelfDelay() {
+            if (cfg.id !== "home" || !visible || !strips.length || zone < 0 || grid || diag ||
+                    isMobile() || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return 0;
+            return Math.max(0, Math.min(850, Math.max(lastKey, TV.keyAt || 0) + 850 - Date.now()));
+        }
+        var changed = TV.vodTimer(function () {
+            dirty = true;
+            if (!visible || TV.topNav() !== TV.shell.screen) return;
+            if (shelfDelay()) { changed(); return; }
+            render();
+        }, 220);
         // ignore data.js's own Home-tab list rebuilds ("genre", "trend", "top", "virtual") triggered every 5 s by stremio.js onHas:
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
@@ -1959,6 +1973,7 @@
         TV._onTrimMemory.push(function () { releaseFarRows(!visible); });
         return {
             changed: changed,
+            shelfDelay: shelfDelay,
             tasteChanged: function () { dirty = true; lastSig = ""; heroDay = 0; changed(); },
             inGrid: function () { return !!grid; },
             probed: function () {

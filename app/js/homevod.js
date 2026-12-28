@@ -667,10 +667,13 @@
     function later(ms) {
         if (!wake) wake = setTimeout(function () { wake = null; pump(); }, Math.min(ms, 60000));
     }
+    function shelfDelay() {
+        return view && view.shelfDelay ? view.shelfDelay() : 0;
+    }
     function pump() {
         while (running < 4 && (queue.length || (details.length && canStartDetail()))) {
             if (document.hidden && TV.isWifi && !TV.isWifi()) { later(3000); return; }
-            var delay = Math.max(TV.wakeDelay ? TV.wakeDelay() : 0, TV.vodBudget.wait(API), nextStart - Date.now());
+            var delay = Math.max(shelfDelay(), TV.wakeDelay ? TV.wakeDelay() : 0, TV.vodBudget.wait(API), nextStart - Date.now());
             if (delay > 0) { later(delay); return; }
             var j = queue.shift() || details.shift();
             if (j.detail) { detailRunning++; detailStarts++; }
@@ -704,7 +707,9 @@
 
     function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
     function writeCache(k, list, pages, partial) {
-        var raw = JSON.stringify({ at: Date.now() - (partial ? TTL - SEASON_AGAIN : 0), list: list, pages: pages });
+        var at = Date.now() - (partial ? TTL - SEASON_AGAIN : 0);
+        var raw = JSON.stringify({ at: at, list: list, pages: pages });
+        if (byKey[k] && !byKey[k].seasons) byKey[k].freshUntil = at + TTL;
         if (TV.writeLocal) {
             if (!TV.writeLocal(CACHE + k, raw)) TV.log("homevod: cache " + k + ": quota full");
             return;
@@ -1285,7 +1290,12 @@
         })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
     }
     function load(f, changed) {
+        // The same feed objects survive Home redraws. Never parse every cached
+        // page again when its live list is already fresh. Season retries have
+        // their own partial-result and migration checks below.
+        if (loading[f.key] || (lists[f.key] && Date.now() < f.freshUntil)) return;
         var c = readCache(f.key);
+        if (c && c.list && !f.seasons) f.freshUntil = c.at + TTL;
         if (c && c.list && !lists[f.key]) {
             lists[f.key] = c.list;
             if (f.seasons) c.list.forEach(rememberSeason);
@@ -1306,7 +1316,7 @@
         fetchFeedPage(f, 1).then(function (r1) {
             if (byKey[f.key] === f) {
                 changed();
-                if (!feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
+                if (!shelfDelay() && !feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
             }
             var limitP = Math.min(maxP, (r1 && r1.total) || maxP);
             var p = 2;
@@ -1317,7 +1327,7 @@
                 fetchFeedPage(f, curP).then(function (rn) {
                     if (byKey[f.key] === f && rn && rn.added) {
                         changed();
-                        if (!feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
+                        if (!shelfDelay() && !feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
                     }
                     nextPage();
                 }, function () { nextPage(); });
@@ -1838,9 +1848,9 @@
         });
         return done;
     }
-    function watchedMoviesLast(items) {
+    function watchedMoviesLast(items, watched) {
         if (!items || items.length < 2) return items || [];
-        var done = watchedMovieSet(), fresh = [], seen = [];
+        var done = watched || watchedMovieSet(), fresh = [], seen = [];
         for (var i = 0; i < items.length; i++) {
             var x = items[i];
             var isWatched = false;
@@ -1852,7 +1862,7 @@
         }
         return seen.length ? fresh.concat(seen) : items;
     }
-    function rowItems(def, by) {
+    function rowItems(def, by, watched) {
         var items = blend(def.feeds.map(function (k) { return by[k] || []; }), 2000);
         if (def.chronological) {
             items = items.map(function (x, i) { return { x: x, d: dateOf(x), i: i }; })
@@ -1862,7 +1872,7 @@
             items = byDateDesc(items);
         }
         if (def.iptv) items = mergeLatest(iptvRow("movies", def.lang), items, 2000);
-        if (def.kind !== "series") items = watchedMoviesLast(items);
+        if (def.kind !== "series") items = watchedMoviesLast(items, watched);
         return items;
     }
 
@@ -2265,6 +2275,7 @@
                     : [];
                 return Promise.all(tasks.concat([recPromise]).concat(traktTasks).concat(mdbTasks)).then(function (l) {
                     var by = {}, rec = l[feedsSnap.length] || [], traktByRowId = {}, mdbByRowId = {};
+                    var watched = watchedMovieSet();
                     feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
                     traktDefs.forEach(function (d, i) {
                         var res = l[feedsSnap.length + 1 + i];
@@ -2350,7 +2361,7 @@
                             }
                             (index.rows[i] || []).forEach(function (all, added) {
                                 if (!all.length) return;
-                                if (d.kind === "movies") all = watchedMoviesLast(all);
+                                if (d.kind === "movies") all = watchedMoviesLast(all, watched);
                                 var title = added ? T("Recently Added") + " · " + d.title.replace(/^Latest /, "") : d.title;
                                 orderedLocal.push({ title: title, hero: true, items: all.slice(0, ROW_MAX), all: all });
                                 localFeed[title] = all;
@@ -2381,7 +2392,7 @@
                             if (mrow2) rows.push(mrow2);
                             return;
                         }
-                        var all = rowItems(d, by);
+                        var all = rowItems(d, by, watched);
                         var uniqListed;
                         if (d.feeds.length) {
                             var seenL = {}, cntL = 0;

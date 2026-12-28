@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.149",
+ "version": "1.5.0.150",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Optimized Home preserves classic motion with nearby artwork. Fast scrolling clears the hero backdrop. Latest Hindi Movies now checks for digital releases on TMDB.",
+ "notes": "Home batches background updates during TV navigation and reuses fresh catalog data across languages, services and genres.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -118,8 +118,8 @@
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
   "js/home-engine.js": "14c154fbb819f51194c50446f3b783d0f73d5e85628a87bc62ae29df43fef685",
-  "js/vodview.js": "6c4ec7bc0c9f0dcea0db8822d8bc17689f293e5beb749c9a06d6e7e015a96dc0",
-  "js/homevod.js": "2a1bc44fe1d59d6ddedf74f05aeb233e694007f65438793c962d454eb3f56ded",
+  "js/vodview.js": "b52f31b23e028c70608710d69b67a67b30596cacb0c4674098a173fc5e594fce",
+  "js/homevod.js": "5bab01ef00814a913f72bedda41260c960ff22a17524284b8bc7dd5f0e77cd09",
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
