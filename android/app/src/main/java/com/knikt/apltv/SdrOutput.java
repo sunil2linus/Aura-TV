@@ -30,6 +30,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     final DebandGuard debandGuard = new DebandGuard();
     final java.util.concurrent.atomic.AtomicInteger graphDrops = new java.util.concurrent.atomic.AtomicInteger();
     private volatile boolean rgb;
+    final boolean allowUhdSdrEnhance;
     final SdrFrameCheck check = new SdrFrameCheck();
     final SdrWindow window;
     private final androidx.media3.effect.GlEffect effect;
@@ -40,10 +41,15 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     SdrOutput(Context context, long joiningMs, int gamut) {
-        this(context, joiningMs, gamut, ToneSettings.DEFAULT);
+        this(context, joiningMs, gamut, ToneSettings.DEFAULT, true);
     }
 
     SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone) {
+        this(context, joiningMs, gamut, tone, true);
+    }
+
+    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, boolean allowUhdSdrEnhance) {
+        this.allowUhdSdrEnhance = allowUhdSdrEnhance;
         controls = tone;
         timing = tone.telemetry ? new SampleTiming() : null;
         window = new SdrWindow(gamut);
@@ -90,6 +96,15 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         return width >= 3600 || height >= 2000;
     }
 
+    /** On Android TV devices whose Android UI display mode is below 4K (e.g. Hisense/MediaTek 1080p
+     *  Android 10), GPU-rendered frames are forced through 1080p CLIENT composition instead of the
+     *  dedicated 4K hardware video plane while burning 4x shader load. Keep 4K SDR on the native 4K
+     *  video layer there, while keeping 4K SDR enhancement on 4K-mode TVs (Shield TV), Shield hardware,
+     *  and phones/tablets. */
+    static boolean shouldAllowUhdSdrEnhance(boolean isTv, boolean is4kDisplayMode, boolean isShield) {
+        return !isTv || is4kDisplayMode || isShield;
+    }
+
     /** Resolves effective SDR Cinema Enhancement tier (1=Performance, 2=High, 3=Cinema Pro).
      *  Auto accounts for GPU capability, input resolution, and frame rate (4K50/4K60 steps to High). */
     static int resolveTier(int requested, boolean highTierGpu, int width, int height, float fps) {
@@ -116,8 +131,10 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         static final long RETRY_CONFIRM_MS = 10000L;
 
         static final int DEBAND = 1, VIBRANCE = 2, DETAIL = 4, CONTRAST = 8;
+        static final int COLLAPSE_WINDOWS_FOR_FALLBACK = 3;
         private volatile int paused;
-        private int retried, verifying, consecutiveBad;
+        private int retried, verifying, consecutiveBad, severeCollapseWindows;
+        private boolean fallbackPending, fallbackConsumed;
         int pausedMask() { return paused; }
 
         static int effects(ToneSettings tone) {
@@ -135,18 +152,30 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         synchronized void noteDisruption(long nowMs) {
             hasBaseline = false;
             consecutiveBad = 0;
+            severeCollapseWindows = 0;
             ignoreUntilMs = Math.max(ignoreUntilMs, nowMs + SETTLE_MS);
         }
 
         synchronized void resetForManualChange(long nowMs) {
             paused = retried = verifying = 0;
             consecutiveBad = 0;
+            severeCollapseWindows = 0;
+            fallbackPending = false;
             autoTierCap = ToneSettings.QUALITY_PRO;
             smoothPlayMs = 0L;
             retrySmoothMs = 0L;
             hasBaseline = false;
             ignoreUntilMs = nowMs + SETTLE_MS;
         }
+
+        synchronized boolean consumeNativeFallback() {
+            if (!fallbackPending || fallbackConsumed) return false;
+            fallbackPending = false;
+            fallbackConsumed = true;
+            return true;
+        }
+
+        synchronized boolean isFallbackPending() { return fallbackPending; }
 
         synchronized int state() {
             if (verifying == DEBAND) return STATE_RETRYING;
@@ -191,11 +220,18 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
         synchronized boolean observe(long nowMs, int rendered, int dropped, int graphDropped, float fps,
                                      int enabled, boolean autoQuality, int currentTier) {
+            return observe(nowMs, rendered, dropped, graphDropped, fps, enabled, autoQuality, currentTier, false);
+        }
+
+        synchronized boolean observe(long nowMs, int rendered, int dropped, int graphDropped, float fps,
+                                     int enabled, boolean autoQuality, int currentTier, boolean hasHealthyBuffer) {
             boolean canStepTier = autoQuality && currentTier > ToneSettings.QUALITY_PERF;
             if (!autoQuality) enabled &= DEBAND;
-            if (enabled == 0 && !canStepTier) {
+            boolean canObserveCollapse = hasHealthyBuffer && !fallbackConsumed;
+            if (enabled == 0 && !canStepTier && !canObserveCollapse) {
                 hasBaseline = false;
                 consecutiveBad = 0;
+                severeCollapseWindows = 0;
                 return false;
             }
             if (nowMs < ignoreUntilMs) {
@@ -227,10 +263,16 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             int minFrames = effFps >= 45f ? 24 : 12;
             long frameDurationMs = Math.round(total * 1000.0 / Math.max(15.0, effFps));
             boolean invalidGap = elapsed > MAX_CONTIGUOUS_WINDOW_MS && frameDurationMs * 2L < elapsed;
-            if (total < minFrames || invalidGap) {
+            float expectedFrames = effFps * (elapsed / 1000f);
+            // Backpressured GPU slideshow (e.g. 2.4 fps on a 24 fps stream) while media buffer is full:
+            // rendered frames crawl slowly (<40% of source fps) even if MediaCodec didn't log many drops.
+            boolean backpressuredCollapse = hasHealthyBuffer && elapsed <= MAX_CONTIGUOUS_WINDOW_MS
+                    && dR > 0 && dR < expectedFrames * 0.40f;
+            if ((total < minFrames || invalidGap) && !backpressuredCollapse) {
                 // Invalid/interrupted windows break consecutive-drop streaks; if significant drops occurred
                 // during a degraded low-frame window, also restart smooth recovery progress.
                 consecutiveBad = 0;
+                severeCollapseWindows = 0;
                 if (dD >= 2 && total > 0 && ((float) dD / (float) total) > 0.03f) {
                     smoothPlayMs = 0L;
                     retrySmoothMs = 0L;
@@ -239,8 +281,9 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             }
             long creditedMs = Math.min(elapsed, frameDurationMs);
 
-            float dropRate = (float) dD / (float) total;
-            boolean severe = dD >= 5 && dropRate >= 0.10f;
+            float dropRate = total > 0 ? (float) dD / (float) total : 0f;
+            boolean severeCollapse = backpressuredCollapse || (dD >= 5 && dropRate >= 0.40f);
+            boolean severe = severeCollapse || (dD >= 5 && dropRate >= 0.10f);
             boolean bad = dD >= 2 && dropRate > 0.03f;
 
             if (bad || severe) {
@@ -248,6 +291,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                 if (verifying != 0) {
                     paused |= verifying;
                     verifying = consecutiveBad = 0;
+                    severeCollapseWindows = 0;
                     return true;
                 }
                 if (!severe && ++consecutiveBad < 2) return false;
@@ -255,19 +299,30 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                 int available = enabled & ~paused;
                 if ((available & DEBAND) != 0) {
                     paused |= DEBAND;
+                    severeCollapseWindows = 0;
                 } else if (canStepTier) {
                     autoTierCap = Math.max(ToneSettings.QUALITY_PERF, Math.min(autoTierCap, currentTier) - 1);
                     noteDisruption(nowMs);
                 } else if (available != 0) {
                     // Bit order gives Vibrance, Detail, then Contrast (including its scene meter).
                     paused |= Integer.lowestOneBit(available);
+                    severeCollapseWindows = 0;
+                } else if (severeCollapse && canObserveCollapse) {
+                    if (++severeCollapseWindows >= COLLAPSE_WINDOWS_FOR_FALLBACK) {
+                        fallbackPending = true;
+                        severeCollapseWindows = 0;
+                        return true;
+                    }
+                    return false;
                 } else {
+                    if (!severeCollapse) severeCollapseWindows = 0;
                     return false;
                 }
                 return true;
             }
 
             consecutiveBad = 0;
+            severeCollapseWindows = 0;
             if (verifying != 0) {
                 retrySmoothMs += creditedMs;
                 if (retrySmoothMs >= RETRY_CONFIRM_MS) verifying = 0;
@@ -309,11 +364,25 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         // Re-inspecting the container here loses colour evidence obtained from the first keyframe.
         return !MimeTypes.VIDEO_H265.equals(f.sampleMimeType) || evidence.confirmedSdr;
     }
+    static boolean allowsSdrEnhance(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdSdrEnhance) {
+        if (controls == null || !controls.sdrEnhanceActive() || !isEnhanceableSdr(f, e)) return false;
+        if (!allowUhdSdrEnhance && isUhdInput(f.width, f.height)) return false;
+        return true;
+    }
+
     boolean accepts(Format f) {
         HdrEvidence e = evidence.get(f);
         if (e.convert) return true;
         if (e.canProbe) return false;
-        return controls != null && controls.sdrEnhanceActive() && isEnhanceableSdr(f, e);
+        return allowsSdrEnhance(f, e, controls, allowUhdSdrEnhance);
+    }
+
+    String skipReason(Format f, HdrEvidence e) {
+        if (!allowUhdSdrEnhance && f != null && controls != null && controls.sdrEnhanceActive()
+                && isEnhanceableSdr(f, e) && isUhdInput(f.width, f.height)) {
+            return "4K SDR preserved on native 4K video layer";
+        }
+        return e != null ? e.reason : "unknown";
     }
 
     static boolean accepts(String mime, String codec, boolean encrypted, int space, int transfer) {

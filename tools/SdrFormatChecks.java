@@ -321,6 +321,59 @@ public final class SdrFormatChecks {
                 && !RgbToneMap.useCinemaPlus(true, 2, 1920, 1080)
                 && !RgbToneMap.useCinemaPlus(false, 3, 1920, 1080), "Preserve UHD, High and lightweight paths");
 
-        System.out.println("140+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
+        // v162 Hisense 4K SDR native bypass: 1080p-UI non-Shield TVs keep 4K SDR on native 4K video layer,
+        // while keeping 1080p SDR enhancement on Hisense and 4K SDR Cinema Pro on Shield TV & phones.
+        assertTrue(!SdrOutput.shouldAllowUhdSdrEnhance(true, false, false), "Hisense 1080p-UI TV bypasses 4K SDR GL");
+        assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(true, true, true), "Shield 4K keeps 4K SDR GL");
+        assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(true, false, true), "Shield 1080p keeps 4K SDR GL");
+        assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(true, true, false), "4K-UI Android TV keeps 4K SDR GL");
+        assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(false, false, false), "Pixel / mobile keeps 4K SDR GL");
+
+        Format uhdSdrHevc = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265).setWidth(3840).setHeight(2160)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT709)
+                        .setColorTransfer(C.COLOR_TRANSFER_SDR).build()).build();
+        Format hdSdrH264 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1920).setHeight(1080).build();
+        HdrEvidence uhdEv = HdrEvidence.inspect(uhdSdrHevc);
+        HdrEvidence hdEv = HdrEvidence.inspect(hdSdrH264);
+        assertTrue(!SdrOutput.allowsSdrEnhance(uhdSdrHevc, uhdEv, cinemaTone, false), "Hisense skips GL for 4K SDR");
+        assertTrue(SdrOutput.allowsSdrEnhance(hdSdrH264, hdEv, cinemaTone, false), "Hisense keeps GL for 1080p SDR");
+        assertTrue(SdrOutput.allowsSdrEnhance(uhdSdrHevc, uhdEv, cinemaTone, true), "Shield/Pixel keeps GL for 4K SDR");
+
+        // v162 DebandGuard GPU collapse safety fallback (backpressured 2.4 fps slideshow with full media buffer)
+        SdrOutput.DebandGuard gCollapse = new SdrOutput.DebandGuard();
+        int allFx = SdrOutput.DebandGuard.effects(cinemaTone); // deband+vibrance+detail+contrast
+        gCollapse.observe(0L, 0, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true);
+        // Shed deband, vibrance, detail, contrast first (4 windows of 5 frames / 2s = 2.5 fps)
+        assertTrue(gCollapse.observe(2000L, 5, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Collapse step 1 sheds deband");
+        assertTrue(gCollapse.observe(4000L, 10, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Collapse step 2 sheds vibrance");
+        assertTrue(gCollapse.observe(6000L, 15, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Collapse step 3 sheds detail");
+        assertTrue(gCollapse.observe(8000L, 20, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Collapse step 4 sheds contrast");
+        // Now all optional effects are shed; 3 consecutive collapse windows trigger one-shot native fallback
+        assertTrue(!gCollapse.observe(10000L, 25, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Post-shed collapse 1/3");
+        assertTrue(!gCollapse.observe(12000L, 30, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && !gCollapse.isFallbackPending(), "Post-shed collapse 2/3");
+        assertTrue(gCollapse.observe(14000L, 35, 0, 0, 24f, allFx, true, ToneSettings.QUALITY_PERF, true) && gCollapse.isFallbackPending(), "Post-shed collapse 3/3 triggers native fallback");
+        assertTrue(gCollapse.consumeNativeFallback(), "Native fallback consumed once");
+        assertTrue(!gCollapse.consumeNativeFallback(), "Native fallback is strictly one-shot");
+
+        // Manual mode GPU collapse (no tier stepping, only deband shed) still falls back after 3 sustained collapse windows
+        SdrOutput.DebandGuard gManCollapse = new SdrOutput.DebandGuard();
+        gManCollapse.observe(0L, 0, 0, 0, 24f, allFx, false, ToneSettings.QUALITY_HIGH, true);
+        assertTrue(gManCollapse.observe(2000L, 5, 0, 0, 24f, allFx, false, ToneSettings.QUALITY_HIGH, true) && gManCollapse.isSuspended(), "Manual collapse sheds deband first");
+        assertTrue(!gManCollapse.observe(4000L, 10, 0, 0, 24f, allFx, false, ToneSettings.QUALITY_HIGH, true) && !gManCollapse.isFallbackPending(), "Manual collapse 1/3");
+        assertTrue(!gManCollapse.observe(6000L, 15, 0, 0, 24f, allFx, false, ToneSettings.QUALITY_HIGH, true) && !gManCollapse.isFallbackPending(), "Manual collapse 2/3");
+        assertTrue(gManCollapse.observe(8000L, 20, 0, 0, 24f, allFx, false, ToneSettings.QUALITY_HIGH, true) && gManCollapse.consumeNativeFallback(), "Manual collapse 3/3 triggers native fallback");
+
+        // Network starvation (hasHealthyBuffer=false) must NOT trigger GPU perf fallback
+        SdrOutput.DebandGuard gNet = new SdrOutput.DebandGuard();
+        gNet.observe(0L, 0, 0, 0, 24f, 0, false, ToneSettings.QUALITY_PERF, false);
+        for (int k = 1; k <= 5; k++) {
+            assertTrue(!gNet.observe(k * 2000L, k * 5, 0, 0, 24f, 0, false, ToneSettings.QUALITY_PERF, false) && !gNet.isFallbackPending(),
+                    "Low buffer never triggers GPU fallback (" + k + ")");
+        }
+
+        System.out.println("155+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier, Hisense 4K bypass & DebandGuard checks passed");
     }
 }

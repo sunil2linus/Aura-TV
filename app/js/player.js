@@ -371,6 +371,8 @@
             vodTrace("FALLBACK", "t+" + (Date.now() - openAt) + "ms exo_sdr->exo " + reason);
             if (TV.toast) TV.toast(reason === "no_yuv_target" ?
                 "This GPU lacks HDR texture support. Using default ExoPlayer." :
+                reason === "perf_fallback" ?
+                "Video enhancement too heavy for this stream. Using default ExoPlayer." :
                 "SDR conversion unavailable. Using default ExoPlayer.");
             open(url, opts, false);
             return true;
@@ -378,6 +380,7 @@
         function sdrError(reason) {
             if (reason === "SDR_BLANK_OUTPUT") return retryNative("blank_output");
             if (reason === "SDR_NO_YUV_TARGET") return retryNative("no_yuv_target");
+            if (reason === "SDR_PERF_FALLBACK") return retryNative("perf_fallback");
             return /SDR_|VIDEO_FRAME_PROCESS|DECODING_FAILED|DECODER_INIT_FAILED/.test(String(reason)) && retryNative("video_error");
         }
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;

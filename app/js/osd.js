@@ -159,21 +159,25 @@
         castGen++;
         if (castEl) { castEl.classList.remove("is-on"); castEl.innerHTML = ""; }
     }
+    function castMenuOpen() {
+        var m = TV.$("menu"), a = TV.$("alert");
+        return !!((m && m.classList.contains("is-open")) || (a && a.classList.contains("is-open")));
+    }
     function scheduleCastOnPause() {
         hideCast();
-        if (!open || mode !== "vod" || !vod || !vod.item || pipActive || scrub || touchSeek || swipeSeek || pop || rateOpen || TV.pref("castOnPause") === false) return;
+        if (!open || mode !== "vod" || !vod || !vod.item || pipActive || scrub || touchSeek || swipeSeek || pop || rateOpen || castMenuOpen() || TV.pref("castOnPause") === false) return;
         if (!TV.meta || !TV.meta.enabled || !TV.meta.enabled()) return;
         var myVod = vod, myGen = ++castGen;
         castTimer = setTimeout(function () {
             castTimer = null;
-            if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop) return;
+            if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop || castMenuOpen()) return;
             if (TV.player.state() !== "PAUSED") return;
             var it = myVod.item, isEp = !!(myVod.ep && it.kind === "series");
             var tmdbId = it.tmdb || (it._ref && it._ref.id);
             if (!tmdbId) return;
             var cacheKey = (isEp ? ("ep:" + tmdbId + ":" + myVod.ep.season + ":" + myVod.ep.episode) : ("mv:" + tmdbId));
             function showCast(data) {
-                if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop || TV.player.state() !== "PAUSED") return;
+                if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop || castMenuOpen() || TV.player.state() !== "PAUSED") return;
                 if (!data || !data.people || !data.people.length) return;
                 if (!castEl) { castEl = el("div", "osd__cast"); root.appendChild(castEl); }
                 var hdr = data.fallback ? "Series Cast" : (isEp ? "Episode Cast" : "Cast");
@@ -1293,6 +1297,7 @@
     }
 
     function openTone() {
+        if (typeof hideCast === "function") hideCast();
         var session = TV.tone.session();
         if (!session) { closePop(); return; }
         clearInterval(lineTimer);
@@ -1419,6 +1424,7 @@
     }
     var lineTimer = null;
     function openPop(kind) {
+        hideCast();
         clearInterval(lineTimer);
         pop = { kind: kind, index: 0 };
         if (kind === "line") {
@@ -2060,8 +2066,16 @@
         stateBox.classList.add("is-on");
         var usingAlt = null, playedFrames = 0, lastPosMs = -1, placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
         o._activeUrl = o.url;
+        function bufferedAheadSec() {
+            try {
+                var st = TV.player && TV.player.stats ? TV.player.stats() : null;
+                if (st && typeof st.buffered === "number" && isFinite(st.buffered)) return st.buffered;
+            } catch (e) {}
+            return -1;
+        }
         function offerStepDown() {
             if (vod !== o || !stateBox.classList.contains("is-on") || playedFrames < 3) return;
+            if (bufferedAheadSec() >= 6) return;
             var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
             var badLink = o._playedUrl || (TV.stremio && TV.stremio._lastLink) || curUrl;
             if (!/^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) || !TV.stremio || !TV.stremio.nextStepDown) return;
@@ -2103,6 +2117,9 @@
                 stateBox.classList.toggle("is-on", !!b);
                 if (!b) { clearBufPill(); return; }
                 if (playedFrames < 3 || Date.now() - lastSeekAt < 4000) return;
+                // GPU / rendering stalls can report buffering while plenty of media is already buffered ahead.
+                // Only count genuine low-buffer stalls toward suggesting a lower-bitrate link.
+                if (bufferedAheadSec() >= 6) return;
                 var now = Date.now();
                 bufStalls = bufStalls.filter(function (t) { return now - t < 60000; });
                 bufStalls.push(now);
@@ -2772,6 +2789,7 @@
     }
 
     function vodMenu() {
+        hideCast();
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
@@ -3066,7 +3084,7 @@
             if (zone === "icons") {
                 var ik = (vb && vb.kinds[iconIndex]) || "subs";
                 if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
-                if (ik === "versions") { if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
+                if (ik === "versions") { hideCast(); if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
                 openPop(ik);
                 return;
             }

@@ -509,6 +509,34 @@ final class Player {
         }
     }
 
+    private boolean isTvDevice() {
+        try {
+            android.app.UiModeManager umm = (android.app.UiModeManager) act.getSystemService(android.content.Context.UI_MODE_SERVICE);
+            if (umm != null && umm.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) return true;
+        } catch (Throwable ignored) {}
+        try {
+            android.content.pm.PackageManager pm = act.getPackageManager();
+            if (pm != null && (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+                    || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEVISION))) return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean isShieldDevice() {
+        return "NVIDIA".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+            && android.os.Build.MODEL != null
+            && android.os.Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
+    }
+
+    private boolean is4kDisplayMode() {
+        android.view.SurfaceView v = surfaceView();
+        android.view.Display d = v != null && v.getDisplay() != null ? v.getDisplay() : act.getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode mode = d == null ? null : d.getMode();
+        return mode != null
+            && Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 3840
+            && Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 2160;
+    }
+
     private void selectBufferSize(Format f) {
         if (!sdrRequested || sdrOutput == null || f == null) return;
         boolean accepts = sdrOutput.accepts(f);
@@ -518,11 +546,8 @@ final class Player {
         boolean isSdrEnhance = accepts && !sdrOutput.evidence.get(f).convert;
         if (!requestUhd && !isSdrEnhance) return;
         android.view.SurfaceView v = surfaceView();
-        android.view.Display d = v != null && v.getDisplay() != null ? v.getDisplay() : act.getWindowManager().getDefaultDisplay();
-        android.view.Display.Mode mode = d == null ? null : d.getMode();
         boolean is4kInput = SdrOutput.isUhdInput(f.width, f.height);
-        boolean is4kMode = mode != null && Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 3840
-                && Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 2160;
+        boolean is4kMode = is4kDisplayMode();
         if (!accepts || !is4kInput || !is4kMode || v == null) {
             resetBufferSize();
             VodTrace.log("SDR", "surface_layout input=" + f.width + "x" + f.height
@@ -905,8 +930,10 @@ final class Player {
                         eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, null));
                     if (sdrRequested) {
                         // Media3 maps tracks to the first renderer with full support. All other
-                        // tracks (including SDR and DV P5) go straight to the original renderer.
-                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone);
+                        // tracks (including 4K SDR on 1080p-UI TVs and DV P5) go straight to the native renderer.
+                        boolean allowUhdSdr = SdrOutput.shouldAllowUhdSdrEnhance(
+                            isTvDevice(), is4kDisplayMode(), isShieldDevice());
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, allowUhdSdr);
                         out.add(i, new DvFallbackVideoRenderer(
                             context, getCodecAdapterFactory(), mediaCodecSelector,
                             allowedVideoJoiningTimeMs, enableDecoderFallback,
@@ -1128,9 +1155,9 @@ final class Player {
                 if (sdrRequested && sdrOutput != null) {
                     HdrEvidence e = sdrOutput.evidence.get(format);
                     boolean eligible = sdrOutput.accepts(format);
-                    bypassReason = eligible ? "renderer unavailable" : e.reason;
+                    bypassReason = eligible ? "renderer unavailable" : sdrOutput.skipReason(format, e);
                     VodTrace.log("SDR", "decision=" + (e.convert ? "convert" : eligible ? "enhance" : "native")
-                        + " reason=" + e.reason + " csdCount=" + format.initializationData.size());
+                        + " reason=" + (eligible ? e.reason : bypassReason) + " csdCount=" + format.initializationData.size());
                 }
                 if (format != null && format.width > 0 && format.height > 0) {
                     updateVideoAspect(format.width, format.height, format.pixelWidthHeightRatio, format.rotationDegrees);
@@ -1181,6 +1208,7 @@ final class Player {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == androidx.media3.common.Player.STATE_BUFFERING) {
                     if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
+                    readStats();
                     event("buffering", "true");
                 } else if (s == androidx.media3.common.Player.STATE_READY) {
                     if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
@@ -1337,11 +1365,21 @@ final class Player {
                             int enabled = SdrOutput.DebandGuard.effects(applied);
                             boolean autoQ = applied.sdrQuality == ToneSettings.QUALITY_AUTO;
                             int gDrops = graph.graphDrops.get();
-                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, gDrops, fps, enabled, autoQ, graph.activeTier)) {
+                            long bufferedMs = exo.getTotalBufferedDuration();
+                            boolean healthyBuffer = bufferedMs >= 4000L;
+                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, gDrops, fps, enabled, autoQ, graph.activeTier, healthyBuffer)) {
                                 VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
                                     + " pausedMask=" + graph.debandGuard.pausedMask()
                                     + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
-                                    + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount);
+                                    + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount
+                                    + " bufferedMs=" + bufferedMs);
+                                if (!stallSaid && graph.debandGuard.consumeNativeFallback()) {
+                                    stallSaid = true;
+                                    VodTrace.log("SDR", "perf_fallback drops=" + dc.droppedBufferCount
+                                        + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount
+                                        + " bufferedMs=" + bufferedMs);
+                                    event("error", JSONObject.quote("SDR_PERF_FALLBACK"));
+                                }
                             }
                         }
                     }

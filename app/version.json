@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.161",
+ "version": "1.5.0.162",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.161 restores SDR picture controls on HEVC movies when the video reports SDR after playback starts.",
+ "notes": "Preserve native 4K video layer for 4K SDR on 1080p-UI TVs (Hisense), add GPU collapse fallback to ExoPlayer, buffer-aware lower-quality prompt, and hide paused Cast banner over picture menus",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.161",
+   "package": "1.5.0.162",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
@@ -108,7 +108,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "4ff0330d48c15e11e7ff99883559553648f8803541318fcd652f98ce2a87ef35",
+  "js/player.js": "feec068175dacd925e79aa30461dfaf0a6180c9d2852c9b317b8ccb4ea7a1d25",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "86c40281d4bb02ee06e014121ddba6744677998875ed1f65c34398c0f85d0323",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -133,7 +133,7 @@
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "465ba275fdeded6a7d039a74e086d181901171ba57f88ac1b8b3d97d0e70d8d9",
+  "js/osd.js": "cc771108911634f36e500488f64bf5a3c64ecbea431a8ed82cbb64e23141eff2",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

@@ -113,6 +113,14 @@ assert.equal(running.opens.length,2);
 assert.equal(running.opens[1].AURA_START_MS,"42750");
 assert.equal(running.opens[1].AURA_EXO_SDR,undefined);
 assert.deepEqual(running.errors,[]);
+// Sustained GPU collapse (SDR_PERF_FALLBACK) falls back seamlessly to native ExoPlayer at live position.
+const perfFail = trial("exo_sdr",false,true);
+perfFail.opens[0].listener.oncurrentplaytime(58200);
+perfFail.opens[0].listener.onerror("SDR_PERF_FALLBACK");
+assert.equal(perfFail.opens.length,2);
+assert.equal(perfFail.opens[1].AURA_START_MS,"58200");
+assert.equal(perfFail.opens[1].AURA_EXO_SDR,undefined);
+assert.deepEqual(perfFail.errors,[]);
 // An error delivered after leaving the film cannot reopen it over a new live session.
 const changed = trial("exo_sdr",false,true);
 changed.player.play("https://example.invalid/live.m3u8",{live:true});
