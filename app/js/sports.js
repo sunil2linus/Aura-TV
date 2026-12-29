@@ -2626,7 +2626,11 @@
         var frame = el("div", "sfav__grid"), list = el("div", "sfav__list"), foot = el("div", "sfav__foot");
         frame.appendChild(list); inn.appendChild(frame); inn.appendChild(foot);
         list.appendChild(el("h1", "sfav__title", esc(searching ? FIND[step] : TITLES[step][0])));
-        if (searching) list.appendChild(el("div", "sfav__field", TV.icon("search", 34) + "<span>" + (setup.q ? esc(setup.q) : "<span class='sfav__ph'>" + esc(step === 1 ? T("A competition, a country") : step === 2 ? T("A club, a city") : T("A country")) + "</span>") + "<i class='caret'></i></span>"));
+        if (searching) {
+            var sf = el("div", "sfav__field", TV.icon("search", 34) + "<span>" + (setup.q ? esc(setup.q) : "<span class='sfav__ph'>" + esc(step === 1 ? T("A competition, a country") : step === 2 ? T("A club, a city") : T("A country")) + "</span>") + "<i class='caret'></i></span>");
+            if (TV.WINDOWS) sf.addEventListener("click", function (ev) { ev.stopPropagation(); tvKeys(); });
+            list.appendChild(sf);
+        }
         else list.appendChild(el("p", "sfav__text", esc(TITLES[step][1])));
         var chipsEl = el("div", "sfav__chips" + (searching ? " sfav__kb" : "")), grid = el("div", "sfav__tiles");
         list.appendChild(chipsEl); list.appendChild(grid);

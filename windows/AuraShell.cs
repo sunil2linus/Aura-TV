@@ -346,9 +346,10 @@ internal sealed class AuraShell : IDisposable
 
             var savedVol = 1.0;
             // Desktop keyboard & media shortcuts:
-            // F11 / Alt+Enter / F (in player): fullscreen | Ctrl+M: Always-on-Top Mini Player |
+            // F11 / Alt+Enter / F (in player): true fullscreen | Ctrl+M: Always-on-Top Mini Player |
+            // Ctrl+F / Ctrl+K: Search | Alt+Left / Mouse Back: Back |
             // Space / MediaPlayPause: play/pause | MediaStop: stop/back | M (in player): mute |
-            // Right-click: quick menu | Double-click (in player): fullscreen | Wheel: navigate.
+            // Right-click: quick menu | Double-click (in player): fullscreen | Wheel: navigate / player volume.
             window.addEventListener('keydown', function (e) {
                 var tag = (e.target && e.target.tagName) || '';
                 var inInput = tag === 'INPUT' || tag === 'TEXTAREA';
@@ -361,6 +362,25 @@ internal sealed class AuraShell : IDisposable
                 if (e.ctrlKey && (e.key === 'm' || e.key === 'M')) {
                     e.preventDefault();
                     try { api.toggleMiniPlayer(); } catch (err) {}
+                    return;
+                }
+                if (!inInput && e.ctrlKey && (e.key === 'f' || e.key === 'F' || e.key === 'k' || e.key === 'K')) {
+                    if (window.TV && TV.shell && TV.shell.go && !(TV.firstRun && TV.firstRun.away && TV.firstRun.away())) {
+                        e.preventDefault();
+                        if (osdOpen && window.__aplKey && TV.KEY) {
+                            window.__aplKey('keydown', TV.KEY.ESC, false);
+                            window.__aplKey('keyup', TV.KEY.ESC, false);
+                        }
+                        try { TV.shell.go('search', true); } catch (err) {}
+                    }
+                    return;
+                }
+                if (!inInput && e.altKey && e.key === 'ArrowLeft') {
+                    if (window.__aplKey && window.TV && TV.KEY) {
+                        e.preventDefault();
+                        window.__aplKey('keydown', TV.KEY.ESC, false);
+                        window.__aplKey('keyup', TV.KEY.ESC, false);
+                    }
                     return;
                 }
                 if (e.key === 'MediaPlayPause') {
@@ -395,6 +415,15 @@ internal sealed class AuraShell : IDisposable
                 }
             }, true);
 
+            // Mouse Back button (XButton1) navigates Back across all screens
+            window.addEventListener('mouseup', function (e) {
+                if (e.button === 3 && window.__aplKey && window.TV && TV.KEY) {
+                    e.preventDefault();
+                    window.__aplKey('keydown', TV.KEY.ESC, false);
+                    window.__aplKey('keyup', TV.KEY.ESC, false);
+                }
+            }, true);
+
             window.addEventListener('contextmenu', function (e) {
                 e.preventDefault();
                 if (window.TV && TV.topNav) {
@@ -425,7 +454,22 @@ internal sealed class AuraShell : IDisposable
             var lastWheel = 0;
             window.addEventListener('wheel', function (e) {
                 if (!window.__aplKey || !window.TV || !TV.KEY) return;
-                if (TV.osd && TV.osd.isOpen && TV.osd.isOpen()) return;
+                var osdOpen = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen());
+                if (osdOpen) {
+                    var osdEl = TV.$ && TV.$('osd');
+                    var menuOpen = !!(TV.$ && TV.$('menu') && TV.$('menu').classList.contains('is-open'));
+                    var popOpen = !!(osdEl && osdEl.querySelector('.osd__pop.is-on'));
+                    var listOpen = !!(osdEl && osdEl.classList.contains('has-list'));
+                    if (!menuOpen && !popOpen && !listOpen) {
+                        var step = e.deltaY < 0 ? 0.05 : -0.05;
+                        try {
+                            var nv = Math.max(0, Math.min(1, Number(api.getVolume()) + step));
+                            api.setVolume(nv);
+                            if (TV.toast) TV.toast('Volume ' + Math.round(nv * 100) + '%');
+                        } catch (err) {}
+                        return;
+                    }
+                }
                 var now = Date.now();
                 if (now - lastWheel < 110) return;
                 lastWheel = now;
@@ -472,10 +516,14 @@ internal sealed class AuraShell : IDisposable
             if (on)
             {
                 _savedState = _videoForm.WindowState;
-                _savedBounds = _videoForm.Bounds;
-                _videoForm.FormBorderStyle = FormBorderStyle.None;
+                _savedBounds = _videoForm.WindowState == FormWindowState.Maximized
+                    ? _videoForm.RestoreBounds
+                    : _videoForm.Bounds;
+                var screenBounds = Screen.FromControl(_videoForm).Bounds;
+                // Restore Normal state BEFORE removing border so borderless fullscreen covers the Windows taskbar
                 _videoForm.WindowState = FormWindowState.Normal;
-                _videoForm.Bounds = Screen.FromControl(_videoForm).Bounds;
+                _videoForm.FormBorderStyle = FormBorderStyle.None;
+                _videoForm.Bounds = screenBounds;
                 _isFullscreen = true;
             }
             else
@@ -486,6 +534,7 @@ internal sealed class AuraShell : IDisposable
                 _isFullscreen = false;
             }
             LayoutStage();
+            EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
         });
     }
 

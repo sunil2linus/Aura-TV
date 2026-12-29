@@ -1263,6 +1263,10 @@ body.is-touch .alert__box .kprompt ~ .alert__buttons .alert__btn.is-focused,
 body.is-windows .alert__box .kprompt ~ .alert__buttons .alert__btn.is-focused { background: rgba(255,255,255,0.16); color: #fff; }
 body.is-touch .alert__box .kprompt ~ .alert__buttons .alert__btn:first-child,
 body.is-windows .alert__box .kprompt ~ .alert__buttons .alert__btn:first-child { background: #f5f5f7; color: #1c1c1e; }
+body.is-windows .tab, body.is-windows .top__update, body.is-windows .btn, body.is-windows .card, body.is-windows .lcard,
+body.is-windows .ep, body.is-windows .pcard, body.is-windows .srow, body.is-windows .set2__cat, body.is-windows .menu__item,
+body.is-windows .pv__btn, body.is-windows .pv__tab, body.is-windows .chip, body.is-windows .alert__btn,
+body.is-windows .frun__btn, body.is-windows .frun__top, body.is-windows .status__fs { cursor: pointer; }
 
 /* ---------- 15. Polish pass: one glass language for bars, menus and dialogs ----------
    Menus and dialogs are the same frosted panel (one radius, one rim, one shadow), their choices the same white pill

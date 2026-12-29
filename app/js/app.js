@@ -202,7 +202,7 @@
             // a page opened by the first-run setup: Back goes back to the setup, never to the tabs
             var inSetup = !!(TV.firstRun && TV.firstRun.away());
             if (TV.isBack(code)) {
-                if (v.backHandled && v.backHandled()) return;
+                if (v.backHandled && v.backHandled(code)) return;
                 if (inSetup) { TV.firstRun.resume(); return; }
                 toTabs();
                 if (phone) screen.key(code);        // the tabs' focus means nothing to a finger: their Back at once

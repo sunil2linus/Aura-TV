@@ -10,7 +10,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    var root, field, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
+    var root, field, winInp = null, winClr = null, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
     var sugChips = [], sugIdx = 0;
 
     function getRecent() {
@@ -92,11 +92,112 @@
         root = TV.$("v-search");
         root.innerHTML = "";
         field = el("div", "search__field");
+        winInp = null;
+        winClr = null;
+        if (TV.WINDOWS) {
+            field.classList.add("search__field--native");
+            field.innerHTML = TV.icon("search", 34);
+            winInp = document.createElement("input");
+            winInp.type = "text";
+            winInp.className = "search__input";
+            winInp.placeholder = T("Channels, movies, series");
+            winInp.setAttribute("aria-label", T("Search"));
+            winInp.setAttribute("autocomplete", "off");
+            winInp.setAttribute("autocapitalize", "off");
+            winInp.setAttribute("autocorrect", "off");
+            winInp.spellcheck = false;
+            winClr = el("button", "search__clr", "×");
+            winClr.type = "button";
+            winClr.setAttribute("aria-label", "Clear");
+            winClr.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                query = "";
+                winInp.value = "";
+                syncWinClear();
+                run();
+                zone = "field";
+                paint();
+                focusWinInput();
+            });
+            field.appendChild(winInp);
+            field.appendChild(winClr);
+            field.addEventListener("click", function (ev) {
+                if (ev.target === winClr) return;
+                zone = "field";
+                if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") TV.shell.toView();
+                paint();
+                focusWinInput();
+            });
+            winInp.addEventListener("input", function () {
+                query = String(winInp.value || "").slice(0, 60);
+                if (winInp.value !== query) winInp.value = query;
+                syncWinClear();
+                zone = "field";
+                paint();
+                runSoon();
+            });
+            winInp.addEventListener("focus", function () {
+                zone = "field";
+                if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") TV.shell.toView();
+                paint();
+            });
+            winInp.addEventListener("keydown", function (ev) {
+                var c = ev.keyCode;
+                if (c === 13) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    query = String(winInp.value || "").slice(0, 60);
+                    saveRecent(query);
+                    runSoon.cancel();
+                    if (ranFor !== query) run();
+                    if (strips.length) { zone = 0; winInp.blur(); paint(); }
+                    return;
+                }
+                if (c === 40) { // Down arrow -> browse results or suggestions
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (strips.length) { zone = 0; winInp.blur(); TV.sound.tick(); paint(); }
+                    else if (sugChips.length) { zone = "sug"; sugIdx = 0; winInp.blur(); TV.sound.tick(); paint(); }
+                    return;
+                }
+                if (c === 38) { // Up arrow -> top tabs
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    winInp.blur();
+                    if (TV.shell && TV.shell.toTabs) TV.shell.toTabs();
+                    return;
+                }
+                if (c === 27) { // Esc -> clear search if non-empty, else return to tabs
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (winInp.value) {
+                        query = "";
+                        winInp.value = "";
+                        syncWinClear();
+                        run();
+                        paint();
+                    } else {
+                        winInp.blur();
+                        if (TV.shell && TV.shell.toTabs) TV.shell.toTabs();
+                    }
+                }
+            });
+        }
         results = el("div", "search__results");
         resIn = el("div", "search__in");
         results.appendChild(resIn);
         root.appendChild(field); root.appendChild(results);
         drawField();
+    }
+    function syncWinClear() {
+        if (winClr) winClr.classList.toggle("is-on", !!query);
+    }
+    function focusWinInput() {
+        if (!winInp || !visible) return;
+        setTimeout(function () {
+            if (!winInp || !visible || zone !== "field") return;
+            try { winInp.focus(); } catch (e) {}
+        }, 20);
     }
     /* The TV's own keyboard (Gboard, Samsung's, LG's): what you type there searches as you type */
     function tvKeyboard() {
@@ -118,6 +219,11 @@
             onCancel: function () { query = before; drawField(); run(); paint(); } });
     }
     function drawField() {
+        if (winInp) {
+            if (winInp.value !== query) winInp.value = query;
+            syncWinClear();
+            return;
+        }
         field.innerHTML = TV.icon("search", 36) + "<span>" + (query ? "<bdi>" + esc(query) + "</bdi>" : "<span class='search__ph'>" + esc(T("Channels, movies, series")) + "</span>") + "<i class='caret'></i></span>";
     }
     /* A real keyboard (PC, Bluetooth) types into the field too */
@@ -240,10 +346,10 @@
     }
 
     var view = {
-        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); if (!query) renderEmptySuggestions(); else paint(); if (D.prefold) D.prefold(); },
-        hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
-        enter: function () { zone = "field"; paint(); },
-        blur: function () { paint(); },
+        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); if (!query) renderEmptySuggestions(); else paint(); if (D.prefold) D.prefold(); if (winInp && zone === "field") focusWinInput(); },
+        hide: function () { visible = false; if (winInp) { try { winInp.blur(); } catch (e) {} } TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
+        enter: function () { zone = "field"; paint(); focusWinInput(); },
+        blur: function () { if (winInp) { try { winInp.blur(); } catch (e) {} } paint(); },
         key: function (code) {
             var K = TV.KEY;
             if (code >= 65 && code <= 90) { type(String.fromCharCode(code + 32)); return true; }          // a real keyboard (PC, Bluetooth)
@@ -263,25 +369,29 @@
             if (zone === "sug") {
                 if (code === K.LEFT) { if (sugIdx > 0) { sugIdx--; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
                 if (code === K.RIGHT) { if (sugIdx < sugChips.length - 1) { sugIdx++; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
-                if (code === K.UP || TV.isBack(code)) { zone = "field"; TV.sound.tick(); paint(); return true; }
+                if (code === K.UP || TV.isBack(code)) { zone = "field"; TV.sound.tick(); paint(); focusWinInput(); return true; }
                 return true;
             }
             var s = strips[zone];
             if (code === K.LEFT || code === K.RIGHT) { if (!s.move(code === K.LEFT ? -1 : 1)) TV.sound.edge(); return true; }
-            if (code === K.UP) { if (zone === 0) zone = "field"; else zone--; TV.sound.tick(); paint(); return true; }
+            if (code === K.UP) { if (zone === 0) { zone = "field"; focusWinInput(); } else zone--; TV.sound.tick(); paint(); return true; }
             if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
-            if (TV.isBack(code)) { zone = "field"; paint(); return true; }
+            if (TV.isBack(code)) { zone = "field"; paint(); focusWinInput(); return true; }
             return false;
         },
         ok: function () {
-            if (zone === "field") { tvKeyboard(); return; }
+            if (zone === "field") { if (winInp) { focusWinInput(); return; } tvKeyboard(); return; }
             if (zone === "sug") { if (sugChips[sugIdx]) sugChips[sugIdx].run(); return; }
             var s = strips[zone], it = s.current();
             if (!it) return;
             saveRecent(query);
             if (s.kindOf === "channel") TV.live.play(it, s.items); else TV.detail.open(it);
         },
-        backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return !document.body.classList.contains("is-mobile"); } return false; },
+        backHandled: function (code) {
+            if (code === TV.KEY.BACKSPACE && zone === "field" && query) { type("del"); return true; }
+            if (zone !== "field") { zone = "field"; paint(); focusWinInput(); return !document.body.classList.contains("is-mobile"); }
+            return false;
+        },
         canHold: function () { return typeof zone === "number" && strips[zone] && !!strips[zone].current(); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();

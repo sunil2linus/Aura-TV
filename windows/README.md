@@ -26,9 +26,11 @@ windows\bin\Release\net8.0-windows\AuraTV.exe
 ```
 
 ## Desktop Shortcuts
-- `F11`, `Alt+Enter`, `F` (in player), or double-click video — Toggle borderless fullscreen
+- Top-right / player bar **Fullscreen button**, `F11`, `Alt+Enter`, `F` (in player), or double-click video — Toggle true borderless fullscreen
+- `Ctrl+F` or `Ctrl+K` — Jump to Search (native text box with Backspace, `Ctrl+A`, `Ctrl+C`, `Ctrl+V`, `Delete`, clear button)
 - `Ctrl+M` — Toggle Always-on-Top Mini Player (Windows PiP)
 - `Space` or `MediaPlayPause` — Play / Pause
-- `M` (in player) — Mute / Unmute
+- `M` (in player) — Mute / Unmute | Mouse wheel in player — Volume ±5%
+- `Alt+Left` or Mouse Back button — Go Back
 - `Right-click` — Open quick menu (picture tuning, subtitles, audio, versions, stream info)
-- `Arrow keys` / `Enter` / `Esc` / `Backspace` / Mouse click & wheel — Navigate UI & player controls
+- `Arrow keys` / `Enter` / `Esc` / Mouse click & wheel — Navigate UI & player controls

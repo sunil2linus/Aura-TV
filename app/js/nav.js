@@ -280,6 +280,7 @@
         if (TV.wakeDelay) TV.wakeDelay();
         var ae = document.activeElement;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;   // typing: the field has the keys
+        if (e.ctrlKey || e.altKey || e.metaKey) return;                            // desktop shortcuts (Ctrl+A/C/V/F/K/M, Alt+Enter/Left/F4)
         var code = e.keyCode;
         if (vertical && vertical.code !== code) stopVertical();
         if (vertical && vertical.active) { e.preventDefault(); return; }

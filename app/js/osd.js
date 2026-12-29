@@ -1385,8 +1385,8 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info" };
-    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info" };
+    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info", fullscreen: "expand" };
+    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info", fullscreen: "Fullscreen (F11)" };
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -1589,12 +1589,20 @@
         out.push("audio");
         if (hasQuality()) out.push("quality");
         out.push("picture", "info");
+        if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) out.push("fullscreen");
         return out;
     }
     function hasVodVersions() {
         return !!(vod && vod.item && ((TV.detail && TV.detail.hasVersions && TV.detail.hasVersions(vod)) || vod.item._sUrl || vod.item._imdb || (vod.item.versions && vod.item.versions.length > 1)));
     }
-    function vodIcons() { return ["restart", "subs", "audio"].concat(hasVodVersions() ? ["versions"] : [], hasQuality() ? ["quality"] : [], ["picture", "info"]); }
+    function vodIcons() {
+        return ["restart", "subs", "audio"].concat(
+            hasVodVersions() ? ["versions"] : [],
+            hasQuality() ? ["quality"] : [],
+            ["picture", "info"],
+            (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) ? ["fullscreen"] : []
+        );
+    }
     /* The live bar is made once per channel and patched: its text when the programme or the minutes change, the
        icons' focus as the remote moves (1.5.0.4 made the logo, the text and every icon again at each step and every
        15 s, every second in timeshift) */
@@ -1626,7 +1634,11 @@
             var box = el("div", "pv__icons osd__liveicons");
             icons.forEach(function (k) {
                 if (k === "golive") { box.appendChild(el("div", "pv__btn pv__btn--text", TV.icon("fwd10", 24) + "<span>" + esc(T("Back to Live")) + "</span>")); return; }
-                box.appendChild(el("div", "pv__btn", TV.icon(k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : BTN_ICON[k], 30)));
+                var icName = k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : (k === "fullscreen" && document.body && document.body.classList.contains("is-win-fs") ? "compress" : BTN_ICON[k]);
+                var b = el("div", "pv__btn", TV.icon(icName, 30));
+                b.setAttribute("data-kind", k);
+                if (BTN_LABEL[k]) { b.setAttribute("title", BTN_LABEL[k]); b.setAttribute("aria-label", BTN_LABEL[k]); }
+                box.appendChild(b);
             });
             if (lv.box && lv.box.parentNode) bar.replaceChild(box, lv.box); else bar.appendChild(box);
             lv.box = box;
@@ -2351,7 +2363,7 @@
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
         bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span></div><div class='pv__title'></div></div>" +
-            "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; return "<div class='pv__btn' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(BTN_ICON[k], 30) + "</div>"; }).join("") + "</div></div>" +
+            "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; var icName = k === "fullscreen" && document.body && document.body.classList.contains("is-win-fs") ? "compress" : BTN_ICON[k]; return "<div class='pv__btn' data-kind='" + esc(k) + "' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(icName, 30) + "</div>"; }).join("") + "</div></div>" +
             "<div class='osd__seek'><div class='bar'><i></i><em></em><span class='osd__chmarks'></span><b class='osd__bubble'><img class='osd__trick' alt=''><span></span><small></small><strong class='osd__bchap'></strong></b><u></u></div></div>" +
             "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
             "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
@@ -3012,7 +3024,7 @@
         ok: function () {
             if (pop) { popOk(); return; }
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "fullscreen") { try { global.APLAndroid.toggleFullscreen(); } catch (e) {} return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     if (listMode === "cats") {
@@ -3045,6 +3057,7 @@
                 var ik = (vb && vb.kinds[iconIndex]) || "subs";
                 if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
                 if (ik === "versions") { if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
+                if (ik === "fullscreen") { try { global.APLAndroid.toggleFullscreen(); } catch (e) {} return; }
                 openPop(ik);
                 return;
             }

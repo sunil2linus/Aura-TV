@@ -1297,7 +1297,7 @@
 
         // 11. Search field tap
         var searchField = closest(target, ".search__field");
-        if (searchField && scope.contains(searchField)) {
+        if (searchField && scope.contains(searchField) && !searchField.classList.contains("search__field--native")) {
             ensureViewFocus();
             moveVerticallyToContainer(scope, searchField);
             sendOk();

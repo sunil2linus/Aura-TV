@@ -1870,4 +1870,37 @@
        be painted again (40 ms of an LG G5's graphics chip each time) */
     function tick() { var c = TV.$("clock"), t = TV.hhmm(new Date()); if (c && c.textContent !== t) c.textContent = t; readNet(); }
     tick(); setInterval(tick, 10000);
+
+    /* ---------- Windows desktop fullscreen toggle button (Stremio-style, in #status bar) ---------- */
+    if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) {
+        (function () {
+            var st = TV.$("status");
+            if (!st || TV.$("winFsBtn")) return;
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.id = "winFsBtn";
+            btn.className = "status__fs";
+            function syncWinFs(on) {
+                var isFs = !!on;
+                if (document.body) document.body.classList.toggle("is-win-fs", isFs);
+                btn.innerHTML = TV.icon(isFs ? "compress" : "expand", 24);
+                var lbl = isFs ? "Exit Fullscreen (F11)" : "Fullscreen (F11)";
+                btn.setAttribute("title", lbl);
+                btn.setAttribute("aria-label", lbl);
+                var osdFs = document.querySelectorAll(".pv__btn[data-kind='fullscreen']");
+                for (var i = 0; i < osdFs.length; i++) {
+                    osdFs[i].innerHTML = TV.icon(isFs ? "compress" : "expand", 30);
+                    osdFs[i].setAttribute("title", lbl);
+                    osdFs[i].setAttribute("aria-label", lbl);
+                }
+            }
+            btn.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                try { global.APLAndroid.toggleFullscreen(); } catch (e) {}
+            });
+            st.appendChild(btn);
+            global.__aplFullscreenChanged = syncWinFs;
+            syncWinFs(false);
+        })();
+    }
 })(window);
