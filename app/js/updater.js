@@ -29,8 +29,8 @@
     var pendingPkgTries = 0;
     var apkStatus = null;       // persists while the progress dialog is hidden
     var REPO = !U.REPO || U.REPO === "sunil2linus/APL-TV" ? "sunil2linus/Aura-TV" : U.REPO;
-    var RELEASE_TAG = TV.IOS ? "aura-tv-ios-latest" : "aura-tv-latest";
-    var PKG_ASSET = TV.IOS ? "aura-tv-ios.ipa" : "aura-tv-android.apk";
+    var RELEASE_TAG = TV.IOS ? "aura-tv-ios-latest" : TV.WINDOWS ? "aura-tv-windows-latest" : "aura-tv-latest";
+    var PKG_ASSET = TV.IOS ? "aura-tv-ios.ipa" : TV.WINDOWS ? "aura-tv-windows-x64.zip" : "aura-tv-android.apk";
     var RELEASE = "https://github.com/" + REPO + "/releases/tag/" + RELEASE_TAG;
     var DEFAULT_APK = "https://github.com/" + REPO + "/releases/download/" + RELEASE_TAG + "/" + PKG_ASSET;
 
@@ -133,7 +133,7 @@
             var v = result.version, pkgNeed = result.available;
             var mine = (v && v.platforms && v.platforms[TV.PLATFORM]) || {};
             var notes = cleanNotes((mine && mine.notes) || (v && v.notes) || "");
-            var apkUrl = TV.IOS ? ((mine && mine.ipaUrl) || DEFAULT_APK) : ((v && v.platforms && v.platforms.android && v.platforms.android.apkUrl) || DEFAULT_APK);
+            var apkUrl = TV.IOS ? ((mine && mine.ipaUrl) || DEFAULT_APK) : TV.WINDOWS ? ((mine && mine.zipUrl) || DEFAULT_APK) : ((v && v.platforms && v.platforms.android && v.platforms.android.apkUrl) || DEFAULT_APK);
 
             // 1. Verified Android APK update takes top priority (bundles latest native + web code together)
             if (pkgNeed) {
@@ -520,8 +520,8 @@
         if (want && (!have || !/^\d+(\.\d+)*$/.test(have))) { pkgUnknown = true; TV.log("update: app package version unreadable (" + have + ")"); }
         if (!want || !have || !/^\d+(\.\d+)*$/.test(have)) { setNeed(""); return ""; }
         if (U.cmp(want, have) <= 0) return "";
-        // The Android release always includes the latest web assets. iOS has its own schedule.
-        return !TV.IOS && v.version && U.cmp(v.version, want) > 0 ? v.version : want;
+        // The Android release always includes the latest web assets. iOS and Windows have their own schedules.
+        return !TV.IOS && !TV.WINDOWS && v.version && U.cmp(v.version, want) > 0 ? v.version : want;
     }
     // A manifest can land before its matching APK. Check the published release
     // before prompting and cache only successful checks for this version.

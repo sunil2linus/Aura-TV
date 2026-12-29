@@ -52,7 +52,8 @@ html, body {
     cursor: none;
     user-select: none;
 }
-body.is-preview { cursor: default; }
+body.is-preview, body.is-windows { cursor: default; }
+body.is-windows.is-fullscreen.cursor-idle { cursor: none; }
 .ime { position: fixed; left: -2000px; top: 0; width: 600px; height: 60px; opacity: 0; }
 
 /* ===================== VIDEO PLANE ===================== */

@@ -1,0 +1,71 @@
+name: Aura TV Windows (x64)
+
+# Builds the portable Aura TV Windows 10/11 desktop app (WebView2 + libmpv hardware player)
+# and publishes aura-tv-windows-x64.zip to the "aura-tv-windows-latest" GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [aura-tv]
+    paths:
+      - "app/fork-version.txt"
+      - "app/config.xml"
+      - "windows/**"
+      - ".github/workflows/build-windows-exe.yml"
+
+concurrency:
+  group: aura-windows-release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Fetch 64-bit libmpv (mpv-2.dll)
+        shell: pwsh
+        run: ./windows/fetch-mpv.ps1
+
+      - name: Publish portable Aura TV (win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/AuraTV.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist/aura-tv-windows-x64
+          if (-not (Test-Path dist/aura-tv-windows-x64/mpv-2.dll)) {
+            throw "mpv-2.dll missing from published output"
+          }
+          if (-not (Test-Path dist/aura-tv-windows-x64/app/index.html)) {
+            throw "app/index.html missing from published output"
+          }
+          Compress-Archive -Path dist/aura-tv-windows-x64/* -DestinationPath dist/aura-tv-windows-x64.zip -Force
+          $hash = (Get-FileHash dist/aura-tv-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  aura-tv-windows-x64.zip" | Set-Content -Path dist/SHA256SUMS-windows.txt -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-tv-windows-x64
+          path: |
+            dist/aura-tv-windows-x64.zip
+            dist/SHA256SUMS-windows.txt
+
+      - name: GitHub Release "aura-tv-windows-latest"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $base = ([xml](Get-Content app/config.xml)).widget.version
+          $fork = (Get-Content app/fork-version.txt).Trim()
+          $version = "$base.$fork"
+          gh release view aura-tv-windows-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create aura-tv-windows-latest --title "Aura TV for Windows (x64)" --notes "Portable Aura TV for Windows 10/11 (WebView2 + libmpv hardware D3D11 player)."
+          }
+          gh release upload aura-tv-windows-latest dist/aura-tv-windows-x64.zip dist/SHA256SUMS-windows.txt --clobber
+          gh release edit aura-tv-windows-latest --notes "Aura TV $version for Windows 10/11 (x64 portable, WebView2 + libmpv). Built from $env:GITHUB_SHA."

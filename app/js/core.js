@@ -13,9 +13,10 @@
     TV.TIZEN = !!global.tizen;
     TV.WEBOS = !TV.TIZEN && !!(global.PalmSystem || global.PalmServiceBridge || global.webOSSystem);
     TV.IOS = !TV.TIZEN && !TV.WEBOS && !!(global.APLAndroid && global.APLAndroid.platform && global.APLAndroid.platform() === "ios");
-    TV.ANDROID = !TV.TIZEN && !TV.WEBOS && !!global.APLAndroid;      // the Android app (android/) and iOS wrapper (ios/), js/android.js
+    TV.WINDOWS = !TV.TIZEN && !TV.WEBOS && !!(global.APLAndroid && global.APLAndroid.platform && global.APLAndroid.platform() === "windows");
+    TV.ANDROID = !TV.TIZEN && !TV.WEBOS && !!global.APLAndroid;      // the Android app (android/), iOS wrapper (ios/) and Windows app (windows/), js/android.js
     TV.PREVIEW = !TV.TIZEN && !TV.WEBOS && !TV.ANDROID;
-    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.IOS ? "ios" : TV.ANDROID ? "android" : "preview";
+    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.IOS ? "ios" : TV.WINDOWS ? "windows" : TV.ANDROID ? "android" : "preview";
     /* A device with little memory (a Fire TV Stick has 1 GB for everything, 0.2 free while a channel plays): the page
        was stopped by Android when the playlist's refresh came on top of the video and the guides. TV.LOW_RAM is what the
        device says; TV.SMALL (below, with Settings > Display > Light Mode) keeps the heavy work away from playback
@@ -27,8 +28,8 @@
         try {
             /* Android's own "low-RAM device" counts too (a crash report: a Hisense of 1.8 GB that Android calls low-RAM,
                closed during a movie with Light Mode off) */
-            if (TV.ANDROID && global.APLAndroid.memory) { var m = JSON.parse(global.APLAndroid.memory() || "{}"); TV.RAM_MB = m.total || 0; if (TV.IOS) return false; return (TV.RAM_MB > 0 && TV.RAM_MB < 1600) || m.small === true; }
-            if (TV.IOS) return false;
+            if (TV.ANDROID && global.APLAndroid.memory) { var m = JSON.parse(global.APLAndroid.memory() || "{}"); TV.RAM_MB = m.total || 0; if (TV.IOS || TV.WINDOWS) return false; return (TV.RAM_MB > 0 && TV.RAM_MB < 1600) || m.small === true; }
+            if (TV.IOS || TV.WINDOWS) return false;
             // an older Android package: the browser's own figure, rounded down (1 = 1 to 2 GB)
             var dm = global.navigator.deviceMemory;
             if (TV.ANDROID && dm) { TV.RAM_MB = dm * 1024; return dm <= 1; }
@@ -40,6 +41,10 @@
     if (TV.IOS) {
         document.documentElement.classList.add("is-ios");
         if (document.body) document.body.classList.add("is-ios");
+    }
+    if (TV.WINDOWS) {
+        document.documentElement.classList.add("is-windows");
+        if (document.body) document.body.classList.add("is-windows");
     }
     if (TV.WEBOS) {
         document.documentElement.classList.add("is-webos");
@@ -209,7 +214,7 @@
     try { TV.FIRETV = TV.ANDROID && /^amazon\b/i.test(global.APLAndroid.model ? global.APLAndroid.model() : ""); } catch (e) {}
     if (TV.FIRETV) DEFAULTS.liveFormat = "m3u8";
     /* Light Mode (Settings > Display): Automatic (the device's memory, TV.LOW_RAM), On (a TV that lags with 2 GB), Off */
-    TV.SMALL = TV.ANDROID && !TV.IOS && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.LOW_RAM));
+    TV.SMALL = TV.ANDROID && !TV.IOS && !TV.WINDOWS && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.LOW_RAM));
     try { if (TV.ANDROID && global.APLAndroid.light) global.APLAndroid.light(TV.SMALL); } catch (e) {}     // Helper.java, Player.java
     // css/tv2.css: Light Mode keeps the plain white ring on the focused cover; other devices get the Apple TV lift
     try { if (document.body) document.body.classList.toggle("is-light", !!TV.SMALL); } catch (e) {}
