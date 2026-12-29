@@ -5,13 +5,16 @@ namespace AuraTV;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static int Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length > 0 && args[0].Equals("--self-test", StringComparison.OrdinalIgnoreCase))
+        {
+            return SelfTests.Run();
+        }
 
+        ApplicationConfiguration.Initialize();
         using var shell = new AuraShell();
         Application.Run(shell.MainForm);
+        return 0;
     }
 }

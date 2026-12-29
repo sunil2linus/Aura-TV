@@ -117,6 +117,9 @@ internal sealed class HelperServer : IDisposable
                     return;
                 }
 
+                if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(target, UriKind.Absolute, out var absUri))
+                    target = absUri.PathAndQuery;
+
                 int qi = target.IndexOf('?');
                 string path = qi >= 0 ? target[..qi] : target;
                 var q = HttpUtility.ParseQueryString(qi >= 0 ? target[(qi + 1)..] : "");

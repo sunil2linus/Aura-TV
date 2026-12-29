@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 
 namespace AuraTV;
@@ -15,29 +16,51 @@ public sealed class Bridge
     private readonly HelperServer _helper;
     private readonly SecureStore _secure;
     private readonly DebridClient _debrid;
+    private readonly TorrentScraper _scraper;
+    private readonly WindowsUpdater _updater;
     private readonly List<string> _vodLogs = new();
     private readonly object _logLock = new();
     private double _brightness = 1.0;
 
-    internal Bridge(AuraShell shell, MpvPlayer player, HelperServer helper, SecureStore secure, DebridClient debrid)
+    internal Bridge(
+        AuraShell shell,
+        MpvPlayer player,
+        HelperServer helper,
+        SecureStore secure,
+        DebridClient debrid,
+        TorrentScraper scraper,
+        WindowsUpdater updater)
     {
         _shell = shell;
         _player = player;
         _helper = helper;
         _secure = secure;
         _debrid = debrid;
+        _scraper = scraper;
+        _updater = updater;
+    }
+
+    private void AuraCallback(int reqId, string jsonPayload)
+    {
+        // Mirrors MainActivity.java auraCb: passes a JSON-escaped string to window.__auraCb(reqId, str)
+        _shell.EvalScript($"window.__auraCb&&window.__auraCb({reqId},{JsonSerializer.Serialize(jsonPayload ?? "")});");
     }
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.155";
+    public string version() => "1.5.0.156";
     public string model() => "Windows Desktop";
     public bool isTv() => true;
+    public bool isMobile() => false;
     public bool isShield() => false;
     public bool isWifi() => true;
     public bool canUhd() => true;
     public bool supportsExoSdr() => true;
     public bool supportsNativeMultiview() => false;
+    public bool supportsCatalogScan() => false;
+    public bool isCatalogScanRunning() => false;
+    public void catalogScan(bool on, int left, string title, string text) { }
+    public string request() => "";
     public string memory()
     {
         try
@@ -104,12 +127,13 @@ public sealed class Bridge
     public void background() => _shell.MinimizeApp();
 
     // ---- External links ----
-    public void openLink(string url) => OpenBrowser(url);
-    public void openExternal(string url, string title) => OpenBrowser(url);
-    private static void OpenBrowser(string url)
+    public bool openLink(string url) => OpenBrowser(url);
+    public bool openExternal(string url, string title) => OpenBrowser(url);
+    private static bool OpenBrowser(string url)
     {
-        if (string.IsNullOrWhiteSpace(url) || (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        if (string.IsNullOrWhiteSpace(url) || (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) return false;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return true; }
+        catch { return false; }
     }
 
     // ---- Text editing & stubs ----
@@ -122,51 +146,131 @@ public sealed class Bridge
     public void mvStop(int idx) { }
     public void mvStopAll() { }
 
-    // ---- Debrid & scraper bridge ----
-    public void setDebridKeys(string rd, string tb, string ad, string pm) => _debrid.SetKeys(rd, tb, ad, pm);
+    // ---- Debrid & On-Device Torrent Scrapers (1:1 Android MainActivity contract) ----
     public string debridStatus() => _debrid.StatusJson();
-    public void setScrapersEnabled(bool on) { }
-    public void setScraperIndexes(string json) { }
+    public void setDebridKeys(string rdKey, string tbKey) => _debrid.SetKeys(rdKey, tbKey);
+    public void setScrapersEnabled(bool on) => _debrid.SetScrapersEnabled(on);
+    public void setScraperIndexes(string json) => _scraper.SetIndexes(json);
 
-    public void testDebridAsync(string cbId, string provider, string key)
+    public void testDebridAsync(int reqId, string service, string key)
     {
         Task.Run(async () =>
         {
-            string res = await _debrid.TestAsync(provider, key);
-            _shell.EvalScript($"window.__aplDebridTest && window.__aplDebridTest({JsonSerializer.Serialize(cbId)}, {res});");
+            string res = await _debrid.TestAsync(service, key);
+            AuraCallback(reqId, res);
         });
     }
 
-    public void resolveDebridAsync(string cbId, string url)
+    public void resolveDebridAsync(int reqId, string debridUri)
     {
         Task.Run(async () =>
         {
-            string res = await _debrid.ResolveAsync(url);
-            _shell.EvalScript($"window.__aplDebridResolve && window.__aplDebridResolve({JsonSerializer.Serialize(cbId)}, {res});");
+            try
+            {
+                string url = await _debrid.ResolveAsync(debridUri);
+                AuraCallback(reqId, JsonSerializer.Serialize(new { url, error = "" }));
+            }
+            catch (DebridClient.ProviderBlockedException b)
+            {
+                AuraCallback(reqId, JsonSerializer.Serialize(new { url = "", error = b.Message, retryAt = b.UntilMs }));
+            }
+            catch (Exception ex)
+            {
+                AuraCallback(reqId, JsonSerializer.Serialize(new { url = "", error = ex.Message ?? "Debrid resolution failed" }));
+            }
         });
     }
 
-    public void scrapeWithStatusAsync(string cbId, string queryJson)
+    public void scrapeAsync(int reqId, string type, string imdb, string title, int year, int season, int ep)
     {
-        // On-device torrent scraper port comes in Phase 2; return clean empty list so Stremio addons work seamlessly.
-        _shell.EvalScript($"window.__aplScrapeResult && window.__aplScrapeResult({JsonSerializer.Serialize(cbId)}, {{\"items\":[],\"status\":[]}});");
+        Task.Run(async () =>
+        {
+            var res = await _scraper.ScrapeAsync(type, imdb, title, year, season, ep, background: false);
+            AuraCallback(reqId, res.StreamsJson());
+        });
     }
 
-    // ---- Logs & crash reporting ----
+    public void scrapeWithStatusAsync(int reqId, string type, string imdb, string title, int year, int season, int ep, bool background)
+    {
+        Task.Run(async () =>
+        {
+            var res = await _scraper.ScrapeAsync(type, imdb, title, year, season, ep, background);
+            AuraCallback(reqId, res.StatusJson());
+        });
+    }
+
+    // ---- In-app Windows Auto-Updater (matches Android installApkUpdate contract) ----
+    public bool canInstallApks() => true;
+    public void openUnknownSources() { }
+    public void installApkUpdate(string url) => _updater.StartDownloadAndInstall(url);
+    public string readyApkVersion() => _updater.ReadyVersion;
+    public void reopenApkInstaller() => _updater.ReopenInstaller();
+
+    // ---- Diagnostics, Logs & Crash reporting ----
     public void vodLog(string tag, string msg)
     {
         lock (_logLock)
         {
             _vodLogs.Add($"{DateTime.Now:HH:mm:ss.fff} [{tag}] {msg}");
-            if (_vodLogs.Count > 1000) _vodLogs.RemoveAt(0);
+            if (_vodLogs.Count > 1500) _vodLogs.RemoveAt(0);
         }
     }
+
     public void clearVodLog() { lock (_logLock) _vodLogs.Clear(); }
-    public string exportVodLog()
+
+    public string exportVodLog(bool share)
     {
         lock (_logLock) return string.Join("\n", _vodLogs);
     }
-    public string exportDiagLog() => exportVodLog();
+
+    public string exportDiagLog(string metaJson)
+    {
+        try
+        {
+            bool viewOnly = false;
+            if (!string.IsNullOrWhiteSpace(metaJson))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(metaJson);
+                    viewOnly = doc.RootElement.TryGetProperty("viewOnly", out var vo) && vo.ValueKind == JsonValueKind.True;
+                }
+                catch { }
+            }
+            string header = $"Aura TV Windows {version()} | OS={Environment.OSVersion} | mpv={(_player.IsAvailable ? "ok" : _player.UnavailableReason)}\n";
+            string logs;
+            lock (_logLock) logs = string.Join("\n", _vodLogs);
+            string full = header + logs + "\n";
+            string tail = full.Length > 4500 ? "...(earlier lines omitted)...\n" + full[^4500..] : full;
+            byte[] bytes = Encoding.UTF8.GetBytes(full);
+
+            if (viewOnly)
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, saved = false, shared = false, path = "", filename = "",
+                    bytes = bytes.Length, token = "", urls = Array.Empty<string>(), tail
+                });
+            }
+
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(downloads);
+            string fname = $"AuraTV-diag-{DateTime.Now:yyyyMMdd-HHmmss}.txt";
+            string path = Path.Combine(downloads, fname);
+            File.WriteAllBytes(path, bytes);
+
+            return JsonSerializer.Serialize(new
+            {
+                ok = true, saved = true, shared = false, sharePending = false,
+                path, filename = fname, bytes = bytes.Length, token = "", urls = Array.Empty<string>(), tail
+            });
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message });
+        }
+    }
+
     public string crashReport() => "";
     public void crashDone() { }
 }

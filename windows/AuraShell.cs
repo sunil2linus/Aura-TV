@@ -47,6 +47,8 @@ internal sealed class AuraShell : IDisposable
         }
     }
 
+    private sealed record WindowPrefs(int X, int Y, int W, int H, bool Maximized);
+
     private readonly Form _videoForm;
     private readonly Panel _videoPanel;
     private readonly GlassOverlayForm _overlayForm;
@@ -54,8 +56,11 @@ internal sealed class AuraShell : IDisposable
     private readonly HelperServer _helper;
     private readonly SecureStore _secure;
     private readonly DebridClient _debrid;
+    private readonly TorrentScraper _scraper;
+    private readonly WindowsUpdater _updater;
     private readonly MpvPlayer _player;
     private readonly Bridge _bridge;
+    private readonly string _windowPrefsPath;
 
     private bool _isFullscreen;
     private bool _isMini;
@@ -68,10 +73,13 @@ internal sealed class AuraShell : IDisposable
 
     public AuraShell()
     {
+        string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AuraTV");
+        Directory.CreateDirectory(dataDir);
+        _windowPrefsPath = Path.Combine(dataDir, "window.json");
+
         _helper = new HelperServer();
         _helper.Start();
         _secure = new SecureStore();
-        _debrid = new DebridClient();
 
         _videoForm = new Form
         {
@@ -81,10 +89,23 @@ internal sealed class AuraShell : IDisposable
             ClientSize = new Size(1280, 720),
             MinimumSize = new Size(640, 360)
         };
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+            {
+                var ico = Icon.ExtractAssociatedIcon(exe);
+                if (ico != null) _videoForm.Icon = ico;
+            }
+        }
+        catch { }
+
+        RestoreWindowPrefs();
+
         _videoPanel = new Panel
         {
             BackColor = Color.Black,
-            Bounds = new Rectangle(0, 0, 1280, 720)
+            Bounds = new Rectangle(0, 0, _videoForm.ClientSize.Width, _videoForm.ClientSize.Height)
         };
         _videoForm.Controls.Add(_videoPanel);
 
@@ -94,7 +115,12 @@ internal sealed class AuraShell : IDisposable
         ApplyDarkTitleBar(_videoForm.Handle);
 
         _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect);
-        _bridge = new Bridge(this, _player, _helper, _secure, _debrid);
+        Action<string, string>? bridgeLog = null;
+        _debrid = new DebridClient(_secure, (t, m) => bridgeLog?.Invoke(t, m));
+        _scraper = new TorrentScraper(_debrid, (t, m) => bridgeLog?.Invoke(t, m));
+        _updater = new WindowsUpdater(EmitUpdateState, ExitApp, (t, m) => bridgeLog?.Invoke(t, m));
+        _bridge = new Bridge(this, _player, _helper, _secure, _debrid, _scraper, _updater);
+        bridgeLog = _bridge.vodLog;
 
         _webView = new WebView2
         {
@@ -130,12 +156,17 @@ internal sealed class AuraShell : IDisposable
                 LayoutStage();
             }
         };
-        _videoForm.FormClosing += (_, _) => _closing = true;
+        _videoForm.FormClosing += (_, _) =>
+        {
+            _closing = true;
+            SaveWindowPrefs();
+        };
         _overlayForm.FormClosing += (_, _) =>
         {
             if (!_closing && !_videoForm.IsDisposed)
             {
                 _closing = true;
+                SaveWindowPrefs();
                 try { _videoForm.Close(); } catch { }
             }
         };
@@ -145,6 +176,36 @@ internal sealed class AuraShell : IDisposable
             try { if (!_overlayForm.IsDisposed) _overlayForm.Close(); } catch { }
             Dispose();
         };
+    }
+
+    private void RestoreWindowPrefs()
+    {
+        try
+        {
+            if (!File.Exists(_windowPrefsPath)) return;
+            var p = JsonSerializer.Deserialize<WindowPrefs>(File.ReadAllText(_windowPrefsPath));
+            if (p == null || p.W < 640 || p.H < 360) return;
+            var rect = new Rectangle(p.X, p.Y, p.W, p.H);
+            bool visibleOnAny = Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect));
+            if (!visibleOnAny) return;
+            _videoForm.StartPosition = FormStartPosition.Manual;
+            _videoForm.Bounds = rect;
+            if (p.Maximized) _videoForm.WindowState = FormWindowState.Maximized;
+        }
+        catch { }
+    }
+
+    private void SaveWindowPrefs()
+    {
+        try
+        {
+            if (_isFullscreen || _isMini) return;
+            bool max = _videoForm.WindowState == FormWindowState.Maximized;
+            var b = max ? _videoForm.RestoreBounds : _videoForm.Bounds;
+            if (b.Width < 640 || b.Height < 360) return;
+            File.WriteAllText(_windowPrefsPath, JsonSerializer.Serialize(new WindowPrefs(b.X, b.Y, b.Width, b.Height, max)));
+        }
+        catch { }
     }
 
     private static void ApplyDarkTitleBar(IntPtr hwnd)
@@ -241,7 +302,8 @@ internal sealed class AuraShell : IDisposable
             var raw = window.chrome && window.chrome.webview && window.chrome.webview.hostObjects && window.chrome.webview.hostObjects.sync && window.chrome.webview.hostObjects.sync.apl;
             if (!raw) return;
             var methods = [
-                'platform','version','model','isTv','isShield','isWifi','canUhd','supportsExoSdr','supportsNativeMultiview',
+                'platform','version','model','isTv','isMobile','isShield','isWifi','canUhd','supportsExoSdr',
+                'supportsNativeMultiview','supportsCatalogScan','isCatalogScanRunning','catalogScan','request',
                 'memory','light','startHelper','helperToken','secureGet','secureSet',
                 'open','openSession','prepare','play','pause','stop','close','seek','duration','position','rect','method',
                 'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','suspend','restore',
@@ -249,13 +311,23 @@ internal sealed class AuraShell : IDisposable
                 'setFullscreen','toggleFullscreen','toggleMiniPlayer','setDisplayMode','setOrientation','setAutoPiPEnabled',
                 'viewportInfo','exit','background','openLink','openExternal','typeText','typeEnd','editing','leftEdge',
                 'audioVad','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',
-                'testDebridAsync','resolveDebridAsync','scrapeWithStatusAsync','vodLog','clearVodLog','exportVodLog','exportDiagLog',
-                'crashReport','crashDone'
+                'testDebridAsync','resolveDebridAsync','scrapeAsync','scrapeWithStatusAsync',
+                'canInstallApks','openUnknownSources','installApkUpdate','readyApkVersion','reopenApkInstaller',
+                'vodLog','clearVodLog','exportVodLog','exportDiagLog','crashReport','crashDone'
             ];
             var api = {};
             for (var i = 0; i < methods.length; i++) {
                 (function (m) {
-                    api[m] = function (a0, a1, a2, a3, a4, a5) {
+                    api[m] = function (a0, a1, a2, a3, a4, a5, a6, a7) {
+                        if (m === 'scrapeWithStatusAsync') {
+                            return raw[m](a0, a1, a2, a3, a4, a5, a6, arguments.length >= 8 ? !!a7 : false);
+                        }
+                        if (m === 'setDebridKeys') {
+                            return raw[m](a0 == null ? '' : String(a0), a1 == null ? '' : String(a1));
+                        }
+                        if (m === 'exportVodLog') {
+                            return raw[m](!!a0);
+                        }
                         switch (arguments.length) {
                             case 0: return raw[m]();
                             case 1: return raw[m](a0);
@@ -263,19 +335,24 @@ internal sealed class AuraShell : IDisposable
                             case 3: return raw[m](a0, a1, a2);
                             case 4: return raw[m](a0, a1, a2, a3);
                             case 5: return raw[m](a0, a1, a2, a3, a4);
-                            default: return raw[m](a0, a1, a2, a3, a4, a5);
+                            case 6: return raw[m](a0, a1, a2, a3, a4, a5);
+                            case 7: return raw[m](a0, a1, a2, a3, a4, a5, a6);
+                            default: return raw[m](a0, a1, a2, a3, a4, a5, a6, a7);
                         }
                     };
                 })(methods[i]);
             }
             window.APLAndroid = api;
 
-            // Desktop keyboard & mouse shortcuts: F11 / Alt+Enter fullscreen, Ctrl+M mini Always-on-Top window,
-            // Space play/pause in player, right-click quick settings menu in player, double-click fullscreen,
-            // mouse wheel navigation, and fullscreen cursor auto-hide.
+            var savedVol = 1.0;
+            // Desktop keyboard & media shortcuts:
+            // F11 / Alt+Enter / F (in player): fullscreen | Ctrl+M: Always-on-Top Mini Player |
+            // Space / MediaPlayPause: play/pause | MediaStop: stop/back | M (in player): mute |
+            // Right-click: quick menu | Double-click (in player): fullscreen | Wheel: navigate.
             window.addEventListener('keydown', function (e) {
                 var tag = (e.target && e.target.tagName) || '';
                 var inInput = tag === 'INPUT' || tag === 'TEXTAREA';
+                var osdOpen = !!(window.TV && TV.osd && TV.osd.isOpen && TV.osd.isOpen());
                 if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) {
                     e.preventDefault();
                     try { api.toggleFullscreen(); } catch (err) {}
@@ -286,9 +363,35 @@ internal sealed class AuraShell : IDisposable
                     try { api.toggleMiniPlayer(); } catch (err) {}
                     return;
                 }
-                if (!inInput && e.code === 'Space' && window.TV && TV.osd && TV.osd.isOpen && TV.osd.isOpen()) {
+                if (e.key === 'MediaPlayPause') {
+                    if (osdOpen) { e.preventDefault(); try { TV.osd.togglePlay(); } catch (err) {} }
+                    return;
+                }
+                if (e.key === 'MediaStop') {
+                    if (osdOpen && window.__aplKey && window.TV && TV.KEY) {
+                        e.preventDefault();
+                        window.__aplKey('keydown', TV.KEY.ESC, false);
+                        window.__aplKey('keyup', TV.KEY.ESC, false);
+                    }
+                    return;
+                }
+                if (!inInput && osdOpen && e.code === 'Space') {
                     e.preventDefault();
                     try { TV.osd.togglePlay(); } catch (err) {}
+                    return;
+                }
+                if (!inInput && osdOpen && !e.ctrlKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+                    e.preventDefault();
+                    try { api.toggleFullscreen(); } catch (err) {}
+                    return;
+                }
+                if (!inInput && osdOpen && !e.ctrlKey && !e.altKey && (e.key === 'm' || e.key === 'M')) {
+                    e.preventDefault();
+                    try {
+                        var cur = Number(api.getVolume());
+                        if (cur > 0.01) { savedVol = cur; api.setVolume(0); if (TV.toast) TV.toast('Muted'); }
+                        else { api.setVolume(savedVol > 0.05 ? savedVol : 1.0); if (TV.toast) TV.toast('Unmuted'); }
+                    } catch (err) {}
                 }
             }, true);
 
@@ -339,6 +442,11 @@ internal sealed class AuraShell : IDisposable
     public void EmitPlayerEvent(string name, string jsonArg, int session)
     {
         EvalScript($"window.__aplEvent && window.__aplEvent({JsonSerializer.Serialize(name)}, {jsonArg}, {session});");
+    }
+
+    public void EmitUpdateState(string stateObjJson)
+    {
+        EvalScript($"window.__aplUpdateState && window.__aplUpdateState({stateObjJson});");
     }
 
     public void EvalScript(string js)
@@ -436,6 +544,9 @@ internal sealed class AuraShell : IDisposable
     public void Dispose()
     {
         try { _player.Dispose(); } catch { }
+        try { _scraper.Dispose(); } catch { }
+        try { _debrid.Dispose(); } catch { }
+        try { _updater.Dispose(); } catch { }
         try { _helper.Dispose(); } catch { }
     }
 }

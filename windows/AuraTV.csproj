@@ -7,8 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AuraTV</AssemblyName>
     <RootNamespace>AuraTV</RootNamespace>
-    <Version>1.5.0.155</Version>
+    <Version>1.5.0.156</Version>
     <Product>Aura TV</Product>
+    <ApplicationIcon Condition="Exists('auratv.ico')">auratv.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableComHosting>false</EnableComHosting>
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
