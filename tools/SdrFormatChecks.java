@@ -158,6 +158,42 @@ public final class SdrFormatChecks {
         assertTrue(!RgbToneMap.isHighTierGpu("PowerVR B-Series BXM-8-256"), "Google TV Streamer IMG uses lean 5-tap shader");
         assertTrue(!RgbToneMap.isHighTierGpu(null), "Unknown GPU safely defaults to lean 5-tap shader");
 
-        System.out.println("88 SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema & GPU tier checks passed");
+        // 3-tier SDR processing quality parsing & Auto resolver (GPU + resolution + fps)
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60").sdrQuality == ToneSettings.QUALITY_AUTO, "10-field defaults to Auto");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,perf").sdrQuality == ToneSettings.QUALITY_PERF, "11-field perf parsed");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,high").sdrQuality == ToneSettings.QUALITY_HIGH, "11-field high parsed");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,pro").sdrQuality == ToneSettings.QUALITY_PRO, "11-field pro parsed");
+        assertTrue(SdrOutput.resolveTier(ToneSettings.QUALITY_AUTO, false, 1920, 1080, 24f) == ToneSettings.QUALITY_PERF, "Auto + TV SoC -> Performance");
+        assertTrue(SdrOutput.resolveTier(ToneSettings.QUALITY_AUTO, true, 1920, 1080, 60f) == ToneSettings.QUALITY_PRO, "Auto + Shield 1080p60 -> Cinema Pro");
+        assertTrue(SdrOutput.resolveTier(ToneSettings.QUALITY_AUTO, true, 3840, 2160, 23.976f) == ToneSettings.QUALITY_PRO, "Auto + Shield 4K24 -> Cinema Pro");
+        assertTrue(SdrOutput.resolveTier(ToneSettings.QUALITY_AUTO, true, 3840, 2160, 60f) == ToneSettings.QUALITY_HIGH, "Auto + Shield 4K60 -> High headroom");
+        assertTrue(SdrOutput.resolveTier(ToneSettings.QUALITY_PRO, false, 1920, 1080, 24f) == ToneSettings.QUALITY_PRO, "Manual Cinema Pro override respected");
+
+        // DebandGuard adaptive frame-drop state machine
+        SdrOutput.DebandGuard g = new SdrOutput.DebandGuard();
+        g.noteDisruption(1000L); // ignore startup/seek until 4000ms
+        assertTrue(!g.observe(2500L, 10, 8, 24f, true) && !g.isSuspended(), "Drops during settle window ignored");
+        // Establish baseline after settle window
+        assertTrue(!g.observe(4100L, 100, 10, 24f, true) && !g.isSuspended(), "Baseline captured");
+        // First bad 2s window (3 drops / 48 frames = 6.25% > 3%) does not suspend yet
+        assertTrue(!g.observe(6200L, 145, 13, 24f, true) && !g.isSuspended(), "Single bad window waits for confirmation");
+        // Second consecutive bad 2s window suspends de-banding
+        assertTrue(g.observe(8300L, 190, 16, 24f, true) && g.isSuspended(), "Two consecutive bad windows suspend de-banding");
+        assertTrue(g.state() == SdrOutput.DebandGuard.STATE_SUSPENDED && !g.statusText().isEmpty(), "Suspended status reported");
+        // 30s smooth playback triggers single automatic retry
+        assertTrue(!g.observe(20000L, 480, 16, 24f, true) && g.isSuspended(), "Still suspended before 30s");
+        assertTrue(g.observe(38500L, 920, 16, 24f, true) && !g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_RETRYING, "Single retry after 30s smooth playback");
+        // Drops return on retry -> disabled for remainder of video
+        assertTrue(!g.observe(39600L, 945, 16, 24f, true), "Retry baseline captured after 1s settle");
+        assertTrue(g.observe(41700L, 990, 20, 24f, true) && g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_DISABLED, "Returning drops disable de-banding for video");
+        // Manual edit resets cleanly to ACTIVE
+        g.resetForManualChange(50000L);
+        assertTrue(!g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_ACTIVE, "Manual slider edit resets guard");
+        // Severe burst (>=10% & >=5 drops in one window) suspends immediately
+        SdrOutput.DebandGuard g2 = new SdrOutput.DebandGuard();
+        g2.observe(1000L, 100, 0, 24f, true);
+        assertTrue(g2.observe(3100L, 140, 8, 24f, true) && g2.isSuspended(), "Severe burst suspends immediately");
+
+        System.out.println("108 SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
     }
 }

@@ -23,7 +23,10 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     VideoFrameReleaseControl.FrameTimingEvaluator renderer;
     volatile boolean configured;
     volatile boolean sdrSource;
+    volatile float inputFps;
+    volatile int activeTier;
     volatile String input = "";
+    final DebandGuard debandGuard = new DebandGuard();
     private volatile boolean rgb;
     final SdrFrameCheck check = new SdrFrameCheck();
     final SdrWindow window;
@@ -83,6 +86,140 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     // Match cropped 4K UHD releases (e.g. 3832x1596 scope, 2880x2160 4:3) while excluding 2560x1440 / 1080p.
     static boolean isUhdInput(int width, int height) {
         return width >= 3600 || height >= 2000;
+    }
+
+    /** Resolves effective SDR Cinema Enhancement tier (1=Performance, 2=High, 3=Cinema Pro).
+     *  Auto accounts for GPU capability, input resolution, and frame rate (4K50/4K60 steps to High). */
+    static int resolveTier(int requested, boolean highTierGpu, int width, int height, float fps) {
+        if (requested == ToneSettings.QUALITY_PERF) return ToneSettings.QUALITY_PERF;
+        if (requested == ToneSettings.QUALITY_HIGH) return ToneSettings.QUALITY_HIGH;
+        if (requested == ToneSettings.QUALITY_PRO) return ToneSettings.QUALITY_PRO;
+        if (!highTierGpu) return ToneSettings.QUALITY_PERF;
+        if (isUhdInput(width, height) && fps > 35f) return ToneSettings.QUALITY_HIGH;
+        return ToneSettings.QUALITY_PRO;
+    }
+
+    /** Adaptive frame-drop protection for 8-bit de-banding.
+     *  Ignores startup/seek/buffering/AFR; suspends de-banding on sustained drops (>3% across two 2s windows
+     *  or severe >=10% burst); retries once after 30s smooth playback; disables for the rest of the video if drops return. */
+    static final class DebandGuard {
+        static final int STATE_ACTIVE = 0;
+        static final int STATE_SUSPENDED = 1;
+        static final int STATE_RETRYING = 2;
+        static final int STATE_DISABLED = 3;
+        static final long SETTLE_MS = 3000L;
+        static final long WINDOW_MS = 2000L;
+        static final long RETRY_MS = 30000L;
+        static final long RETRY_CONFIRM_MS = 10000L;
+
+        private int state = STATE_ACTIVE;
+        private int consecutiveBad;
+        private boolean hasBaseline;
+        private long windowStartMs, ignoreUntilMs, suspendedAtMs, retryStartedAtMs;
+        private int baseRendered, baseDropped;
+
+        synchronized void noteDisruption(long nowMs) {
+            hasBaseline = false;
+            consecutiveBad = 0;
+            ignoreUntilMs = Math.max(ignoreUntilMs, nowMs + SETTLE_MS);
+        }
+
+        synchronized void resetForManualChange(long nowMs) {
+            state = STATE_ACTIVE;
+            consecutiveBad = 0;
+            hasBaseline = false;
+            ignoreUntilMs = nowMs + SETTLE_MS;
+        }
+
+        synchronized int state() { return state; }
+
+        synchronized boolean isSuspended() {
+            return state == STATE_SUSPENDED || state == STATE_DISABLED;
+        }
+
+        synchronized String statusText() {
+            if (state == STATE_SUSPENDED) return "Temporarily suspended for smooth playback";
+            if (state == STATE_DISABLED) return "Disabled for this video for smooth playback";
+            return "";
+        }
+
+        /** Returns true whenever the suspension state transitions so callers can log once. */
+        synchronized boolean observe(long nowMs, int rendered, int dropped, float fps, boolean debandEnabled) {
+            if (!debandEnabled) {
+                hasBaseline = false;
+                consecutiveBad = 0;
+                return false;
+            }
+            if (nowMs < ignoreUntilMs || !hasBaseline) {
+                windowStartMs = nowMs;
+                baseRendered = rendered;
+                baseDropped = dropped;
+                hasBaseline = true;
+                return false;
+            }
+            long elapsed = nowMs - windowStartMs;
+            if (elapsed < WINDOW_MS) return false;
+
+            int dR = Math.max(0, rendered - baseRendered);
+            int dD = Math.max(0, dropped - baseDropped);
+            windowStartMs = nowMs;
+            baseRendered = rendered;
+            baseDropped = dropped;
+
+            int total = dR + dD;
+            int minFrames = fps >= 45f ? 24 : 12;
+            if (total < minFrames) return false;
+
+            float dropRate = (float) dD / (float) total;
+            boolean severe = dD >= 5 && dropRate >= 0.10f;
+            boolean bad = dD >= 2 && dropRate > 0.03f;
+
+            if (state == STATE_ACTIVE) {
+                if (severe) {
+                    state = STATE_SUSPENDED;
+                    suspendedAtMs = nowMs;
+                    consecutiveBad = 0;
+                    return true;
+                }
+                if (bad) {
+                    if (++consecutiveBad >= 2) {
+                        state = STATE_SUSPENDED;
+                        suspendedAtMs = nowMs;
+                        consecutiveBad = 0;
+                        return true;
+                    }
+                } else {
+                    consecutiveBad = 0;
+                }
+                return false;
+            }
+            if (state == STATE_SUSPENDED) {
+                if (bad || severe) {
+                    suspendedAtMs = nowMs;
+                } else if (nowMs - suspendedAtMs >= RETRY_MS) {
+                    state = STATE_RETRYING;
+                    retryStartedAtMs = nowMs;
+                    consecutiveBad = 0;
+                    ignoreUntilMs = nowMs + 1000L;
+                    hasBaseline = false;
+                    return true;
+                }
+                return false;
+            }
+            if (state == STATE_RETRYING) {
+                if (bad || severe) {
+                    state = STATE_DISABLED;
+                    consecutiveBad = 0;
+                    return true;
+                }
+                if (nowMs - retryStartedAtMs >= RETRY_CONFIRM_MS) {
+                    state = STATE_ACTIVE;
+                    consecutiveBad = 0;
+                }
+                return false;
+            }
+            return false;
+        }
     }
 
     // P8 also covers HLG and SDR. Require explicit BT.2020 PQ for that profile.

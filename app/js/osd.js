@@ -1254,6 +1254,8 @@
         if (s.sdrDetection) row("SDR detection", s.sdrDetection);
         if (s.sdrBuffer) row("SDR Buffer", s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
+        if (s.sdrQuality) row("SDR Processing", s.sdrQuality);
+        if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
@@ -1298,7 +1300,7 @@
         var before = fields.map(TV.tone.read);
         if (tMode === "sdr" && TV.tone.presets && TV.tone.presets[before[0]]) {
             var p0 = TV.tone.presets[before[0]];
-            before = [before[0], p0[0], p0[1], p0[2], p0[3]];
+            before = [before[0], p0[0], p0[1], p0[2], p0[3], before[5] || "auto"];
         }
         pop = { kind:"tone", mode:tMode, session:session, index:0, before:before, values:before.slice(), compare:false };
         root.classList.add("is-tuning");
@@ -1351,7 +1353,7 @@
                 if (i === 0 && TV.tone.presets && TV.tone.presets[pop.values[0]]) {
                     var pr = TV.tone.presets[pop.values[0]];
                     pop.values[1] = pr[0]; pop.values[2] = pr[1]; pop.values[3] = pr[2]; pop.values[4] = pr[3];
-                } else if (i > 0) {
+                } else if (i >= 1 && i <= 4) {
                     pop.values[0] = "custom";
                 }
             }
@@ -1362,7 +1364,7 @@
             if (pop.mode === "sdr") {
                 var defP = TV.tone.defaultSdrPreset ? TV.tone.defaultSdrPreset() : "cinema";
                 var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["50","50","40","60"];
-                pop.values = [defP, dp[0], dp[1], dp[2], dp[3]];
+                pop.values = [defP, dp[0], dp[1], dp[2], dp[3], "auto"];
             } else {
                 pop.values = fields.map(function (field) { return field.def; });
             }

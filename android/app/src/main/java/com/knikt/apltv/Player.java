@@ -365,7 +365,12 @@ final class Player {
     boolean adjustTone(int session, String values) {
         SdrOutput g = sdrOutput;
         if (g == null || session != g.session || !g.configured || !g.usesRgb()) return false;
-        g.controls = ToneSettings.parse(values);
+        ToneSettings prev = g.controls;
+        ToneSettings next = ToneSettings.parse(values);
+        g.controls = next;
+        if (prev == null || prev.sdrDeband != next.sdrDeband || prev.sdrQuality != next.sdrQuality) {
+            g.debandGuard.resetForManualChange(android.os.SystemClock.elapsedRealtime());
+        }
         return true;
     }
 
@@ -700,6 +705,8 @@ final class Player {
             super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format)));
             if (output != null) {
                 output.sdrSource = !output.evidence.get(format).convert;
+                if (format.frameRate > 0f) output.inputFps = format.frameRate;
+                output.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
                 output.input = output.sdrSource ? "SDR Cinema"
                     : (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10");
                 output.configured = true;
@@ -1162,8 +1169,11 @@ final class Player {
                 event("focussuppressed", reason == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ? "true" : "false");
             }
             @Override public void onPlaybackStateChanged(int s) {
-                if (s == androidx.media3.common.Player.STATE_BUFFERING) event("buffering", "true");
-                else if (s == androidx.media3.common.Player.STATE_READY) {
+                if (s == androidx.media3.common.Player.STATE_BUFFERING) {
+                    if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
+                    event("buffering", "true");
+                } else if (s == androidx.media3.common.Player.STATE_READY) {
+                    if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
                     readTracks();
                     applySurfaceAfr();
@@ -1309,6 +1319,17 @@ final class Player {
                         long now = android.os.SystemClock.elapsedRealtime();
                         if (dc.renderedOutputBufferCount != lastRendered || lastFrameAt == 0) { lastRendered = dc.renderedOutputBufferCount; lastFrameAt = now; }
                         else if (!stallSaid && now - lastFrameAt > 5000) { stallSaid = true; event("videostall", String.valueOf(dc.droppedBufferCount)); }
+                        if (graph != null && graph.configured && graph.sdrSource && sdrFirstFrame) {
+                            Format vf = exo.getVideoFormat();
+                            float fps = vf != null && vf.frameRate > 0f ? vf.frameRate : graph.inputFps;
+                            if (fps > 0f) graph.inputFps = fps;
+                            boolean enabled = graph.controls != null && graph.controls.sdrDeband > 0;
+                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, fps, enabled)) {
+                                VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
+                                    + " suspended=" + graph.debandGuard.isSuspended()
+                                    + " drops=" + dc.droppedBufferCount + " rendered=" + dc.renderedOutputBufferCount);
+                            }
+                        }
                     }
                 }
                 if (prepared && !loggedPostReadyStats && readyMonoMs > 0L
@@ -1427,6 +1448,7 @@ final class Player {
                 s.setFrameRate(v.frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
                 afrApplied = true;
+                if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
             } catch (Throwable ignored) {}
             return;
         }
@@ -1455,6 +1477,7 @@ final class Player {
                         act.getWindow().setAttributes(lp);
                         displayModeApplied = true;
                         afrApplied = true;
+                        if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1570,8 +1593,8 @@ final class Player {
     private void applyPlayback() {
         if (exo != null) exo.setPlayWhenReady(wantPlay && !suspended);
     }
-    void play() { ui.post(() -> { wantPlay = true; applyPlayback(); }); }
-    void pause() { ui.post(() -> { wantPlay = false; applyPlayback(); }); }
+    void play() { ui.post(() -> { if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime()); wantPlay = true; applyPlayback(); }); }
+    void pause() { ui.post(() -> { if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime()); wantPlay = false; applyPlayback(); }); }
     void stop() { ui.post(() -> { traceOutput("stop"); wantPlay = false; if (exo != null) exo.stop(); }); }
     void close() {
         durationMs = 0;
@@ -1599,7 +1622,7 @@ final class Player {
             tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
         });
     }
-    void seek(long ms, int id) { ui.post(() -> { if (exo == null) return; pendingSeek = id; exo.seekTo(Math.max(0, ms)); positionMs = ms; }); }
+    void seek(long ms, int id) { ui.post(() -> { if (exo == null) return; if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime()); pendingSeek = id; exo.seekTo(Math.max(0, ms)); positionMs = ms; }); }
     double duration() { return durationMs; }
     double position() { return positionMs; }
 
@@ -1823,6 +1846,15 @@ final class Player {
                                 : "BT.709 (" + w.reason + ")" + bitsTag + winTag);
                         } else {
                             o.put("sdrColor", "BT.709 (Rec.709 selected)" + bitsTag + winTag);
+                        }
+                        if (sdrOutput.sdrSource) {
+                            int tier = sdrOutput.activeTier;
+                            String req = sdrOutput.controls != null ? ToneSettings.qualityName(sdrOutput.controls.sdrQuality) : "Auto";
+                            String tierText = tier > 0 ? ToneSettings.qualityName(tier) : req;
+                            if ("Auto".equals(req) && tier > 0) tierText = "Auto (" + tierText + ")";
+                            o.put("sdrQuality", tierText);
+                            String dbStatus = sdrOutput.debandGuard.statusText();
+                            if (!dbStatus.isEmpty()) o.put("sdrDebandStatus", dbStatus);
                         }
                     }
                 }

@@ -17,12 +17,13 @@ final class RgbToneMap extends BaseGlShaderProgram {
     private final SdrFrameCheck check;
     private final SdrWindow signal;
     private final boolean highPrecisionFbo;
-    private final boolean leanSdr;
+    private final boolean highTierGpu;
     private final SdrOutput graph;
     private ToneSettings lastTone;
     private SceneMeter meter;
     private int w, h;
     private int lastMode = -1;
+    private int lastTier = -1;
     private float lastDither = -1f;
 
     private static final String VERTEX = """
@@ -45,7 +46,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
         uniform int uMode;
         uniform float uDitherSteps;
         uniform int uIsSdrSource;
-        uniform int uLean;
+        uniform int uTier;
         uniform vec2 uTexel;
         uniform vec4 uSdrParams;
         varying highp vec2 uv;
@@ -73,78 +74,172 @@ final class RgbToneMap extends BaseGlShaderProgram {
             return 10000.0 * safePow(v, 16384.0 / 2610.0);
         }
 
+        float luma709(vec3 rgb) {
+            return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        }
+
         vec3 enhanceSdr(vec3 center) {
             float detail = uSdrParams.x;
             float contrast = uSdrParams.y;
             float vibrance = uSdrParams.z;
             float deband = uSdrParams.w;
             vec3 c = clamp(center, 0.0, 1.0);
+            vec3 debandDelta = vec3(0.0);
+            float debandMask = 0.0;
 
-            // 1. Thresholded de-banding for 8-bit SDR gradients (2-tap on lean TV GPUs, 4-tap on high-tier GPUs).
+            // 1. 3-tier de-banding (computed cleanly from raw center so CAS never fights de-banding):
+            //    - Tier 1 (Performance): trig-free, small cache-coherent 2-tap cyclic axes (zero 4x4 grid).
+            //    - Tier 2 (High): trig-free 4-tap symmetric cross at moderate radius.
+            //    - Tier 3 (Cinema Pro): dual-threshold mpv-style 4-tap (checks both gradient avg & max neighbor).
             if (deband > 0.001) {
-                float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-                float ang = h1 * 6.2831853;
-                float rad = mix(6.0, 14.0, h1);
-                vec2 d1 = vec2(cos(ang), sin(ang)) * rad * uTexel;
-                vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
-                vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
-                vec3 avg;
-                if (uLean == 1) {
-                    avg = 0.5 * (s0 + s1);
-                } else {
+                if (uTier == 1) {
+                    float pat = mod(floor(gl_FragCoord.x) + 2.0 * floor(gl_FragCoord.y), 4.0);
+                    vec2 dir = pat < 0.5 ? vec2(1.0, 0.0)
+                             : (pat < 1.5 ? vec2(0.0, 1.0)
+                             : (pat < 2.5 ? vec2(0.7071, 0.7071) : vec2(0.7071, -0.7071)));
+                    float rad = mix(2.5, 4.0, deband);
+                    vec2 d1 = dir * rad * uTexel;
+                    vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 avg = 0.5 * (s0 + s1);
+                    float lDiff = abs(luma709(avg) - luma709(c));
+                    vec3 diff = abs(avg - c);
+                    float cDiff = max(lDiff, max(diff.r, max(diff.g, diff.b)));
+                    float thresh = mix(0.010, 0.032, deband);
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, cDiff);
+                    debandMask = w * deband * 0.85;
+                    debandDelta = (avg - c) * debandMask;
+                } else if (uTier == 2) {
+                    float pat = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);
+                    vec2 d1 = (pat < 0.5 ? vec2(1.0, 0.0) : vec2(0.7071, 0.7071)) * mix(4.0, 8.5, deband) * uTexel;
                     vec2 d2 = vec2(-d1.y, d1.x);
+                    vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s3 = texture2D(uPicture, clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
-                    avg = 0.25 * (s0 + s1 + s2 + s3);
+                    vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                    vec3 diff = abs(avg - c);
+                    float maxDiff = max(diff.r, max(diff.g, diff.b));
+                    float thresh = mix(0.012, 0.034, deband);
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, maxDiff);
+                    debandMask = w * deband * 0.85;
+                    debandDelta = (avg - c) * debandMask;
+                } else {
+                    float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                    float ang = h1 * 6.2831853;
+                    float rad = mix(5.0, 12.0, h1);
+                    vec2 d1 = vec2(cos(ang), sin(ang)) * rad * uTexel;
+                    vec2 d2 = vec2(-d1.y, d1.x);
+                    vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s3 = texture2D(uPicture, clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                    vec3 ad = abs(avg - c);
+                    float avgDiff = max(ad.r, max(ad.g, ad.b));
+                    vec3 md = max(max(abs(s0 - c), abs(s1 - c)), max(abs(s2 - c), abs(s3 - c)));
+                    float maxNbr = max(md.r, max(md.g, md.b));
+                    float avgThresh = mix(0.012, 0.032, deband);
+                    float maxThresh = mix(0.028, 0.068, deband);
+                    float wAvg = 1.0 - smoothstep(avgThresh * 0.4, avgThresh, avgDiff);
+                    float wMax = 1.0 - smoothstep(maxThresh * 0.5, maxThresh, maxNbr);
+                    debandMask = wAvg * wMax * deband * 0.88;
+                    debandDelta = (avg - c) * debandMask;
                 }
-                vec3 diff = abs(avg - c);
-                float maxDiff = max(diff.r, max(diff.g, diff.b));
-                float thresh = mix(0.012, 0.036, deband);
-                float w = 1.0 - smoothstep(thresh * 0.45, thresh, maxDiff);
-                c = mix(c, avg, w * deband * 0.85);
             }
 
-            // 2. Contrast-adaptive sharpening:
-            //    - Lean TV GPUs (Mali-G52/G57/G31, PowerVR, Fire/Google/TCL/Hisense TV): 2-tap hardware-bilinear luma CAS
-            //    - High-tier GPUs (Shield Tegra, Adreno 6xx+, Mali-G7x+/Immortalis): full 4-tap RGB FidelityFX CAS
+            // 2. 3-tier luminance-only edge-aware CAS (smooth non-exploding curve, noise coring, skin protection & adaptive anti-ringing):
+            //    - Tier 1 (Performance): 2-tap hardware-bilinear diagonal luma CAS
+            //    - Tier 2 (High): 5-tap cross luma CAS + compression-noise coring + skin protection + adaptive anti-ringing
+            //    - Tier 3 (Cinema Pro): 9-tap 3x3 isotropic luma CAS + edge-coherence noise suppression + adaptive anti-ringing
+            float sharpDelta = 0.0;
             if (detail > 0.001) {
-                if (uLean == 1) {
+                float strength = detail * (0.70 + 0.30 * detail);
+                float lc = luma709(c);
+                if (uTier == 1) {
                     vec2 halfStep = uTexel * 0.5;
-                    vec3 a = texture2D(uPicture, clamp(uv + halfStep, vec2(0.0), vec2(1.0))).rgb;
-                    vec3 b = texture2D(uPicture, clamp(uv - halfStep, vec2(0.0), vec2(1.0))).rgb;
-                    float lc = dot(c, vec3(0.299, 0.587, 0.114));
-                    float lavg = 0.5 * dot(a + b, vec3(0.299, 0.587, 0.114));
+                    float la = luma709(texture2D(uPicture, clamp(uv + halfStep, vec2(0.0), vec2(1.0))).rgb);
+                    float lb = luma709(texture2D(uPicture, clamp(uv - halfStep, vec2(0.0), vec2(1.0))).rgb);
+                    float mn1 = min(lc, min(la, lb));
+                    float mx1 = max(lc, max(la, lb));
+                    float span1 = mx1 - mn1;
+                    float hp = lc - 0.5 * (la + lb);
+                    float ahp = abs(hp);
+                    float core = smoothstep(0.008, 0.030, ahp);
+                    float halo = 1.0 - clamp(ahp * 4.5, 0.0, 0.80);
+                    float rawD = clamp(hp * strength * 1.95 * core * halo, -0.14, 0.14);
+                    float margin1 = 0.022 * strength * (1.0 - smoothstep(0.16, 0.42, span1));
+                    float clamped1 = clamp(lc + rawD, max(0.0, mn1 - margin1), min(1.0, mx1 + margin1));
+                    sharpDelta = clamped1 - lc;
+                } else if (uTier == 2) {
+                    float ln = luma709(texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float ls = luma709(texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float le = luma709(texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lw = luma709(texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float mn = min(lc, min(min(ln, ls), min(le, lw)));
+                    float mx = max(lc, max(max(ln, ls), max(le, lw)));
+                    float lavg = 0.25 * (ln + ls + le + lw);
                     float hp = lc - lavg;
                     float ahp = abs(hp);
-                    float core = smoothstep(0.008, 0.032, ahp);
-                    float halo = 1.0 - clamp(ahp * 5.0, 0.0, 0.82);
-                    float delta = clamp(hp * detail * 2.2 * core * halo, -0.18, 0.18);
-                    c = clamp(c + vec3(delta), 0.0, 1.0);
-                } else {
-                    vec3 n = texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb;
-                    vec3 s = texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb;
-                    vec3 e = texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
-                    vec3 w2 = texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
-                    vec3 mn = min(c, min(min(n, s), min(e, w2)));
-                    vec3 mx = max(c, max(max(n, s), max(e, w2)));
-                    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-                    amp = sqrt(amp);
-                    // Ease sharpening on smooth skin patches while keeping eyes, hair & textures crisp.
+                    float localSpan = mx - mn;
+                    float core = smoothstep(0.007, 0.026, ahp);
                     float mxS = max(c.r, max(c.g, c.b));
                     float mnS = min(c.r, min(c.g, c.b));
                     float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
                     float skinS = smoothstep(0.0, 0.08, c.r - c.g)
                                 * smoothstep(0.0, 0.05, c.g - c.b)
-                                * (1.0 - smoothstep(0.45, 0.78, satS));
-                    float localRange = max(mx.r - mn.r, max(mx.g - mn.g, mx.b - mn.b));
-                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localRange));
-                    float effDetail = detail * (1.0 - 0.55 * smoothSkin);
-                    float peak = -1.0 / mix(8.0, 5.0, effDetail);
-                    vec3 wt = amp * (peak * effDetail);
-                    vec3 sharpened = (c + (n + s + e + w2) * wt) / max(vec3(1e-4), vec3(1.0) + 4.0 * wt);
-                    c = clamp(sharpened, 0.0, 1.0);
+                                * (1.0 - smoothstep(0.42, 0.78, satS));
+                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localSpan));
+                    float amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+                    float gain = strength * 1.15 * amp * core * (1.0 - 0.55 * smoothSkin);
+                    float margin = 0.025 * strength * (1.0 - smoothstep(0.18, 0.45, localSpan));
+                    float clampedY = clamp(lc + hp * gain, max(0.0, mn - margin), min(1.0, mx + margin));
+                    sharpDelta = clampedY - lc;
+                } else {
+                    float ln  = luma709(texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float ls  = luma709(texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float le  = luma709(texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lw  = luma709(texture2D(uPicture, clamp(uv + vec2(-uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lnw = luma709(texture2D(uPicture, clamp(uv + vec2(-uTexel.x, -uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lne = luma709(texture2D(uPicture, clamp(uv + vec2( uTexel.x, -uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lsw = luma709(texture2D(uPicture, clamp(uv + vec2(-uTexel.x,  uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lse = luma709(texture2D(uPicture, clamp(uv + vec2( uTexel.x,  uTexel.y), vec2(0.0), vec2(1.0))).rgb);
+
+                    float mnC = min(lc, min(min(ln, ls), min(le, lw)));
+                    float mxC = max(lc, max(max(ln, ls), max(le, lw)));
+                    float mnD = min(min(lnw, lne), min(lsw, lse));
+                    float mxD = max(max(lnw, lne), max(lsw, lse));
+                    float softMin = 0.5 * (mnC + min(mnC, mnD));
+                    float softMax = 0.5 * (mxC + max(mxC, mxD));
+
+                    float lavg = (2.0 * (ln + ls + le + lw) + (lnw + lne + lsw + lse)) / 12.0;
+                    float hp = lc - lavg;
+                    float ahp = abs(hp);
+                    float localSpan = softMax - softMin;
+
+                    float gx = (le - lw) + 0.5 * ((lne + lse) - (lnw + lsw));
+                    float gy = (ls - ln) + 0.5 * ((lsw + lse) - (lnw + lne));
+                    float grad = sqrt(gx * gx + gy * gy) * 0.5;
+                    float coherence = smoothstep(0.015, 0.065, grad + ahp * 0.5);
+                    float core = smoothstep(0.007, 0.025, ahp) * mix(0.45, 1.0, coherence);
+
+                    float mxS = max(c.r, max(c.g, c.b));
+                    float mnS = min(c.r, min(c.g, c.b));
+                    float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
+                    float skinS = smoothstep(0.0, 0.08, c.r - c.g)
+                                * smoothstep(0.0, 0.05, c.g - c.b)
+                                * (1.0 - smoothstep(0.42, 0.78, satS));
+                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localSpan));
+
+                    float amp = sqrt(clamp(min(softMin, 1.0 - softMax) / max(softMax, 1e-4), 0.0, 1.0));
+                    float gain = strength * 1.25 * amp * core * (1.0 - 0.55 * smoothSkin);
+                    float margin = 0.024 * strength * (1.0 - smoothstep(0.16, 0.42, localSpan));
+                    float clampedY = clamp(lc + hp * gain, max(0.0, softMin - margin), min(1.0, softMax + margin));
+                    sharpDelta = clampedY - lc;
                 }
             }
+            // Apply de-band offset and luminance-only sharpening (damped where de-banding smoothed flat gradients).
+            c = clamp(c + debandDelta + vec3(sharpDelta * (1.0 - 0.85 * debandMask)), 0.0, 1.0);
 
             // Convert SDR gamma 2.2 to linear light for contrast expansion and skin-safe vibrance.
             vec3 lin = safePow(c, 2.2);
@@ -176,7 +271,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 y = newY;
             }
 
-            // 4. Perceptual skin-tone-safe vibrance.
+            // 4. Perceptual shadow-safe skin-tone-protected vibrance.
             if (vibrance > 0.001) {
                 float mxC = max(lin.r, max(lin.g, lin.b));
                 float mnC = min(lin.r, min(lin.g, lin.b));
@@ -185,7 +280,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 float skin = smoothstep(0.0, 0.12, lin.r - lin.g)
                            * smoothstep(0.0, 0.08, lin.g - lin.b)
                            * (1.0 - smoothstep(0.45, 0.80, sat));
-                float boost = vibrance * 0.38 * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
+                // Avoid amplifying color compression noise in very dark shadows.
+                float shadowSafe = smoothstep(0.012, 0.085, y);
+                float boost = vibrance * 0.38 * shadowSafe * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
                 lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
             }
 
@@ -376,7 +473,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
         this.graph = graph;
         this.highPrecisionFbo = signal.fboPrecisionBits >= 16;
         String gpu = GLES20.glGetString(GLES20.GL_RENDERER);
-        this.leanSdr = !isHighTierGpu(gpu);
+        this.highTierGpu = isHighTierGpu(gpu);
         try {
             program = new GlProgram(VERTEX, FRAGMENT);
             program.setBufferAttribute("aPosition", GlUtil.getNormalizedCoordinateBounds(), 4);
@@ -385,7 +482,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             try { meter.init(VERTEX); }
             catch (GlUtil.GlException fail) { disableMeter(); }
             VodTrace.log("SDR", "rgb_shader_ready gpu=" + gpu
-                    + " hpFbo=" + highPrecisionFbo + " leanSdr=" + leanSdr);
+                    + " hpFbo=" + highPrecisionFbo + " highTierGpu=" + highTierGpu);
         } catch (GlUtil.GlException e) {
             throw new VideoFrameProcessingException(e);
         }
@@ -446,14 +543,23 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.setFloatUniform("uGamma", tone.gamma / 22f);
             program.setIntUniform("uMode", curMode);
             program.setFloatUniform("uDitherSteps", ditherSteps);
+            int tier = isSdr ? SdrOutput.resolveTier(tone.sdrQuality, highTierGpu, w, h, graph.inputFps) : 0;
+            if (isSdr && tier != lastTier) {
+                lastTier = tier;
+                graph.activeTier = tier;
+                VodTrace.log("SDR", "sdr_cinema_tier=" + ToneSettings.qualityName(tier)
+                        + " requested=" + ToneSettings.qualityName(tone.sdrQuality)
+                        + " res=" + w + "x" + h + " fps=" + graph.inputFps);
+            }
+            float effDeband = graph.debandGuard.isSuspended() ? 0f : tone.sdrDeband * 0.01f;
             program.setIntUniform("uIsSdrSource", isSdr ? 1 : 0);
-            program.setIntUniform("uLean", leanSdr ? 1 : 0);
+            program.setIntUniform("uTier", tier);
             program.setFloatsUniform("uTexel", new float[] { w > 0 ? 1f / w : 0f, h > 0 ? 1f / h : 0f });
             program.setFloatsUniform("uSdrParams", new float[] {
                 tone.sdrDetail * 0.01f,
                 tone.sdrContrast * 0.01f,
                 tone.sdrVibrance * 0.01f,
-                tone.sdrDeband * 0.01f
+                effDeband
             });
             program.setSamplerTexIdUniform("uPicture", texture, 0);
             program.bindAttributesAndUniforms();

@@ -969,7 +969,10 @@
         { key:"sdrVibrance", label:"Vibrance (Skin-Safe)", def:"40", options:pctOptions,
           help:"Enriches muted colors while protecting natural skin tones." },
         { key:"sdrDeband", label:"8-Bit De-Banding", def:"60", options:pctOptions,
-          help:"Smooths blocky 8-bit color banding in dark skies, fog, and compressed SDR/IPTV streams." }
+          help:"Smooths blocky 8-bit color banding in dark skies, fog, and compressed SDR/IPTV streams." },
+        { key:"sdrQuality", label:"Processing Quality", def:"auto",
+          options:[["auto","Auto (Recommended)"],["perf","Performance"],["high","High"],["pro","Cinema Pro"]],
+          help:"Auto selects Performance on lightweight TV GPUs, Cinema Pro (9-tap luminance CAS & dual-threshold de-banding) on Shield TV and flagship GPUs, and High on 4K60. Adaptive frame-drop protection stays active in all modes." }
     ];
     function toneValue(field) {
         var v = TV.pref(field.key);
@@ -978,16 +981,23 @@
     }
     function sdrTuple(sdrValues) {
         var preset = sdrValues ? sdrValues[0] : toneValue(sdrFields[0]);
-        if (SDR_PRESETS[preset]) return SDR_PRESETS[preset].slice();
-        if (sdrValues && sdrValues.length >= 5) return sdrValues.slice(1, 5);
-        return [toneValue(sdrFields[1]), toneValue(sdrFields[2]), toneValue(sdrFields[3]), toneValue(sdrFields[4])];
+        var sliders = SDR_PRESETS[preset]
+            ? SDR_PRESETS[preset].slice()
+            : (sdrValues && sdrValues.length >= 5
+                ? sdrValues.slice(1, 5)
+                : [toneValue(sdrFields[1]), toneValue(sdrFields[2]), toneValue(sdrFields[3]), toneValue(sdrFields[4])]);
+        var qual = (sdrValues && sdrValues.length >= 6) ? sdrValues[5] : toneValue(sdrFields[5]);
+        return { sliders: sliders, qual: qual || "auto" };
     }
     function toneValues(values, mode) {
         var hdr = (mode === "sdr" ? toneFields.map(toneValue) : (values || toneFields.map(toneValue)))
             .concat(TV.pref("sdrTiming") === "on" ? "1" : "0");
         var sdr = sdrTuple(mode === "sdr" ? values : null);
-        var hasSdr = mode === "sdr" || sdr.some(function (x) { return Number(x) > 0; });
-        return (hasSdr ? hdr.concat(sdr) : hdr).join(",");
+        var hasSdr = mode === "sdr" || sdr.sliders.some(function (x) { return Number(x) > 0; });
+        if (!hasSdr) return hdr.join(",");
+        var out = hdr.concat(sdr.sliders);
+        if (mode === "sdr" || sdr.qual !== "auto") out.push(sdr.qual);
+        return out.join(",");
     }
     TV.tone = {
         fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,

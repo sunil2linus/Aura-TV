@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.151",
+ "version": "1.5.0.152",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "TV Home prepares nearby focus targets and gives shelf transitions more time to finish before background work resumes.",
+ "notes": "Aura TV 1.5.0.152: SDR Cinema Enhancement 2.0 (3-tier Auto/Performance/High/Cinema Pro, cache-coherent lean de-banding, adaptive frame-drop guard with 30s retry, 9-tap luminance CAS with anti-ringing & noise coring)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.144",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.152",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -102,7 +103,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "9ef667c3108f74404a8b48b32130a223912d96a6c64652a545c38a23e04c565c",
+  "js/player.js": "054a14ef95a4af9b7bddb0cc6c7f85ca050d072bad63ef8957f7fb2c37a4fb3d",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "370f9f71cd497dddfc8d7cce44af13d325e62fb12a183c92e77c200395284802",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -123,11 +124,11 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
-  "js/settings.js": "d361be3a8ce57f12b84eefa8738104dcf86f2da1f3824c8db105389049258a38",
+  "js/settings.js": "4b4c227f14b75382686f57d82baa1e60f129ab422ede03797605485351a2333e",
   "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "a71face34135c12f519dcbc18bee6def3f55015f3d45f34aaafed4fb00e33a51",
+  "js/osd.js": "226faf2dcc39e0394e4ac01ef7302665c031001aa1861e0f4c20ce25a597027a",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "f11d51e1d2c071828b89943e449609c2fd5ffcba44373194011def3c4527983f",

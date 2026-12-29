@@ -513,7 +513,9 @@
                 if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
                     var sdrPresetVal = TV.tone.read(TV.tone.sdrFields[0]);
                     TV.tone.sdrFields.forEach(function (field, idx) {
-                        if (idx > 0 && sdrPresetVal !== "custom") return;
+                        var isQuality = field.key === "sdrQuality";
+                        if (idx > 0 && !isQuality && sdrPresetVal !== "custom") return;
+                        if (isQuality && sdrPresetVal === "off") return;
                         var v = TV.tone.read(field), text = "";
                         field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
                         playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
