@@ -30,7 +30,7 @@ public sealed class Bridge
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.153";
+    public string version() => "1.5.0.154";
     public string model() => "Windows Desktop";
     public bool isTv() => true;
     public bool isShield() => false;

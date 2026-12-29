@@ -88,16 +88,17 @@ final class RgbToneMap extends BaseGlShaderProgram {
             float debandMask = 0.0;
 
             // 1. 3-tier de-banding (computed cleanly from raw center so CAS never fights de-banding):
-            //    - Tier 1 (Performance): trig-free, small cache-coherent 2-tap cyclic axes (zero 4x4 grid).
-            //    - Tier 2 (High): trig-free 4-tap symmetric cross at moderate radius.
-            //    - Tier 3 (Cinema Pro): dual-threshold mpv-style 4-tap (checks both gradient avg & max neighbor).
+            //    - Tier 1 (Performance): trig-free, IGN-decorrelated jittered-diagonal 2-tap (cache-coherent, no mesh).
+            //    - Tier 2 (High): trig-free IGN 4-tap pixel-space orthogonal cross (uniform, aspect-ratio invariant).
+            //    - Tier 3 (Cinema Pro): dual-threshold mpv-style 4-tap with pixel-space rotation & independent IGN radius.
             if (deband > 0.001) {
+                float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                float h2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
                 if (uTier == 1) {
-                    float pat = mod(floor(gl_FragCoord.x) + 2.0 * floor(gl_FragCoord.y), 4.0);
-                    vec2 dir = pat < 0.5 ? vec2(1.0, 0.0)
-                             : (pat < 1.5 ? vec2(0.0, 1.0)
-                             : (pat < 2.5 ? vec2(0.7071, 0.7071) : vec2(0.7071, -0.7071)));
-                    float rad = mix(2.5, 4.0, deband);
+                    float sgn = h1 < 0.5 ? 1.0 : -1.0;
+                    float j = fract(h1 * 2.0);
+                    vec2 dir = normalize(vec2(mix(0.55, 1.0, j), sgn * mix(1.0, 0.55, j)));
+                    float rad = mix(2.5, 4.5, h2);
                     vec2 d1 = dir * rad * uTexel;
                     vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
@@ -110,9 +111,11 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     debandMask = w * deband * 0.85;
                     debandDelta = (avg - c) * debandMask;
                 } else if (uTier == 2) {
-                    float pat = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);
-                    vec2 d1 = (pat < 0.5 ? vec2(1.0, 0.0) : vec2(0.7071, 0.7071)) * mix(4.0, 8.5, deband) * uTexel;
-                    vec2 d2 = vec2(-d1.y, d1.x);
+                    float t = h1 * 2.0 - 1.0;
+                    vec2 dir = normalize(vec2(t, 1.0 - abs(t)));
+                    float rad = mix(4.0, 8.5, h2);
+                    vec2 d1 = dir * rad * uTexel;
+                    vec2 d2 = vec2(-dir.y, dir.x) * rad * uTexel;
                     vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
@@ -125,11 +128,11 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     debandMask = w * deband * 0.85;
                     debandDelta = (avg - c) * debandMask;
                 } else {
-                    float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                     float ang = h1 * 6.2831853;
-                    float rad = mix(5.0, 12.0, h1);
-                    vec2 d1 = vec2(cos(ang), sin(ang)) * rad * uTexel;
-                    vec2 d2 = vec2(-d1.y, d1.x);
+                    float rad = mix(5.0, 12.0, h2);
+                    vec2 dir = vec2(cos(ang), sin(ang));
+                    vec2 d1 = dir * rad * uTexel;
+                    vec2 d2 = vec2(-dir.y, dir.x) * rad * uTexel;
                     vec3 s0 = texture2D(uPicture, clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s1 = texture2D(uPicture, clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
                     vec3 s2 = texture2D(uPicture, clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
@@ -543,12 +546,16 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.setFloatUniform("uGamma", tone.gamma / 22f);
             program.setIntUniform("uMode", curMode);
             program.setFloatUniform("uDitherSteps", ditherSteps);
-            int tier = isSdr ? SdrOutput.resolveTier(tone.sdrQuality, highTierGpu, w, h, graph.inputFps) : 0;
+            int baseTier = isSdr ? SdrOutput.resolveTier(tone.sdrQuality, highTierGpu, w, h, graph.inputFps) : 0;
+            int tier = (isSdr && tone.sdrQuality == ToneSettings.QUALITY_AUTO)
+                    ? Math.min(baseTier, graph.debandGuard.autoTierCap())
+                    : baseTier;
             if (isSdr && tier != lastTier) {
                 lastTier = tier;
                 graph.activeTier = tier;
                 VodTrace.log("SDR", "sdr_cinema_tier=" + ToneSettings.qualityName(tier)
                         + " requested=" + ToneSettings.qualityName(tone.sdrQuality)
+                        + " cap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                         + " res=" + w + "x" + h + " fps=" + graph.inputFps);
             }
             float effDeband = graph.debandGuard.isSuspended() ? 0f : tone.sdrDeband * 0.01f;

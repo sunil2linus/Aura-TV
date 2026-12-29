@@ -1324,9 +1324,11 @@ final class Player {
                             float fps = vf != null && vf.frameRate > 0f ? vf.frameRate : graph.inputFps;
                             if (fps > 0f) graph.inputFps = fps;
                             boolean enabled = graph.controls != null && graph.controls.sdrDeband > 0;
-                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, fps, enabled)) {
+                            boolean autoQ = graph.controls != null && graph.controls.sdrQuality == ToneSettings.QUALITY_AUTO;
+                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, fps, enabled, autoQ, graph.activeTier)) {
                                 VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
                                     + " suspended=" + graph.debandGuard.isSuspended()
+                                    + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                                     + " drops=" + dc.droppedBufferCount + " rendered=" + dc.renderedOutputBufferCount);
                             }
                         }

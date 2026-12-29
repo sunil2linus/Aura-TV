@@ -180,20 +180,85 @@ public final class SdrFormatChecks {
         // Second consecutive bad 2s window suspends de-banding
         assertTrue(g.observe(8300L, 190, 16, 24f, true) && g.isSuspended(), "Two consecutive bad windows suspend de-banding");
         assertTrue(g.state() == SdrOutput.DebandGuard.STATE_SUSPENDED && !g.statusText().isEmpty(), "Suspended status reported");
-        // 30s smooth playback triggers single automatic retry
-        assertTrue(!g.observe(20000L, 480, 16, 24f, true) && g.isSuspended(), "Still suspended before 30s");
-        assertTrue(g.observe(38500L, 920, 16, 24f, true) && !g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_RETRYING, "Single retry after 30s smooth playback");
+        // 30s of verified smooth playback (15 x 2s windows) triggers single automatic retry
+        long simT = 8300L;
+        int simR = 190;
+        for (int w = 0; w < 14; w++) {
+            simT += 2000L; simR += 48;
+            assertTrue(!g.observe(simT, simR, 16, 24f, true) && g.isSuspended(), "Still suspended before 30s smooth play (" + w + ")");
+        }
+        simT += 2000L; simR += 48;
+        assertTrue(g.observe(simT, simR, 16, 24f, true) && !g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_RETRYING, "Single retry after 30s smooth playback");
         // Drops return on retry -> disabled for remainder of video
-        assertTrue(!g.observe(39600L, 945, 16, 24f, true), "Retry baseline captured after 1s settle");
-        assertTrue(g.observe(41700L, 990, 20, 24f, true) && g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_DISABLED, "Returning drops disable de-banding for video");
+        simT += 1100L; simR += 26;
+        assertTrue(!g.observe(simT, simR, 16, 24f, true), "Retry baseline captured after 1s settle");
+        simT += 2100L; simR += 46;
+        assertTrue(g.observe(simT, simR, 20, 24f, true) && g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_DISABLED, "Returning drops disable de-banding for video");
         // Manual edit resets cleanly to ACTIVE
         g.resetForManualChange(50000L);
         assertTrue(!g.isSuspended() && g.state() == SdrOutput.DebandGuard.STATE_ACTIVE, "Manual slider edit resets guard");
+
+        // Issue 1 regression: drops late in the 3s startup settle window must NOT bleed into first evaluation window
+        SdrOutput.DebandGuard gStart = new SdrOutput.DebandGuard();
+        gStart.noteDisruption(0L); // ignore until 3000ms
+        assertTrue(!gStart.observe(1000L, 24, 0, 24f, true), "t=1s settle");
+        assertTrue(!gStart.observe(2500L, 54, 6, 24f, true), "t=2.5s settle with 6 startup drops");
+        assertTrue(!gStart.observe(3000L, 66, 6, 24f, true), "t=3.0s fresh baseline after settle");
+        assertTrue(!gStart.observe(4500L, 102, 6, 24f, true) && !gStart.isSuspended(), "t=4.5s must not suspend from startup drops");
+        assertTrue(!gStart.observe(5100L, 116, 6, 24f, true) && !gStart.isSuspended(), "t=5.1s zero post-settle drops keeps deband active");
+
+        // Issue 2 regression: pausing 60s must NOT count toward 30s smooth recovery (both paused ticks & timestamp jump)
+        SdrOutput.DebandGuard gPause = new SdrOutput.DebandGuard();
+        gPause.observe(0L, 0, 0, 24f, true);
+        assertTrue(gPause.observe(2000L, 40, 8, 24f, true) && gPause.isSuspended(), "Suspended at 2s");
+        // Simulate 60s pause (no frames rendered while paused, then 4.5s smooth play after resume)
+        assertTrue(!gPause.observe(62000L, 40, 8, 24f, true) && gPause.isSuspended(), "60s pause jump does not credit smooth time");
+        assertTrue(!gPause.observe(64000L, 88, 8, 24f, true) && gPause.isSuspended(), "2s post-resume still suspended");
+        assertTrue(!gPause.observe(66500L, 148, 8, 24f, true) && gPause.isSuspended(), "4.5s post-resume still suspended");
+        // Also test active ticks with 0 rendered frames during pause
+        for (int p = 0; p < 15; p++) {
+            assertTrue(!gPause.observe(68500L + p * 2000L, 148, 8, 24f, true) && gPause.isSuspended(), "Paused ticks credit 0ms");
+        }
+
+        // Issue 3 regression: retryUsed persists after successful 10s retry -> second drop disables permanently
+        SdrOutput.DebandGuard gOnce = new SdrOutput.DebandGuard();
+        gOnce.observe(0L, 0, 0, 24f, true);
+        assertTrue(gOnce.observe(2000L, 40, 8, 24f, true) && gOnce.state() == SdrOutput.DebandGuard.STATE_SUSPENDED, "First suspend");
+        long t1 = 2000L; int r1 = 40;
+        for (int w = 0; w < 15; w++) { t1 += 2000L; r1 += 48; gOnce.observe(t1, r1, 8, 24f, true); }
+        assertEq(gOnce.state(), SdrOutput.DebandGuard.STATE_RETRYING, "Entered single retry");
+        t1 += 1000L; r1 += 24; gOnce.observe(t1, r1, 8, 24f, true); // baseline after 1s settle
+        for (int w = 0; w < 5; w++) { t1 += 2000L; r1 += 48; gOnce.observe(t1, r1, 8, 24f, true); }
+        assertEq(gOnce.state(), SdrOutput.DebandGuard.STATE_ACTIVE, "Retry succeeded after 10s smooth play");
+        // Drops return later in the same video -> straight to STATE_DISABLED, never retries again
+        t1 += 2000L; r1 += 40;
+        assertTrue(gOnce.observe(t1, r1, 16, 24f, true) && gOnce.state() == SdrOutput.DebandGuard.STATE_DISABLED, "Second drop disables for rest of video");
+        for (int w = 0; w < 20; w++) {
+            t1 += 2000L; r1 += 48;
+            assertTrue(!gOnce.observe(t1, r1, 16, 24f, true) && gOnce.state() == SdrOutput.DebandGuard.STATE_DISABLED, "Never retries a second time");
+        }
+
+        // Auto adaptive quality fallback: Cinema Pro -> Cinema Pro (no deband) -> High -> Performance; manual untouched
+        SdrOutput.DebandGuard gAuto = new SdrOutput.DebandGuard();
+        gAuto.observe(0L, 0, 0, 24f, true, true, ToneSettings.QUALITY_PRO);
+        assertTrue(gAuto.observe(2000L, 40, 8, 24f, true, true, ToneSettings.QUALITY_PRO)
+                && gAuto.isSuspended() && gAuto.autoTierCap() == ToneSettings.QUALITY_PRO, "Step 1 suspends deband first");
+        assertTrue(gAuto.observe(4000L, 80, 16, 24f, true, true, ToneSettings.QUALITY_PRO)
+                && gAuto.autoTierCap() == ToneSettings.QUALITY_HIGH, "Step 2 drops Auto Cinema Pro -> High");
+        assertTrue(!gAuto.observe(7000L, 152, 16, 24f, true, true, ToneSettings.QUALITY_HIGH), "Baseline after tier step settle");
+        assertTrue(gAuto.observe(9000L, 192, 24, 24f, true, true, ToneSettings.QUALITY_HIGH)
+                && gAuto.autoTierCap() == ToneSettings.QUALITY_PERF, "Step 3 drops Auto High -> Performance");
+        SdrOutput.DebandGuard gManual = new SdrOutput.DebandGuard();
+        gManual.observe(0L, 0, 0, 24f, true, false, ToneSettings.QUALITY_PRO);
+        assertTrue(gManual.observe(2000L, 40, 8, 24f, true, false, ToneSettings.QUALITY_PRO) && gManual.isSuspended(), "Manual suspends deband");
+        assertTrue(!gManual.observe(4000L, 80, 16, 24f, true, false, ToneSettings.QUALITY_PRO)
+                && gManual.autoTierCap() == ToneSettings.QUALITY_PRO, "Manual quality selection is never downgraded");
+
         // Severe burst (>=10% & >=5 drops in one window) suspends immediately
         SdrOutput.DebandGuard g2 = new SdrOutput.DebandGuard();
         g2.observe(1000L, 100, 0, 24f, true);
         assertTrue(g2.observe(3100L, 140, 8, 24f, true) && g2.isSuspended(), "Severe burst suspends immediately");
 
-        System.out.println("108 SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
+        System.out.println("130+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
     }
 }

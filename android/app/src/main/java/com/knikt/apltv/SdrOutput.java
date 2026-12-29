@@ -99,9 +99,11 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         return ToneSettings.QUALITY_PRO;
     }
 
-    /** Adaptive frame-drop protection for 8-bit de-banding.
+    /** Adaptive frame-drop protection for 8-bit de-banding and Auto quality fallback.
      *  Ignores startup/seek/buffering/AFR; suspends de-banding on sustained drops (>3% across two 2s windows
-     *  or severe >=10% burst); retries once after 30s smooth playback; disables for the rest of the video if drops return. */
+     *  or severe >=10% burst); retries once after 30s of verified smooth playback; disables for the rest of
+     *  the video if drops return; in Auto mode steps quality down (Cinema Pro -> High -> Performance) if
+     *  sustained drops persist without de-banding. */
     static final class DebandGuard {
         static final int STATE_ACTIVE = 0;
         static final int STATE_SUSPENDED = 1;
@@ -109,29 +111,42 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         static final int STATE_DISABLED = 3;
         static final long SETTLE_MS = 3000L;
         static final long WINDOW_MS = 2000L;
+        static final long MAX_CONTIGUOUS_WINDOW_MS = 4000L;
         static final long RETRY_MS = 30000L;
         static final long RETRY_CONFIRM_MS = 10000L;
 
         private int state = STATE_ACTIVE;
         private int consecutiveBad;
+        private int tierBad;
+        private boolean retryUsed;
+        private int autoTierCap = ToneSettings.QUALITY_PRO;
         private boolean hasBaseline;
-        private long windowStartMs, ignoreUntilMs, suspendedAtMs, retryStartedAtMs;
+        private long windowStartMs, ignoreUntilMs;
+        private long smoothPlayMs, retrySmoothMs;
         private int baseRendered, baseDropped;
 
         synchronized void noteDisruption(long nowMs) {
             hasBaseline = false;
             consecutiveBad = 0;
+            tierBad = 0;
             ignoreUntilMs = Math.max(ignoreUntilMs, nowMs + SETTLE_MS);
         }
 
         synchronized void resetForManualChange(long nowMs) {
             state = STATE_ACTIVE;
             consecutiveBad = 0;
+            tierBad = 0;
+            retryUsed = false;
+            autoTierCap = ToneSettings.QUALITY_PRO;
+            smoothPlayMs = 0L;
+            retrySmoothMs = 0L;
             hasBaseline = false;
             ignoreUntilMs = nowMs + SETTLE_MS;
         }
 
         synchronized int state() { return state; }
+
+        synchronized int autoTierCap() { return autoTierCap; }
 
         synchronized boolean isSuspended() {
             return state == STATE_SUSPENDED || state == STATE_DISABLED;
@@ -143,14 +158,25 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             return "";
         }
 
-        /** Returns true whenever the suspension state transitions so callers can log once. */
         synchronized boolean observe(long nowMs, int rendered, int dropped, float fps, boolean debandEnabled) {
-            if (!debandEnabled) {
+            return observe(nowMs, rendered, dropped, fps, debandEnabled, false, ToneSettings.QUALITY_PRO);
+        }
+
+        /** Returns true whenever the suspension state or Auto tier cap transitions so callers can log once. */
+        synchronized boolean observe(long nowMs, int rendered, int dropped, float fps, boolean debandEnabled,
+                                     boolean autoQuality, int currentTier) {
+            boolean canStepTier = autoQuality && currentTier > ToneSettings.QUALITY_PERF;
+            if (!debandEnabled && !canStepTier) {
                 hasBaseline = false;
                 consecutiveBad = 0;
+                tierBad = 0;
                 return false;
             }
-            if (nowMs < ignoreUntilMs || !hasBaseline) {
+            if (nowMs < ignoreUntilMs) {
+                hasBaseline = false;
+                return false;
+            }
+            if (!hasBaseline) {
                 windowStartMs = nowMs;
                 baseRendered = rendered;
                 baseDropped = dropped;
@@ -167,56 +193,91 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             baseDropped = dropped;
 
             int total = dR + dD;
-            int minFrames = fps >= 45f ? 24 : 12;
+            float effFps = fps > 1f ? fps : 24f;
+            int minFrames = effFps >= 45f ? 24 : 12;
             if (total < minFrames) return false;
+
+            long frameDurationMs = Math.round(total * 1000.0 / Math.max(15.0, effFps));
+            if (elapsed > MAX_CONTIGUOUS_WINDOW_MS && frameDurationMs * 2L < elapsed) {
+                return false;
+            }
+            long creditedMs = Math.min(elapsed, frameDurationMs);
 
             float dropRate = (float) dD / (float) total;
             boolean severe = dD >= 5 && dropRate >= 0.10f;
             boolean bad = dD >= 2 && dropRate > 0.03f;
 
-            if (state == STATE_ACTIVE) {
-                if (severe) {
-                    state = STATE_SUSPENDED;
-                    suspendedAtMs = nowMs;
-                    consecutiveBad = 0;
-                    return true;
-                }
-                if (bad) {
-                    if (++consecutiveBad >= 2) {
-                        state = STATE_SUSPENDED;
-                        suspendedAtMs = nowMs;
+            if (debandEnabled) {
+                if (state == STATE_ACTIVE) {
+                    if (severe) {
+                        state = retryUsed ? STATE_DISABLED : STATE_SUSPENDED;
+                        smoothPlayMs = 0L;
                         consecutiveBad = 0;
+                        tierBad = 0;
                         return true;
                     }
-                } else {
-                    consecutiveBad = 0;
+                    if (bad) {
+                        if (++consecutiveBad >= 2) {
+                            state = retryUsed ? STATE_DISABLED : STATE_SUSPENDED;
+                            smoothPlayMs = 0L;
+                            consecutiveBad = 0;
+                            tierBad = 0;
+                            return true;
+                        }
+                    } else {
+                        consecutiveBad = 0;
+                    }
+                    return false;
                 }
-                return false;
+                if (state == STATE_SUSPENDED) {
+                    if (bad || severe) {
+                        smoothPlayMs = 0L;
+                    } else {
+                        tierBad = 0;
+                        smoothPlayMs += creditedMs;
+                        if (smoothPlayMs >= RETRY_MS) {
+                            state = STATE_RETRYING;
+                            retryUsed = true;
+                            retrySmoothMs = 0L;
+                            consecutiveBad = 0;
+                            tierBad = 0;
+                            ignoreUntilMs = nowMs + 1000L;
+                            hasBaseline = false;
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                if (state == STATE_RETRYING) {
+                    if (bad || severe) {
+                        state = STATE_DISABLED;
+                        consecutiveBad = 0;
+                        tierBad = 0;
+                        return true;
+                    }
+                    retrySmoothMs += creditedMs;
+                    if (retrySmoothMs >= RETRY_CONFIRM_MS) {
+                        state = STATE_ACTIVE;
+                        consecutiveBad = 0;
+                    }
+                    return false;
+                }
             }
-            if (state == STATE_SUSPENDED) {
-                if (bad || severe) {
-                    suspendedAtMs = nowMs;
-                } else if (nowMs - suspendedAtMs >= RETRY_MS) {
-                    state = STATE_RETRYING;
-                    retryStartedAtMs = nowMs;
-                    consecutiveBad = 0;
-                    ignoreUntilMs = nowMs + 1000L;
-                    hasBaseline = false;
-                    return true;
+
+            if (canStepTier) {
+                if (severe || (bad && ++tierBad >= 2)) {
+                    int nextCap = Math.max(ToneSettings.QUALITY_PERF, Math.min(autoTierCap, currentTier) - 1);
+                    if (nextCap < autoTierCap) {
+                        autoTierCap = nextCap;
+                        tierBad = 0;
+                        smoothPlayMs = 0L;
+                        hasBaseline = false;
+                        ignoreUntilMs = nowMs + SETTLE_MS;
+                        return true;
+                    }
+                } else if (!bad) {
+                    tierBad = 0;
                 }
-                return false;
-            }
-            if (state == STATE_RETRYING) {
-                if (bad || severe) {
-                    state = STATE_DISABLED;
-                    consecutiveBad = 0;
-                    return true;
-                }
-                if (nowMs - retryStartedAtMs >= RETRY_CONFIRM_MS) {
-                    state = STATE_ACTIVE;
-                    consecutiveBad = 0;
-                }
-                return false;
             }
             return false;
         }

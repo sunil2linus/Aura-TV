@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.153",
+ "version": "1.5.0.154",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.153: Initial Windows 10/11 desktop app (WebView2 + libmpv hardware player)",
+ "notes": "Aura TV 1.5.0.154: Fix all 5 SDR Cinema 2.0 review issues (DebandGuard startup/pause/single-retry, uniform IGN de-banding, aspect-invariant radius) + Auto quality step-down",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.152",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.154",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
