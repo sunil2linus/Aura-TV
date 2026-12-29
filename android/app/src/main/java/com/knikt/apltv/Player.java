@@ -760,7 +760,7 @@ final class Player {
             if (probe == null || owner != selector || graph == null || buffer.isEncrypted()
                     || buffer.data == null || !buffer.isKeyFrame()) return;
             if (graph.evidence.sample(probe, buffer.data)) {
-                reselect(graph, "in-band SPS");
+                if (graph.accepts(probe)) reselect(graph, graph.evidence.get(probe).reason);
                 probe = null;
             } else if (--probeSamples <= 0 || !graph.evidence.needsSample(probe)) {
                 VodTrace.log("SDR", "in-band result=" + graph.evidence.get(probe).reason);
@@ -771,7 +771,7 @@ final class Player {
         private void reselect(SdrOutput graph, String source) {
             ui.post(() -> {
                 if (owner != selector || graph != sdrOutput || exo == null || url == null) return;
-                VodTrace.log("SDR", source + " PQ confirmed; reselect once");
+                VodTrace.log("SDR", source + " confirmed; reselect once");
                 owner.recheck();
             });
         }
@@ -786,7 +786,7 @@ final class Player {
                     int transfer = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_TRANSFER);
                     int range = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_RANGE);
                     if (graph.evidence.confirm(format, space, transfer, range)) {
-                        reselect(graph, "decoder");
+                        if (graph.accepts(format)) reselect(graph, graph.evidence.get(format).reason);
                     }
                 }
             }
@@ -1127,8 +1127,9 @@ final class Player {
             @Override public void onVideoInputFormatChanged(EventTime eventTime, Format format, androidx.media3.exoplayer.DecoderReuseEvaluation decoderReuseEvaluation) {
                 if (sdrRequested && sdrOutput != null) {
                     HdrEvidence e = sdrOutput.evidence.get(format);
-                    bypassReason = e.convert ? "renderer unavailable" : e.reason;
-                    VodTrace.log("SDR", "decision=" + (e.convert ? "convert" : "native")
+                    boolean eligible = sdrOutput.accepts(format);
+                    bypassReason = eligible ? "renderer unavailable" : e.reason;
+                    VodTrace.log("SDR", "decision=" + (e.convert ? "convert" : eligible ? "enhance" : "native")
                         + " reason=" + e.reason + " csdCount=" + format.initializationData.size());
                 }
                 if (format != null && format.width > 0 && format.height > 0) {

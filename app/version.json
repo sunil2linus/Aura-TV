@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.160",
+ "version": "1.5.0.161",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.160 improves SDR performance and automatic frame-drop recovery on TVs, adds multi-scale Cinema Pro processing below 4K and a live split-screen comparison.",
+ "notes": "Aura TV 1.5.0.161 restores SDR picture controls on HEVC movies when the video reports SDR after playback starts.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.160",
+   "package": "1.5.0.161",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },

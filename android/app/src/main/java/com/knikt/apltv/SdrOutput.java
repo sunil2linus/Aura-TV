@@ -295,23 +295,25 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     // Never reinterpret a proprietary P5 base layer, an encrypted stream or a missing HDR tag as HDR10.
     final HdrEvidence.Session evidence = new HdrEvidence.Session();
     static boolean isEnhanceableSdr(Format f) {
-        if (f == null || f.drmInitData != null || f.cryptoType != C.CRYPTO_TYPE_NONE) return false;
+        return f != null && isEnhanceableSdr(f, HdrEvidence.inspect(f));
+    }
+
+    static boolean isEnhanceableSdr(Format f, HdrEvidence evidence) {
+        if (f.drmInitData != null || f.cryptoType != C.CRYPTO_TYPE_NONE) return false;
         if (f.sampleMimeType == null || !MimeTypes.isVideo(f.sampleMimeType)) return false;
         if (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) return false;
         ColorInfo c = f.colorInfo;
         if (c != null && (c.colorTransfer == C.COLOR_TRANSFER_ST2084 || c.colorTransfer == C.COLOR_TRANSFER_HLG)) {
             return false;
         }
-        // Never hijack HEVC streams with missing color info before in-band SPS / decoder PQ probing.
-        HdrEvidence e = HdrEvidence.inspect(f);
-        if (e.convert || e.canProbe) return false;
-        return true;
+        // Re-inspecting the container here loses colour evidence obtained from the first keyframe.
+        return !MimeTypes.VIDEO_H265.equals(f.sampleMimeType) || evidence.confirmedSdr;
     }
     boolean accepts(Format f) {
         HdrEvidence e = evidence.get(f);
         if (e.convert) return true;
         if (e.canProbe) return false;
-        return controls != null && controls.sdrEnhanceActive() && isEnhanceableSdr(f);
+        return controls != null && controls.sdrEnhanceActive() && isEnhanceableSdr(f, e);
     }
 
     static boolean accepts(String mime, String codec, boolean encrypted, int space, int transfer) {

@@ -10,15 +10,41 @@ import androidx.media3.container.NalUnitUtil;
 final class HdrEvidence {
     private static final int UNSET = Format.NO_VALUE;
     private static final int WIDE = C.COLOR_SPACE_BT2020, PQ = C.COLOR_TRANSFER_ST2084;
-    final boolean convert, canProbe;
+    final boolean convert, canProbe, confirmedSdr;
+    private final boolean probeSdr, probePq;
     private static final String MISSING = "missing color info";
     final String reason;
     final int range;
-    private HdrEvidence(boolean map, boolean probe, String why, int range) {
-        convert = map; canProbe = probe; reason = why; this.range = range;
+    private enum Signal { UNKNOWN, PQ, SDR }
+    private HdrEvidence(Signal signal, String why, int range) {
+        this(signal, why, range, false, false, false);
+    }
+    private HdrEvidence(Signal signal, String why, int range, boolean decoderAllowed,
+                        boolean probeSdr, boolean probePq) {
+        convert = signal == Signal.PQ;
+        confirmedSdr = signal == Signal.SDR;
+        canProbe = decoderAllowed;
+        reason = why;
+        this.range = range;
+        this.probeSdr = probeSdr;
+        this.probePq = probePq;
+    }
+    private static HdrEvidence sdr(String why, int range) {
+        return new HdrEvidence(Signal.SDR, why, range);
+    }
+    private static boolean standardTransfer(int transfer) {
+        return transfer == C.COLOR_TRANSFER_SDR || transfer == C.COLOR_TRANSFER_GAMMA_2_2
+                || transfer == C.COLOR_TRANSFER_SRGB;
+    }
+    private static boolean permitsSdr(Format f) {
+        ColorInfo c = f.colorInfo;
+        return MimeTypes.VIDEO_H265.equals(f.sampleMimeType)
+                && (c == null || ((c.colorSpace == UNSET || c.colorSpace == C.COLOR_SPACE_BT709
+                        || c.colorSpace == C.COLOR_SPACE_BT601)
+                        && (c.colorTransfer == UNSET || standardTransfer(c.colorTransfer))));
     }
     private static HdrEvidence skip(String why) {
-        return new HdrEvidence(false, false, why, UNSET);
+        return new HdrEvidence(Signal.UNKNOWN, why, UNSET);
     }
     static HdrEvidence inspect(Format f) {
         boolean dv = MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType);
@@ -28,19 +54,22 @@ final class HdrEvidence {
         int space = c == null ? UNSET : c.colorSpace, transfer = c == null ? UNSET : c.colorTransfer;
         int range = c == null ? UNSET : c.colorRange;
         if (!SdrOutput.accepts(f.sampleMimeType, f.codecs, false, WIDE, PQ)) return skip("incompatible DV profile");
-        if ((space != UNSET && space != WIDE) || (transfer != UNSET && transfer != PQ))
+        boolean allowSdr = permitsSdr(f);
+        if (allowSdr && standardTransfer(transfer)) return sdr("format SDR", range);
+        if (!allowSdr && ((space != UNSET && space != WIDE) || (transfer != UNSET && transfer != PQ)))
             return skip("non-PQ or non-BT.2020");
         if (SdrOutput.accepts(f.sampleMimeType, f.codecs, false, space, transfer))
-            return new HdrEvidence(true, false, space == WIDE && transfer == PQ ? "format PQ" : "DV P7 base", range);
+            return new HdrEvidence(Signal.PQ, space == WIDE && transfer == PQ ? "format PQ" : "DV P7 base", range);
 
         // Media3 supplies HEVC initialization NALs as start-code prefixed arrays, often concatenated.
         // Parse layer zero only. A conflicting declaration takes precedence over a positive match.
-        return scan(f.initializationData, range, !dv);
+        return scan(f.initializationData, range, !dv, allowSdr, space == UNSET || space == WIDE);
     }
 
-    private static HdrEvidence scan(java.util.List<byte[]> headers, int range, boolean decoderAllowed) {
+    private static HdrEvidence scan(java.util.List<byte[]> headers, int range, boolean decoderAllowed,
+                                    boolean allowSdr, boolean allowPq) {
         int budget = 262144;
-        boolean pq = false;
+        boolean pq = false, hasSdr = false;
         for (byte[] data : headers) {
             if ((budget -= data.length) < 0) return skip("oversize HEVC headers");
             boolean[] prefix = new boolean[3];
@@ -52,21 +81,26 @@ final class HdrEvidence {
                 if ((data[pos] & 255) != 66 || (data[pos+1] & 248) != 0) continue;
                 try {
                     NalUnitUtil.H265SpsData s = NalUnitUtil.parseH265SpsNalUnit(data, pos, next, null);
-                    if ((s.colorSpace != UNSET && s.colorSpace != WIDE)
-                            || (s.colorTransfer != UNSET && s.colorTransfer != PQ))
-                        return skip("non-PQ or conflicting SPS");
-                    if (s.colorSpace == WIDE && s.colorTransfer == PQ) {
-                        pq = true;
-                        if (range == UNSET) range = s.colorRange;
-                    }
+                    // An explicit SDR transfer in the bitstream can arrive after track selection.
+                    // Keep HLG, conflicting headers and Dolby base layers out of SDR enhancement.
+                    allowSdr &= (s.colorSpace == UNSET || s.colorSpace == C.COLOR_SPACE_BT709
+                            || s.colorSpace == C.COLOR_SPACE_BT601)
+                            && (s.colorTransfer == UNSET || standardTransfer(s.colorTransfer));
+                    allowPq &= (s.colorSpace == UNSET || s.colorSpace == WIDE)
+                            && (s.colorTransfer == UNSET || s.colorTransfer == PQ);
+                    if (!allowSdr && !allowPq) return skip("unsupported or conflicting SPS");
+                    if (standardTransfer(s.colorTransfer)) hasSdr = true;
+                    if (s.colorSpace == WIDE && s.colorTransfer == PQ) pq = true;
+                    if (range == UNSET) range = s.colorRange;
                 } catch (RuntimeException malformed) {
                     return skip("invalid HEVC header");
                 }
             }
         }
-        if (pq) return new HdrEvidence(true, false, "HEVC SPS PQ", range);
+        if (hasSdr && allowSdr) return sdr("HEVC SPS SDR", range);
+        if (pq && allowPq) return new HdrEvidence(Signal.PQ, "HEVC SPS PQ", range);
         // A native Dolby decoder's output does not prove its base layer is PQ.
-        return new HdrEvidence(false, decoderAllowed, MISSING, range);
+        return new HdrEvidence(Signal.UNKNOWN, MISSING, range, decoderAllowed, allowSdr, allowPq);
     }
 
     static final class Session {
@@ -86,13 +120,16 @@ final class HdrEvidence {
             java.nio.ByteBuffer view = buffer.duplicate();
             byte[] prefix = new byte[Math.min(view.remaining(), 65536)];
             view.get(prefix);
-            HdrEvidence found = scan(java.util.Collections.singletonList(prefix), get(f).range, false);
-            if (!found.convert) {
-                if (!MISSING.equals(found.reason)) results.put(f, found);
+            HdrEvidence prior = get(f);
+            HdrEvidence found = scan(java.util.Collections.singletonList(prefix), prior.range,
+                    prior.canProbe, prior.probeSdr, prior.probePq);
+            if (!found.convert && !found.confirmedSdr) {
+                results.put(f, found);
                 return false;
             }
             promoted = f;
-            promotedEvidence = new HdrEvidence(true, false, "in-band SPS PQ", found.range);
+            promotedEvidence = found.confirmedSdr ? sdr("in-band SPS SDR", found.range)
+                    : new HdrEvidence(Signal.PQ, "in-band SPS PQ", found.range);
             return true;
         }
         synchronized HdrEvidence get(Format f) {
@@ -102,11 +139,17 @@ final class HdrEvidence {
             return e;
         }
         synchronized boolean confirm(Format f, int space, int transfer, int range) {
-            if (promoted != null || !get(f).canProbe || space != WIDE || transfer != PQ) return false;
+            HdrEvidence prior = get(f);
+            if (promoted != null || !prior.canProbe) return false;
+            boolean pq = prior.probePq && space == WIDE && transfer == PQ;
+            boolean sdr = prior.probeSdr && (space == C.COLOR_SPACE_BT709 || space == C.COLOR_SPACE_BT601)
+                    && transfer == C.COLOR_TRANSFER_SDR;
+            if (!pq && !sdr) return false;
             int validRange = range == C.COLOR_RANGE_FULL || range == C.COLOR_RANGE_LIMITED
                     ? range : get(f).range;
             promoted = f;
-            promotedEvidence = new HdrEvidence(true, false, "decoder PQ", validRange);
+            promotedEvidence = pq ? new HdrEvidence(Signal.PQ, "decoder PQ", validRange)
+                    : sdr("decoder SDR", validRange);
             return true;
         }
     }

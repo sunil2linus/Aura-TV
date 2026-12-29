@@ -45,6 +45,29 @@ public final class HdrEvidenceChecks {
         expect(!session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_HLG,2), "decoder HLG");
         expect(session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_ST2084,2), "decoder PQ");
         expect(!session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_ST2084,2), "decoder once");
+        // A 4K HEVC track may omit container colours but carry BT.709 on its first keyframe.
+        Format uhd = track(null).buildUpon().setWidth(3840).setHeight(2160).build();
+        session = new HdrEvidence.Session();
+        expect(session.needsSample(uhd) && !SdrOutput.isEnhanceableSdr(uhd), "unknown HEVC starts native");
+        ByteBuffer keyFrame = ByteBuffer.wrap(sdr);
+        expect(session.sample(uhd, keyFrame) && keyFrame.position() == 0, "in-band SDR selects renderer");
+        expect(session.get(uhd).confirmedSdr && !session.get(uhd).convert
+                && SdrOutput.isEnhanceableSdr(uhd, session.get(uhd)), "retain SPS SDR evidence on reselect");
+        expect(!session.sample(uhd, keyFrame) && !session.confirm(uhd,C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_ST2084,2),
+                "only one reselect for confirmed SDR");
+        expect(SdrOutput.isEnhanceableSdr(track(null,sdr)), "initialization SPS SDR");
+        expect(!SdrOutput.isEnhanceableSdr(track(null,hlg)), "untagged HEVC with HLG SPS stays native");
+        expect(!SdrOutput.isEnhanceableSdr(track(null,sdr,pq))
+                && !SdrOutput.isEnhanceableSdr(track(null,pq,sdr)), "conflicting SPS stays native");
+        session = new HdrEvidence.Session();
+        expect(!session.sample(uhd,ByteBuffer.wrap(hlg))
+                && !session.confirm(uhd,C.COLOR_SPACE_BT709,C.COLOR_TRANSFER_SDR,2), "HLG overrides decoder default");
+        session = new HdrEvidence.Session();
+        expect(session.confirm(uhd,C.COLOR_SPACE_BT709,C.COLOR_TRANSFER_SDR,2)
+                && SdrOutput.isEnhanceableSdr(uhd,session.get(uhd)), "confirmed decoder SDR");
+        session = new HdrEvidence.Session();
+        expect(!session.sample(missing, ByteBuffer.wrap(sdr)) && !session.get(missing).confirmedSdr,
+                "Dolby base layer is never plain SDR");
         expect(ToneSettings.parse("fixed,95,-3").white==90 && ToneSettings.parse("fixed,95,-3").shadows==0, "clamp");
         expect(ToneSettings.parse("oops")==ToneSettings.DEFAULT, "default");
     }
