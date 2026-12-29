@@ -957,6 +957,10 @@
                     TV.osd.toneAction(Number(popItem.getAttribute("data-i")), arrow ? Number(arrow.getAttribute("data-step")) : 0);
                     return;
                 }
+                if (TV.WINDOWS && TV.osd.desktopPopItem) {
+                    TV.osd.desktopPopItem(Number(popItem.getAttribute("data-i")));
+                    return;
+                }
                 stepToInList(popEl.querySelectorAll(".osd__popitem"), popItem, K.UP, K.DOWN);
                 sendOk();
                 return;
@@ -993,6 +997,10 @@
         var pvBtn = closest(target, ".pv__btn");
         if (pvBtn && osdEl.classList.contains("is-shown")) {
             var iconBox = osdEl.querySelector(".pv__icons");
+            if (TV.WINDOWS && iconBox && TV.osd.desktopIcon) {
+                TV.osd.desktopIcon(indexOf(iconBox.querySelectorAll(".pv__btn"), pvBtn));
+                return;
+            }
             if (iconBox && !iconBox.querySelector(".is-focused")) {
                 if (osdEl.classList.contains("osd--vod")) {
                     if (osdEl.querySelector(".pv__tabs .is-focused")) sendKey(K.UP);
@@ -1151,6 +1159,7 @@
         if (card && scope.contains(card)) {
             var homePage = closest(card, ".home");
             if (card._vodItem && homePage && homePage._vodActivate) {
+                if (TV.WINDOWS) ensureViewFocus();
                 var sRoot = closest(card, ".row");
                 if (homePage._vodFocusCard && sRoot) homePage._vodFocusCard(sRoot, card);
                 if (TV.sound && TV.sound.select) TV.sound.select();
@@ -1184,6 +1193,10 @@
             }
             var stripRoot = closest(card, ".row, .detail__eps, .detail__caststrip");
             if (stripRoot) {
+                if (TV.WINDOWS && TV.shell.current() === "search" && TV.topNav() === TV.shell.screen && TV.views.search.desktopSelect) {
+                    TV.views.search.desktopSelect(stripRoot, card);
+                    return;
+                }
                 moveVerticallyToContainer(scope, stripRoot);
                 if (stripRoot._strip && typeof card._idx === "number") stripRoot._strip.focus(card._idx);
                 else stepToInList(stripRoot.querySelectorAll(".card, .lcard, .ep, .pcard"), card, K.LEFT, K.RIGHT);

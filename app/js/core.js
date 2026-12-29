@@ -46,9 +46,9 @@
         document.documentElement.classList.add("is-windows");
         if (document.body) document.body.classList.add("is-windows");
     }
-    if (TV.WEBOS) {
-        document.documentElement.classList.add("is-webos");
-        var avObj = document.getElementById("av");          // Samsung's video plane: nothing to do on LG
+    if (TV.WEBOS) document.documentElement.classList.add("is-webos");
+    if (TV.WEBOS || TV.WINDOWS) {
+        var avObj = document.getElementById("av");          // Samsung's plugin placeholder obscures native video in WebView2.
         if (avObj && avObj.parentNode) avObj.parentNode.removeChild(avObj);
     }
     /* webOS system calls (luna://…). onMsg gets each answer; a subscription keeps coming while the

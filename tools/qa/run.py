@@ -87,12 +87,14 @@ def collect(group, temp):
     if group in ("all", "browser"):
         tests = suites(TOOLS / "ui-qa", "t-*.js")
         jobs.extend((p.name, [["node", str(p)]]) for p in tests)
+    if group == "windows":
+        jobs.append(("windows-integration", [[sys.executable, "tools/qa/windows/run.py"]]))
     return jobs
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=["unit", "browser", "ios", "discovery", "all"], nargs="?", default="all")
+    parser.add_argument("group", choices=["unit", "browser", "ios", "discovery", "windows", "all"], nargs="?", default="all")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--match", default="", help="only run names containing this string")
     parser.add_argument("--list", action="store_true")

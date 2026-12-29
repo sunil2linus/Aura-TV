@@ -136,6 +136,11 @@ internal sealed class AuraShell : IDisposable
             BackColor = Color.Black
         };
         _overlayForm.Controls.Add(_webView);
+        _videoForm.Activated += (_, _) =>
+        {
+            if (!_closing && _overlayForm.Visible && _webView.CoreWebView2 != null)
+                _overlayForm.BeginInvoke(() => { if (!_closing && Form.ActiveForm == _videoForm) _webView.Focus(); });
+        };
 
         _videoForm.Shown += async (_, _) =>
         {
@@ -246,7 +251,7 @@ internal sealed class AuraShell : IDisposable
         if (_webView.CoreWebView2 != null)
         {
             double dpiScale = Math.Max(1.0, _videoForm.DeviceDpi / 96.0);
-            double targetZoom = Math.Clamp(scale / dpiScale, 0.25, 4.0);
+            double targetZoom = Math.Clamp(scale / dpiScale, 0.1, 4.0);
             if (Math.Abs(_webView.ZoomFactor - targetZoom) > 0.002)
             {
                 try { _webView.ZoomFactor = targetZoom; } catch { }
@@ -273,6 +278,15 @@ internal sealed class AuraShell : IDisposable
         var core = _webView.CoreWebView2;
 
         core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.Settings.IsSwipeNavigationEnabled = false;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) ||
+                uri.Scheme != "https" || uri.Host != "auratv.local" || !uri.IsDefaultPort)
+                e.Cancel = true;
+        };
+        core.NewWindowRequested += (_, e) => e.Handled = true;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreDevToolsEnabled = true;
@@ -282,6 +296,12 @@ internal sealed class AuraShell : IDisposable
         core.AddHostObjectToScript("apl", _bridge);
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildBootstrapScript());
+        using var input = new StreamReader(typeof(AuraShell).Assembly.GetManifestResourceStream("AuraTV.DesktopInput.js")!);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(await input.ReadToEndAsync());
+        core.NavigationCompleted += (_, _) =>
+        {
+            if (!_closing) EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
+        };
         core.Navigate("https://auratv.local/index.html");
     }
 
@@ -298,7 +318,7 @@ internal sealed class AuraShell : IDisposable
 
     private static string BuildBootstrapScript() => """
         (function () {
-            if (window.APLAndroid) return;
+            if (window !== window.top || location.origin !== 'https://auratv.local' || window.APLAndroid) return;
             var raw = window.chrome && window.chrome.webview && window.chrome.webview.hostObjects && window.chrome.webview.hostObjects.sync && window.chrome.webview.hostObjects.sync.apl;
             if (!raw) return;
             var methods = [
@@ -344,142 +364,6 @@ internal sealed class AuraShell : IDisposable
             }
             window.APLAndroid = api;
 
-            var savedVol = 1.0;
-            // Desktop keyboard & media shortcuts:
-            // F11 / Alt+Enter / F (in player): true fullscreen | Ctrl+M: Always-on-Top Mini Player |
-            // Ctrl+F / Ctrl+K: Search | Alt+Left / Mouse Back: Back |
-            // Space / MediaPlayPause: play/pause | MediaStop: stop/back | M (in player): mute |
-            // Right-click: quick menu | Double-click (in player): fullscreen | Wheel: navigate / player volume.
-            window.addEventListener('keydown', function (e) {
-                var tag = (e.target && e.target.tagName) || '';
-                var inInput = tag === 'INPUT' || tag === 'TEXTAREA';
-                var osdOpen = !!(window.TV && TV.osd && TV.osd.isOpen && TV.osd.isOpen());
-                if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) {
-                    e.preventDefault();
-                    try { api.toggleFullscreen(); } catch (err) {}
-                    return;
-                }
-                if (e.ctrlKey && (e.key === 'm' || e.key === 'M')) {
-                    e.preventDefault();
-                    try { api.toggleMiniPlayer(); } catch (err) {}
-                    return;
-                }
-                if (!inInput && e.ctrlKey && (e.key === 'f' || e.key === 'F' || e.key === 'k' || e.key === 'K')) {
-                    if (window.TV && TV.shell && TV.shell.go && !(TV.firstRun && TV.firstRun.away && TV.firstRun.away())) {
-                        e.preventDefault();
-                        if (osdOpen && window.__aplKey && TV.KEY) {
-                            window.__aplKey('keydown', TV.KEY.ESC, false);
-                            window.__aplKey('keyup', TV.KEY.ESC, false);
-                        }
-                        try { TV.shell.go('search', true); } catch (err) {}
-                    }
-                    return;
-                }
-                if (!inInput && e.altKey && e.key === 'ArrowLeft') {
-                    if (window.__aplKey && window.TV && TV.KEY) {
-                        e.preventDefault();
-                        window.__aplKey('keydown', TV.KEY.ESC, false);
-                        window.__aplKey('keyup', TV.KEY.ESC, false);
-                    }
-                    return;
-                }
-                if (e.key === 'MediaPlayPause') {
-                    if (osdOpen) { e.preventDefault(); try { TV.osd.togglePlay(); } catch (err) {} }
-                    return;
-                }
-                if (e.key === 'MediaStop') {
-                    if (osdOpen && window.__aplKey && window.TV && TV.KEY) {
-                        e.preventDefault();
-                        window.__aplKey('keydown', TV.KEY.ESC, false);
-                        window.__aplKey('keyup', TV.KEY.ESC, false);
-                    }
-                    return;
-                }
-                if (!inInput && osdOpen && e.code === 'Space') {
-                    e.preventDefault();
-                    try { TV.osd.togglePlay(); } catch (err) {}
-                    return;
-                }
-                if (!inInput && osdOpen && !e.ctrlKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
-                    e.preventDefault();
-                    try { api.toggleFullscreen(); } catch (err) {}
-                    return;
-                }
-                if (!inInput && osdOpen && !e.ctrlKey && !e.altKey && (e.key === 'm' || e.key === 'M')) {
-                    e.preventDefault();
-                    try {
-                        var cur = Number(api.getVolume());
-                        if (cur > 0.01) { savedVol = cur; api.setVolume(0); if (TV.toast) TV.toast('Muted'); }
-                        else { api.setVolume(savedVol > 0.05 ? savedVol : 1.0); if (TV.toast) TV.toast('Unmuted'); }
-                    } catch (err) {}
-                }
-            }, true);
-
-            // Mouse Back button (XButton1) navigates Back across all screens
-            window.addEventListener('mouseup', function (e) {
-                if (e.button === 3 && window.__aplKey && window.TV && TV.KEY) {
-                    e.preventDefault();
-                    window.__aplKey('keydown', TV.KEY.ESC, false);
-                    window.__aplKey('keyup', TV.KEY.ESC, false);
-                }
-            }, true);
-
-            window.addEventListener('contextmenu', function (e) {
-                e.preventDefault();
-                if (window.TV && TV.topNav) {
-                    var top = TV.topNav();
-                    if (top && top.longOk) {
-                        try { top.longOk(); } catch (err) {}
-                    }
-                }
-            }, false);
-
-            var idleCursorTimer = 0;
-            window.addEventListener('mousemove', function () {
-                if (document.body) document.body.classList.remove('cursor-idle');
-                clearTimeout(idleCursorTimer);
-                idleCursorTimer = setTimeout(function () {
-                    if (document.body && document.body.classList.contains('is-fullscreen')) {
-                        document.body.classList.add('cursor-idle');
-                    }
-                }, 2500);
-            }, { passive: true });
-
-            window.addEventListener('dblclick', function () {
-                if (window.TV && TV.osd && TV.osd.isOpen && TV.osd.isOpen()) {
-                    try { api.toggleFullscreen(); } catch (err) {}
-                }
-            }, false);
-
-            var lastWheel = 0;
-            window.addEventListener('wheel', function (e) {
-                if (!window.__aplKey || !window.TV || !TV.KEY) return;
-                var osdOpen = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen());
-                if (osdOpen) {
-                    var osdEl = TV.$ && TV.$('osd');
-                    var menuOpen = !!(TV.$ && TV.$('menu') && TV.$('menu').classList.contains('is-open'));
-                    var popOpen = !!(osdEl && osdEl.querySelector('.osd__pop.is-on'));
-                    var listOpen = !!(osdEl && osdEl.classList.contains('has-list'));
-                    if (!menuOpen && !popOpen && !listOpen) {
-                        var step = e.deltaY < 0 ? 0.05 : -0.05;
-                        try {
-                            var nv = Math.max(0, Math.min(1, Number(api.getVolume()) + step));
-                            api.setVolume(nv);
-                            if (TV.toast) TV.toast('Volume ' + Math.round(nv * 100) + '%');
-                        } catch (err) {}
-                        return;
-                    }
-                }
-                var now = Date.now();
-                if (now - lastWheel < 110) return;
-                lastWheel = now;
-                var ax = Math.abs(e.deltaX), ay = Math.abs(e.deltaY);
-                var code = ax > ay
-                    ? (e.deltaX > 0 ? TV.KEY.RIGHT : TV.KEY.LEFT)
-                    : (e.deltaY > 0 ? TV.KEY.DOWN : TV.KEY.UP);
-                window.__aplKey('keydown', code, false);
-                window.__aplKey('keyup', code, false);
-            }, { passive: true });
         })();
         """;
 
@@ -507,61 +391,55 @@ internal sealed class AuraShell : IDisposable
         catch { }
     }
 
-    public void SetFullscreen(bool on)
+    private void RestoreNormalWindow()
     {
-        if (!_videoForm.IsHandleCreated) return;
+        _videoForm.WindowState = FormWindowState.Normal;
+        _videoForm.FormBorderStyle = FormBorderStyle.Sizable;
+        _videoForm.TopMost = false;
+        _videoForm.MinimumSize = new Size(640, 360);
+        _videoForm.Bounds = _savedBounds;
+        _videoForm.WindowState = _savedState;
+        _isMini = _isFullscreen = false;
+    }
+
+    private void ToggleWindowMode(bool mini)
+    {
+        if (_closing || !_videoForm.IsHandleCreated) return;
         _videoForm.BeginInvoke(() =>
         {
-            if (_isFullscreen == on) return;
-            if (on)
+            if (_closing) return;
+            bool restore = mini ? _isMini : _isFullscreen;
+            if (_isMini || _isFullscreen) RestoreNormalWindow();
+            if (!restore)
             {
                 _savedState = _videoForm.WindowState;
-                _savedBounds = _videoForm.WindowState == FormWindowState.Maximized
-                    ? _videoForm.RestoreBounds
-                    : _videoForm.Bounds;
-                var screenBounds = Screen.FromControl(_videoForm).Bounds;
-                // Restore Normal state BEFORE removing border so borderless fullscreen covers the Windows taskbar
+                _savedBounds = _savedState == FormWindowState.Maximized ? _videoForm.RestoreBounds : _videoForm.Bounds;
+                Screen screen = Screen.FromControl(_videoForm);
                 _videoForm.WindowState = FormWindowState.Normal;
-                _videoForm.FormBorderStyle = FormBorderStyle.None;
-                _videoForm.Bounds = screenBounds;
-                _isFullscreen = true;
-            }
-            else
-            {
-                _videoForm.FormBorderStyle = FormBorderStyle.Sizable;
-                _videoForm.Bounds = _savedBounds.Width > 0 ? _savedBounds : new Rectangle(120, 80, 1280, 720);
-                _videoForm.WindowState = _savedState;
-                _isFullscreen = false;
+                if (mini)
+                {
+                    _isMini = true;
+                    _videoForm.MinimumSize = new Size(320, 180);
+                    _videoForm.TopMost = true;
+                    _videoForm.ClientSize = new Size(480, 270);
+                    _videoForm.Location = new Point(screen.WorkingArea.Right - _videoForm.Width - 20,
+                        screen.WorkingArea.Bottom - _videoForm.Height - 20);
+                }
+                else
+                {
+                    _isFullscreen = true;
+                    _videoForm.FormBorderStyle = FormBorderStyle.None;
+                    _videoForm.Bounds = screen.Bounds;
+                }
             }
             LayoutStage();
+            _webView.Focus();
             EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
         });
     }
 
-    public void ToggleFullscreen() => SetFullscreen(!_isFullscreen);
-
-    public void ToggleMiniPlayer()
-    {
-        if (!_videoForm.IsHandleCreated) return;
-        _videoForm.BeginInvoke(() =>
-        {
-            if (_isFullscreen) SetFullscreen(false);
-            _isMini = !_isMini;
-            if (_isMini)
-            {
-                _savedBounds = _videoForm.Bounds;
-                var wa = Screen.FromControl(_videoForm).WorkingArea;
-                _videoForm.TopMost = true;
-                _videoForm.Bounds = new Rectangle(wa.Right - 500, wa.Bottom - 300, 480, 270);
-            }
-            else
-            {
-                _videoForm.TopMost = false;
-                if (_savedBounds.Width > 0) _videoForm.Bounds = _savedBounds;
-            }
-            LayoutStage();
-        });
-    }
+    public void ToggleFullscreen() => ToggleWindowMode(false);
+    public void ToggleMiniPlayer() => ToggleWindowMode(true);
 
     public string ViewportInfoJson()
     {

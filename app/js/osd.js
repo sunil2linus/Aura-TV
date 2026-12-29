@@ -121,7 +121,7 @@
         root.className = "osd is-on" + (m === "vod" ? " osd--vod" : "");
         applySubStyle();
         document.body.classList.add("is-fullscreen");
-        try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(true); } catch (e) {}
+        try { if (TV.ANDROID && !TV.WINDOWS && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(true); } catch (e) {}
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("landscape"); } catch (e) {}
         try {
             var pb = TV.pref ? TV.pref("playerBrightness") : null;
@@ -245,7 +245,7 @@
             document.documentElement.style.setProperty("--sal", "0px");
             document.documentElement.style.setProperty("--sar", "0px");
         }
-        try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
+        try { if (TV.ANDROID && !TV.WINDOWS && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("auto"); } catch (e) {}
         try {
             if (global.APLAndroid && global.APLAndroid.resetBrightness) global.APLAndroid.resetBrightness();
@@ -1385,8 +1385,8 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info", fullscreen: "expand" };
-    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info", fullscreen: "Fullscreen (F11)" };
+    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info" };
+    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info" };
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -1432,7 +1432,7 @@
         pop = null;
         if (popEl) { popEl.classList.remove("is-on"); popEl.innerHTML = ""; }
         // a phone: the button that opened the menu does not stay selected (a later tap would press it again)
-        if (touchUi() && (zone === "icons" || zone === "tabs")) zone = mode === "live" ? "live" : "track";
+        if ((touchUi() || TV.WINDOWS) && (zone === "icons" || zone === "tabs")) zone = mode === "live" ? "live" : "track";
         if (!silent && open) { drawBar(); show(); }
     }
     function touchUi() { return !!(document.body && document.body.classList.contains("is-touch")); }
@@ -1589,7 +1589,6 @@
         out.push("audio");
         if (hasQuality()) out.push("quality");
         out.push("picture", "info");
-        if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) out.push("fullscreen");
         return out;
     }
     function hasVodVersions() {
@@ -1599,8 +1598,7 @@
         return ["restart", "subs", "audio"].concat(
             hasVodVersions() ? ["versions"] : [],
             hasQuality() ? ["quality"] : [],
-            ["picture", "info"],
-            (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) ? ["fullscreen"] : []
+            ["picture", "info"]
         );
     }
     /* The live bar is made once per channel and patched: its text when the programme or the minutes change, the
@@ -1634,7 +1632,7 @@
             var box = el("div", "pv__icons osd__liveicons");
             icons.forEach(function (k) {
                 if (k === "golive") { box.appendChild(el("div", "pv__btn pv__btn--text", TV.icon("fwd10", 24) + "<span>" + esc(T("Back to Live")) + "</span>")); return; }
-                var icName = k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : (k === "fullscreen" && document.body && document.body.classList.contains("is-win-fs") ? "compress" : BTN_ICON[k]);
+                var icName = k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : (BTN_ICON[k]);
                 var b = el("div", "pv__btn", TV.icon(icName, 30));
                 b.setAttribute("data-kind", k);
                 if (BTN_LABEL[k]) { b.setAttribute("title", BTN_LABEL[k]); b.setAttribute("aria-label", BTN_LABEL[k]); }
@@ -2363,7 +2361,7 @@
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
         bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span></div><div class='pv__title'></div></div>" +
-            "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; var icName = k === "fullscreen" && document.body && document.body.classList.contains("is-win-fs") ? "compress" : BTN_ICON[k]; return "<div class='pv__btn' data-kind='" + esc(k) + "' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(icName, 30) + "</div>"; }).join("") + "</div></div>" +
+            "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; var icName = BTN_ICON[k]; return "<div class='pv__btn' data-kind='" + esc(k) + "' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(icName, 30) + "</div>"; }).join("") + "</div></div>" +
             "<div class='osd__seek'><div class='bar'><i></i><em></em><span class='osd__chmarks'></span><b class='osd__bubble'><img class='osd__trick' alt=''><span></span><small></small><strong class='osd__bchap'></strong></b><u></u></div></div>" +
             "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
             "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
@@ -3024,7 +3022,7 @@
         ok: function () {
             if (pop) { popOk(); return; }
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "fullscreen") { try { global.APLAndroid.toggleFullscreen(); } catch (e) {} return; } if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     if (listMode === "cats") {
@@ -3057,7 +3055,6 @@
                 var ik = (vb && vb.kinds[iconIndex]) || "subs";
                 if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
                 if (ik === "versions") { if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
-                if (ik === "fullscreen") { try { global.APLAndroid.toggleFullscreen(); } catch (e) {} return; }
                 openPop(ik);
                 return;
             }
@@ -3170,6 +3167,24 @@
         swipeSeekStart: swipeSeekStart, swipeSeekMove: swipeSeekMove, swipeSeekPauseCommit: swipeSeekPauseCommit, swipeSeekEnd: swipeSeekEnd,
         swipeSeeking: function () { return !!swipeSeek; },
         togglePlay: togglePlay, touchPicture: touchPicture, _onRestore: onRestore,
+        ownsInput: function () { return open && TV.topNav() === screen; },
+        desktopMove: function () {
+            if (!open || busy() || rateOpen || TV.topNav() !== screen) return;
+            if (!root.classList.contains("is-shown")) touchShow();
+            else show(2500);
+        },
+        desktopPopItem: function (i) {
+            if (!open || TV.topNav() !== screen || !pop || !pop.items || !pop.items[i] || pop.items[i].head) return;
+            pop.index = i;
+            popOk();
+        },
+        desktopIcon: function (i) {
+            if (!open || TV.topNav() !== screen || pop || scrub || rateOpen || zone === "err" || zone === "next") return;
+            var kinds = mode === "live" ? liveIcons() : vb && vb.kinds;
+            if (!kinds || !kinds[i]) return;
+            zone = "icons"; iconIndex = i;
+            drawBar(); show(0); screen.ok();
+        },
         touchBack: function () {
             if (!open || TV.topNav() !== screen) return false;
             if (swipeSeek || pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {

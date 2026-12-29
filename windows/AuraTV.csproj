@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AuraTV</AssemblyName>
     <RootNamespace>AuraTV</RootNamespace>
-    <Version>1.5.0.158</Version>
+    <Version>1.5.0.159</Version>
     <Product>Aura TV</Product>
     <ApplicationIcon Condition="Exists('auratv.ico')">auratv.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -16,6 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="DesktopInput.js" LogicalName="AuraTV.DesktopInput.js" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 

@@ -48,7 +48,7 @@ public sealed class Bridge
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.158";
+    public string version() => "1.5.0.159";
     public string model() => "Windows Desktop";
     public bool isTv() => true;
     public bool isMobile() => false;
@@ -116,7 +116,8 @@ public sealed class Bridge
     public void resetBrightness() => _brightness = 1.0;
 
     // ---- Window & desktop chrome ----
-    public void setFullscreen(bool on) => _shell.SetFullscreen(on);
+    // The shared player requests immersive mode on mobile. Window mode belongs to the desktop user.
+    public void setFullscreen(bool on) { }
     public void toggleFullscreen() => _shell.ToggleFullscreen();
     public void toggleMiniPlayer() => _shell.ToggleMiniPlayer();
     public void setDisplayMode(string mode) { }

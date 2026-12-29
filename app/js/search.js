@@ -195,7 +195,8 @@
     function focusWinInput() {
         if (!winInp || !visible) return;
         setTimeout(function () {
-            if (!winInp || !visible || zone !== "field") return;
+            if (!winInp || !visible || zone !== "field" || TV.shell.focusOn() !== "view" ||
+                    TV.topNav() !== TV.shell.screen || TV.shell.current() !== "search") return;
             try { winInp.focus(); } catch (e) {}
         }, 20);
     }
@@ -232,6 +233,7 @@
         else if (k === "clear") query = "";
         else if (k === "space") { if (query && query.slice(-1) !== " ") query += " "; }
         else query += k;
+        if (winInp) { zone = "field"; paint(); focusWinInput(); }
         drawField();
         runSoon();
     }
@@ -334,6 +336,7 @@
        is cut at the bottom. In the results the keyboard steps aside, the field goes up, the tab bar hides. */
     function paint() {
         var active = TV.shell.focusOn() === "view";
+        if (typeof zone === "number" && !strips[zone]) zone = "field";
         var si = typeof zone === "number" ? zone : -1;
         strips.forEach(function (s, i) { s.setActive(active && i === si); s.root.classList.toggle("is-above", si >= 0 && i < si); });
         sugChips.forEach(function (c, i) { c.el.classList.toggle("is-focused", active && zone === "sug" && i === sugIdx); });
@@ -346,9 +349,25 @@
     }
 
     var view = {
-        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); if (!query) renderEmptySuggestions(); else paint(); if (D.prefold) D.prefold(); if (winInp && zone === "field") focusWinInput(); },
+        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); if (!query) renderEmptySuggestions(); else paint(); if (D.prefold) D.prefold(); },
         hide: function () { visible = false; if (winInp) { try { winInp.blur(); } catch (e) {} } TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = "field"; paint(); focusWinInput(); },
+        desktopSelect: function (row, card) {
+            var i = strips.indexOf(row._strip);
+            if (i < 0 || row._strip.cards[card._idx] !== card) return;
+            winInp.blur(); zone = i; paint();
+            strips[i].focus(card._idx);
+            view.ok();
+        },
+        desktopWheel: function (target, horizontal, dir) {
+            var row = target.closest(".row"), i = row ? strips.indexOf(row._strip) : -1;
+            if (horizontal && i >= 0) {
+                winInp.blur(); zone = i; paint();
+                strips[i].move(dir);
+                return true;
+            }
+            return false;
+        },
         blur: function () { if (winInp) { try { winInp.blur(); } catch (e) {} } paint(); },
         key: function (code) {
             var K = TV.KEY;

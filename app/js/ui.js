@@ -1871,11 +1871,23 @@
     function tick() { var c = TV.$("clock"), t = TV.hhmm(new Date()); if (c && c.textContent !== t) c.textContent = t; readNet(); }
     tick(); setInterval(tick, 10000);
 
-    /* ---------- Windows desktop fullscreen toggle button (Stremio-style, in #status bar) ---------- */
+    /* ---------- Windows app navigation and window mode ---------- */
     if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.toggleFullscreen) {
         (function () {
-            var st = TV.$("status");
-            if (!st || TV.$("winFsBtn")) return;
+            if (TV.$("winFsBtn")) return;
+            var back = document.createElement("button");
+            back.type = "button";
+            back.className = "status__fs win-back";
+            back.id = "winBackBtn";
+            back.setAttribute("aria-label", T("Back"));
+            back.title = T("Back") + " (Alt+Left)";
+            back.innerHTML = TV.icon("chevron", 26);
+            back.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                if (global.__aplDesktopBack) global.__aplDesktopBack();
+                else if (global.__aplKey) { global.__aplKey("keydown", TV.KEY.ESC, false); global.__aplKey("keyup", TV.KEY.ESC, false); }
+            });
+            document.body.appendChild(back);
             var btn = document.createElement("button");
             btn.type = "button";
             btn.id = "winFsBtn";
@@ -1887,18 +1899,13 @@
                 var lbl = isFs ? "Exit Fullscreen (F11)" : "Fullscreen (F11)";
                 btn.setAttribute("title", lbl);
                 btn.setAttribute("aria-label", lbl);
-                var osdFs = document.querySelectorAll(".pv__btn[data-kind='fullscreen']");
-                for (var i = 0; i < osdFs.length; i++) {
-                    osdFs[i].innerHTML = TV.icon(isFs ? "compress" : "expand", 30);
-                    osdFs[i].setAttribute("title", lbl);
-                    osdFs[i].setAttribute("aria-label", lbl);
-                }
+                btn.setAttribute("aria-pressed", String(isFs));
             }
             btn.addEventListener("click", function (ev) {
                 ev.stopPropagation();
                 try { global.APLAndroid.toggleFullscreen(); } catch (e) {}
             });
-            st.appendChild(btn);
+            document.body.appendChild(btn);
             global.__aplFullscreenChanged = syncWinFs;
             syncWinFs(false);
         })();

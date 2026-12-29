@@ -192,7 +192,8 @@ internal sealed class MpvPlayer : IDisposable
             MpvNative.mpv_set_property_string(_mpv, "sub-visibility", "no");
             _subsEnabled = false;
             ApplyMethodInternal(_activeMethod);
-            MpvNative.Command(_mpv, "loadfile", url, "replace");
+            int result = MpvNative.Command(_mpv, "loadfile", url, "replace");
+            if (result < 0) _emit("error", JsonSerializer.Serialize(MpvNative.ErrorString(result)), sess);
         }
         catch (Exception ex)
         {
@@ -370,6 +371,7 @@ internal sealed class MpvPlayer : IDisposable
                     ["language"] = lang,
                     ["track_lang"] = lang,
                     ["name"] = title,
+                    ["fourCC"] = codec,
                     ["codec"] = codec
                 };
                 if (ch > 0) extra["channels"] = ch;
@@ -592,11 +594,15 @@ internal sealed class MpvPlayer : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _available = false;
         IntPtr m = _mpv;
-        _mpv = IntPtr.Zero;
         if (m != IntPtr.Zero)
         {
+            // mpv_wait_event returns a pointer owned by the handle. Let the reader
+            // finish consuming it before the UI thread releases native memory.
             try { MpvNative.mpv_wakeup(m); } catch { }
+            _eventThread?.Join();
+            _mpv = IntPtr.Zero;
             try { MpvNative.mpv_terminate_destroy(m); } catch { }
         }
     }

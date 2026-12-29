@@ -138,8 +138,15 @@
             page._vodFocusCard = function (stripRoot, cardEl) {
                 if (!stripRoot || !stripRoot._strip) return;
                 var st = stripRoot._strip, rIdx = strips.indexOf(st);
-                if (rIdx >= 0) zone = rIdx;
                 var cIdx = st.cards ? st.cards.indexOf(cardEl) : -1;
+                if (TV.WINDOWS && rIdx >= 0 && cIdx >= 0) {
+                    endLanding();
+                    st.stopGlide();
+                    if (zone !== rIdx) { zone = rIdx; paint(true); }
+                    st.focus(cIdx);
+                    return;
+                }
+                if (rIdx >= 0) zone = rIdx;
                 if (cIdx >= 0) st.index = cIdx;
             };
             page.appendChild(heroEl); page.appendChild(rowsEl);
@@ -1097,6 +1104,14 @@
             var topZ = isMobile() ? stripTops()[zone] : rowTop(strips[zone]);
             if (topZ === undefined) topZ = rowTop(strips[zone]);
             page.style.transform = "translate3d(0, " + Math.min(0, -(topZ - spotY())) + "px, 0)";
+        }
+        function desktopWheel(target, horizontal, dir) {
+            if (!horizontal || !page.contains(target)) return false;
+            var row = target.closest(".row"), idx = row ? strips.indexOf(row._strip) : -1;
+            if (idx < 0) return false;
+            if (zone !== idx) { endLanding(); zone = idx; paint(true); }
+            strips[idx].move(dir);
+            return true;
         }
         function paint(active, tapAnchor) {
             if (!page) return;
@@ -2080,6 +2095,7 @@
                 }
                 if (strips[zone]) { if (strips[zone].flushTapQueue) strips[zone].flushTapQueue(); activate(strips[zone].current()); }
             },
+            desktopWheel: desktopWheel,
             canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag && !c.channel; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();

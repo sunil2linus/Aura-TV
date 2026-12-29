@@ -2492,6 +2492,14 @@
             if (p && p.twoPane) { paintTwoPaneFocus(); return; }
             if (nav) nav.blur();
         },
+        desktopWheel: function (target, horizontal, dir) {
+            var p = pages[pages.length - 1];
+            if (horizontal || !p || !p.twoPane || !target.closest(".set2")) return false;
+            var side = target.closest(".set2__right") ? "right" : "left";
+            if (pane !== side) { pane = side; paintTwoPaneFocus(); }
+            this.key(dir > 0 ? TV.KEY.DOWN : TV.KEY.UP);
+            return true;
+        },
         key: function (code) {
             var K = TV.KEY, p = pages[pages.length - 1];
             if (p && p.twoPane) {
