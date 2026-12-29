@@ -663,11 +663,13 @@ function phoneCss() {
         "h1{font-size:34px;font-weight:700;letter-spacing:-.5px;margin:18px 0 6px}h1 span{color:rgba(255,255,255,.6);font-weight:400}p.sub{color:rgba(255,255,255,.62);margin-bottom:26px;line-height:1.4}" +
         ".seg{display:flex;background:rgba(118,118,128,.24);border-radius:12px;padding:3px;margin-bottom:22px}.seg button{flex:1;border:0;background:none;color:#fff;font:600 15px inherit;padding:10px 2px;border-radius:9px}" +
         ".seg button.on{background:rgba(255,255,255,.9);color:#000}.card{background:rgba(255,255,255,.08);border-radius:16px;overflow:hidden;margin-bottom:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}" +
-        "label{display:block;padding:12px 16px 0;font-size:13px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.6px}" +
-        "input{width:100%;border:0;background:none;color:#fff;font:17px inherit;padding:6px 16px 14px;outline:none}.card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}" +
+        "label{display:block;padding:12px 16px 6px;font-size:13px;font-weight:600;color:rgba(255,255,255,.72);text-transform:uppercase;letter-spacing:.6px}" +
+        "input{display:block;width:calc(100% - 28px);margin:0 14px 14px;border:1.5px solid rgba(255,255,255,.32);border-radius:11px;background:rgba(0,0,0,.48);color:#fff;font:17px inherit;padding:12px 14px;outline:none;caret-color:#38a0ff;-webkit-appearance:none;appearance:none}" +
+        "input:focus{border-color:#38a0ff;background:rgba(0,0,0,.72);box-shadow:0 0 0 3px rgba(10,132,255,.3)}input::placeholder{color:rgba(255,255,255,.42)}" +
+        ".card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}" +
         ".hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}" +
         "button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
-        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}.pw{display:flex;align-items:center}.pw input{flex:1}.pw button{border:0;background:none;color:#0a84ff;font:600 14px inherit;padding:6px 14px 14px}";
+        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}.pw{display:flex;align-items:center;gap:8px;padding:0 14px 14px}.pw input{flex:1;width:auto;margin:0}.pw button{flex:none;border:1.5px solid rgba(255,255,255,.22);border-radius:10px;background:rgba(255,255,255,.08);color:#38a0ff;font:600 14px inherit;padding:11px 14px}";
 }
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
 var PHONE_PL = {
@@ -794,8 +796,8 @@ function phonePage(lang, token, ok) {
         "<div id=iptvWrap>" +
         "<div class=seg><button id=bx class=on type=button>Xtream</button><button id=bm type=button>M3U</button><button id=bs type=button>Stalker</button><button id=bj type=button>Jellyfin</button><button id=bp type=button>Plex</button></div>" +
         "<div id=fx><div class=card><label>" + t("Server", "Serveur") + "</label><input id=server inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080'>" +
-        "<div class=row><label>" + t("Username", "Identifiant") + "</label><input id=user autocapitalize=off autocorrect=off></div>" +
-        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=pass type=password autocapitalize=off autocorrect=off><button type=button onclick=\"var p=document.getElementById('pass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
+        "<div class=row><label>" + t("Username", "Identifiant") + "</label><input id=user autocapitalize=off autocorrect=off placeholder='" + t("Username", "Identifiant") + "'></div>" +
+        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=pass type=password autocapitalize=off autocorrect=off placeholder='" + t("Password", "Mot de passe") + "'><button type=button onclick=\"var p=document.getElementById('pass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
         "<p class=hint>" + t("The three details your provider gave you. A get.php link pasted in Server works too.", "Les trois infos données par ton fournisseur. Un lien get.php collé dans Serveur marche aussi.") + "</p></div>" +
         "<div id=fm class=hide><div class=card><label>" + t("Playlist address (M3U)", "Adresse de la playlist (M3U)") + "</label><input id=url inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/playlist.m3u'></div>" +
         "<p class=hint>" + t("Paste the link of your M3U playlist.", "Colle le lien de ta playlist M3U.") + "</p></div>" +
@@ -806,18 +808,18 @@ function phonePage(lang, token, ok) {
         "<div class=row><label>" + t("Device ID 2 (optional)", "ID d'appareil 2 (facultatif)") + "</label><input id=id2 autocapitalize=characters autocorrect=off></div></div>" +
         "<p class=hint>" + t("The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.", "Le portail (MAG, Ministra) et l'adresse MAC enregistrée par ton fournisseur. Le numéro de série et les ID d'appareil seulement s'il les demande.") + "</p></div>" +
         "<div id=fj class=hide><div class=card><label>" + t("Server", "Serveur") + "</label><input id=jserver inputmode=url autocapitalize=off autocorrect=off placeholder='http://192.168.1.20:8096'>" +
-        "<div class=row><label>" + t("Username", "Nom d'utilisateur") + "</label><input id=juser autocapitalize=off autocorrect=off></div>" +
-        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=jpass type=password autocapitalize=off autocorrect=off><button type=button onclick=\"var p=document.getElementById('jpass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
+        "<div class=row><label>" + t("Username", "Nom d'utilisateur") + "</label><input id=juser autocapitalize=off autocorrect=off placeholder='" + t("Username", "Nom d'utilisateur") + "'></div>" +
+        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=jpass type=password autocapitalize=off autocorrect=off placeholder='" + t("Password", "Mot de passe") + "'><button type=button onclick=\"var p=document.getElementById('jpass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
         "<p class=hint>" + t("Your Jellyfin or Emby server: its address, your user name and your password.", "Ton serveur Jellyfin ou Emby : son adresse, ton nom d'utilisateur et ton mot de passe.") + "</p></div>" +
         "<div id=fp class=hide><p class=hint>" + t("Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.", "Plex se relie avec un code : touche le bouton ci-dessous, un code s'affiche sur la TV, puis tape-le sur plex.tv/link avec ce t\u00E9l\u00E9phone.") + "</p></div>" +
         "<div class=card id=fe><label>" + t("Name (optional)", "Nom (facultatif)") + "</label><input id=name placeholder='" + t("My TV", "Ma TV") + "'>" +
-        "<div class=row id=fepg><label>" + t("TV guide address, XMLTV (optional)", "Adresse du guide TV, XMLTV (facultatif)") + "</label><input id=epg inputmode=url autocapitalize=off autocorrect=off></div></div>" +
+        "<div class=row id=fepg><label>" + t("TV guide address, XMLTV (optional)", "Adresse du guide TV, XMLTV (facultatif)") + "</label><input id=epg inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/epg.xml'></div></div>" +
         "</div>" +
         "<div id=keysWrap class=hide>" +
         "<div class=card id=debridCard><label>Real-Debrid API key</label><input id=rdKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste Real-Debrid API token'>" +
         "<div class=row><label>TorBox API key</label><input id=tbKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste TorBox API key'></div></div>" +
         "<p class=hint id=debridHint>Get your Real-Debrid token at real-debrid.com/apitoken or TorBox key at torbox.app/settings. You can enter one or both.</p>" +
-        "<div class=card id=tmdbCard><label>" + t("TMDB key (optional)", "Clé TMDB (facultatif)") + "</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false></div>" +
+        "<div class=card id=tmdbCard><label>" + t("TMDB key (optional)", "Clé TMDB (facultatif)") + "</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste TMDB API key'></div>" +
         "<p class=hint id=tmdbHint>" + t("For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.", "Pour les affiches, les résumés et les notes : ta clé gratuite de themoviedb.org (Paramètres › API). Tu peux l'envoyer seule.") + "</p>" +
         "<div class='card hide' id=subsCard><label>SubDL API key</label><input id=subdlKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubDL API key'>" +
         "<div class=row><label>SubSource API key</label><input id=ssKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubSource API key'></div></div>" +
@@ -913,14 +915,14 @@ var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;bor
     "button.go2{width:100%;border:0;border-radius:14px;background:rgba(255,255,255,.12);color:#fff;font:600 17px inherit;padding:14px;margin:6px 0 14px}.r.head{background:rgba(255,255,255,.05)}" +
     ".bar{position:sticky;bottom:0;padding:16px 0 6px;background:linear-gradient(rgba(0,0,0,0),#000 35%)}.empty{padding:16px;color:rgba(255,255,255,.5);text-align:center}#kinds{margin-top:-8px}" +
     ".ov{position:fixed;left:0;top:0;right:0;bottom:0;background:#0b0d13;overflow:auto;padding:16px 16px 40px;z-index:5}.ovh{display:flex;gap:8px;position:sticky;top:0;background:#0b0d13;padding-bottom:10px;z-index:1}" +
-    ".ovh input{flex:1;background:rgba(255,255,255,.1);border-radius:12px;padding:12px 14px}.r.pick .ck{color:#0a84ff;font-size:20px;width:28px;text-align:center;flex:none}.r.pick.on .ck{color:#34c759}" +
+    ".ovh input{flex:1;width:auto;margin:0;background:rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.32);border-radius:12px;padding:12px 14px}.r.pick .ck{color:#0a84ff;font-size:20px;width:28px;text-align:center;flex:none}.r.pick.on .ck{color:#34c759}" +
     // dragging (the handle), selecting several categories, searching one
     ".hd{flex:none;width:40px;height:36px;margin-right:-6px;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;color:rgba(255,255,255,.5);" +
     "touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}.card.dragging{overflow:visible}.dragging .r{transition:transform .15s}" +
     ".r.drag{position:relative;z-index:5;transition:none;background:#2a2e38;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.65)}.bar{z-index:6}" +
     ".r .sc{flex:none;width:24px;height:24px;border-radius:12px;border:2px solid rgba(255,255,255,.35);position:relative}" +
     ".r.sel{background:rgba(10,132,255,.2)}.r.sel .sc{background:#0a84ff;border-color:#0a84ff}.r.sel .sc:after{content:'';position:absolute;left:6px;top:2px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}" +
-    "input.find{display:block;background:rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;margin:0 0 12px;-webkit-appearance:none}" +
+    "input.find{display:block;width:100%;margin:0 0 12px;background:rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.32);border-radius:12px;padding:12px 14px;-webkit-appearance:none}" +
     ".selbox{background:#1f232c;border-radius:16px;padding:10px;margin-bottom:10px;box-shadow:0 -4px 24px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.1)}" +
     ".selbar{display:flex;align-items:center;gap:8px}.selbar span{flex:1;font-size:15px;line-height:1.3;color:rgba(255,255,255,.9);padding-left:6px}" +
     ".selacts{display:flex;gap:8px;margin-top:10px}.selacts button{flex:1;padding:12px 4px;background:rgba(255,255,255,.14)}" +

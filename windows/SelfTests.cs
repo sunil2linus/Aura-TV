@@ -172,7 +172,22 @@ internal static class SelfTests
         helper.Start();
         Assert(helper.BoundPort >= 8765 && helper.BoundPort <= 8769, "HelperServer bound port 8765..8769");
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
-        string body = http.GetStringAsync($"http://127.0.0.1:{helper.BoundPort}/ping").GetAwaiter().GetResult();
+        string baseUrl = $"http://127.0.0.1:{helper.BoundPort}";
+        string body = http.GetStringAsync($"{baseUrl}/ping").GetAwaiter().GetResult();
         Assert(body.Contains("\"ok\":1") && body.Contains("\"platform\":\"windows\""), "HelperServer /ping returns ok=1 windows");
+
+        // QR Phone Setup round-trip: POST /session -> GET /?k= -> POST /submit -> GET /pending
+        var sessRes = http.PostAsync($"{baseUrl}/session", new StringContent("{}")).GetAwaiter().GetResult();
+        Assert(sessRes.IsSuccessStatusCode, "HelperServer POST /session succeeds");
+        using var sessDoc = JsonDocument.Parse(sessRes.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+        string tok = sessDoc.RootElement.GetProperty("token").GetString() ?? "";
+        Assert(tok.Length == 8, "QR session token generated");
+        string pageHtml = http.GetStringAsync($"{baseUrl}/?k={tok}").GetAwaiter().GetResult();
+        Assert(pageHtml.Contains("border:1.5px solid") && pageHtml.Contains("id=server"), "QR phone page serves bordered text inputs");
+        var subPayload = JsonSerializer.Serialize(new { k = tok, type = "xtream", server = "http://iptv.test:8080", user = "u1", pass = "p1" });
+        var subRes = http.PostAsync($"{baseUrl}/submit", new StringContent(subPayload)).GetAwaiter().GetResult();
+        Assert(subRes.IsSuccessStatusCode, "QR phone page POST /submit succeeds");
+        string pendBody = http.GetStringAsync($"{baseUrl}/pending?k={tok}").GetAwaiter().GetResult();
+        Assert(pendBody.Contains("http://iptv.test:8080") && pendBody.Contains("\"user\":\"u1\""), "QR pending returns submitted IPTV details");
     }
 }

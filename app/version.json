@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.156",
+ "version": "1.5.0.157",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.156: Windows Phase 2 (on-device torrent scrapers, Real-Debrid/TorBox resolver, in-app auto-updater, app icon & desktop polish)",
+ "notes": "Aura TV 1.5.0.157: Clear visible bordered text boxes with blinking cursor across Windows, Android TV/Mobile, and QR phone setup",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.155",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.157",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -22,7 +23,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.156",
+   "package": "1.5.0.157",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -109,7 +110,7 @@
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
   "js/player.js": "054a14ef95a4af9b7bddb0cc6c7f85ca050d072bad63ef8957f7fb2c37a4fb3d",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
-  "js/ui.js": "370f9f71cd497dddfc8d7cce44af13d325e62fb12a183c92e77c200395284802",
+  "js/ui.js": "100016cb6d86900d64920953065585e04358a82f3866f0085b27e0a4491ba853",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
   "js/guide.js": "d2a0f96f217545fa7cf3d0c9291af7a65f5042c09564c9b376d535628d668097",
   "js/sports.js": "e732b545031f2377e11be9269604999e3a4f1e8c82bc0541070ac578ea21af95",
@@ -128,8 +129,8 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "14e153ea9e784b85c6cdaabd5b0bd3f1e24ebdf5fb5d796a9073e179a4f2c849",
-  "js/settings.js": "4b4c227f14b75382686f57d82baa1e60f129ab422ede03797605485351a2333e",
-  "js/firstrun.js": "50f3fb15d062229ba9282a72d634ae1529b7f9324f1b1c128eb457feb2b6a0ac",
+  "js/settings.js": "989af8228e442b0d8b7a6bc4943ea175d397abbaf27d78aff82e03a545fb9632",
+  "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
   "js/osd.js": "226faf2dcc39e0394e4ac01ef7302665c031001aa1861e0f4c20ce25a597027a",
@@ -139,8 +140,8 @@
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
   "js/touch.js": "ad9fbfe280cd0a7f9dba49593279b6bf59bb2b6445b6cf19a89ddadde2e3267d",
   "js/app.js": "8ca8dc0bb27e7b574ba1cd3558f9bd93c54b2fd9fff46001972df0ffafc28a54",
-  "css/tv.css": "0c76d824d637cba2043f25e259596e8b6c7ce3527785ac33d7d660f950c18e84",
-  "css/tv2.css": "83fa171bee91a04f22ea3ab88a98d788a257499d4537b0f0e4826b7d35096336"
+  "css/tv.css": "3cce83d6e1f15cd0c42be6e58fad5a88aefe33c0d7eb6624f44f0f191ce15e56",
+  "css/tv2.css": "27b95240987d744c49d4d391d292c2b3ae0bbf03a3b33276882cbf35db555a0e"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

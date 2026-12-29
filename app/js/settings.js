@@ -1957,27 +1957,27 @@
             opts = opts || {};
             var shown = f[key] ? (opts.secret ? new Array(Math.min(f[key].length, 12) + 1).join("•") : f[key]) : T("Not set");
             rows.push({ label: label, value: shown, acc: "chevron", desc: opts.desc, run: function (row) {
-                edit(row, { value: f[key] || "", secret: opts.secret, url: opts.url, onDone: function (v) { f[key] = v; replaceTop(formPage(f)); } });
+                edit(row, { value: f[key] || "", secret: opts.secret, url: opts.url, title: label, message: opts.desc, placeholder: opts.placeholder || label, onDone: function (v) { f[key] = v; replaceTop(formPage(f)); } });
             } });
         }
         if (f.type === "xtream") {
-            field(T("Server"), "server", { url: true, desc: T("For example http://example.com:8080") });
-            field(T("Username"), "user");
-            field(T("Password"), "pass", { secret: true });
+            field(T("Server"), "server", { url: true, placeholder: "http://example.com:8080", desc: T("For example http://example.com:8080") });
+            field(T("Username"), "user", { placeholder: T("Username") });
+            field(T("Password"), "pass", { secret: true, placeholder: T("Password") });
         } else if (f.type === "stalker") {
-            field(T("Portal Address"), "portal", { url: true, desc: T("For example http://example.com:8080/c/") });
-            field(T("MAC Address"), "mac", { desc: T("The one your provider registered, like 00:1A:79:12:34:56.") });
+            field(T("Portal Address"), "portal", { url: true, placeholder: "http://example.com:8080/c/", desc: T("For example http://example.com:8080/c/") });
+            field(T("MAC Address"), "mac", { placeholder: "00:1A:79:12:34:56", desc: T("The one your provider registered, like 00:1A:79:12:34:56.") });
             var dev = T("Only if your provider asks for it: the serial number and device IDs of the MAG box it registered.");
             field(T("Serial Number (optional)"), "sn", { desc: dev });
             field(T("Device ID 1 (optional)"), "id1", { desc: dev });
             field(T("Device ID 2 (optional)"), "id2", { desc: dev });
         } else if (f.type === "jellyfin") {
-            field(T("Server"), "server", { url: true, desc: T("Your server's address, for example http://192.168.1.20:8096") });
-            field(T("Username"), "user");
-            field(T("Password"), "pass", { secret: true, desc: T("Leave it empty if this user has none.") });
-        } else field(T("Playlist Address"), "url", { url: true, desc: T("The address of your M3U playlist (http://…).") });
-        field(T("Name (optional)"), "name");
-        if (f.type !== "jellyfin") field(T("TV Guide Address (optional)"), "epg", { url: true, desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one.") });
+            field(T("Server"), "server", { url: true, placeholder: "http://192.168.1.20:8096", desc: T("Your server's address, for example http://192.168.1.20:8096") });
+            field(T("Username"), "user", { placeholder: T("Username") });
+            field(T("Password"), "pass", { secret: true, placeholder: T("Password"), desc: T("Leave it empty if this user has none.") });
+        } else field(T("Playlist Address"), "url", { url: true, placeholder: "http://…/playlist.m3u", desc: T("The address of your M3U playlist (http://…).") });
+        field(T("Name (optional)"), "name", { placeholder: T("Name") });
+        if (f.type !== "jellyfin") field(T("TV Guide Address (optional)"), "epg", { url: true, placeholder: "http://…/epg.xml", desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one.") });
         rows.push({ label: T("Add"), action: true, run: function () { submit(f); } });
         return { title: T("With the Remote"), icon: "keyboard", desc: T("OK on a line opens the keyboard. Done to keep the text."), rows: rows, keep: true };
     }
@@ -2284,7 +2284,7 @@
         r.classList.add("is-editing");
         var v = r.querySelector(".srow__value");
         var lab = r.querySelector(".srow__label");
-        TV.editText({ value: o.value, secret: o.secret, url: o.url, title: o.title || (lab ? lab.textContent : ""), message: o.message,
+        TV.editText({ value: o.value, secret: o.secret, url: o.url, title: o.title || (lab ? lab.textContent : ""), message: o.message, placeholder: o.placeholder,
             onInput: function (t) { if (v) v.textContent = o.secret ? new Array(Math.min(t.length, 12) + 1).join("•") : t; },
             onDone: function (t) { r.classList.remove("is-editing"); o.onDone(t); },
             onCancel: function () { r.classList.remove("is-editing"); if (o.onCancel) o.onCancel(); } });

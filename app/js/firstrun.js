@@ -99,7 +99,7 @@
             ] };
         if (id === "iptv") return {
             text: T("Your IPTV playlist (Xtream, M3U, Stalker) or your own media server (Jellyfin, Emby, Plex, Stremio). Home fills in as it loads."),
-            buttons: (tv ? [
+            buttons: ((tv && !TV.WINDOWS) ? [
                 { label: T("Set Up IPTV from Phone"), primary: true, icon: "phone", run: function () { goAway("phone"); } },
                 { label: T("Set Up IPTV with Remote"), icon: "keyboard", run: function () { goAway("remote"); } }
             ] : [
@@ -163,7 +163,7 @@
     }
     function debridKey(service, name, connected) {
         var k = K();
-        if (touch()) { k.debridPrompt(service, name, connected, function () { after(); }); return; }
+        if (touch() || TV.WINDOWS) { k.debridPrompt(service, name, connected, function () { after(); }); return; }
         var shown = panel && panel.querySelector(".frun__step.is-current .frun__val");
         TV.editText({ title: name, value: "", secret: true, placeholder: name + " API key",
             onInput: function (v) { if (shown) shown.textContent = v ? new Array(Math.min(v.length, 16) + 1).join("•") : ""; },
@@ -176,7 +176,7 @@
     }
     function tmdbKey() {
         var k = K();
-        if (touch()) { k.tmdbPrompt(function () { after(); }); return; }
+        if (touch() || TV.WINDOWS) { k.tmdbPrompt(function () { after(); }); return; }
         var shown = panel && panel.querySelector(".frun__step.is-current .frun__val");
         TV.editText({ title: T("TMDB Key"), value: "", placeholder: "TMDB API key",
             onInput: function (v) { if (shown) shown.textContent = v ? new Array(Math.min(v.length, 16) + 1).join("•") : ""; },

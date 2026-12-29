@@ -1589,9 +1589,11 @@
         inp.className = "kprompt__in";
         inp.type = o.secret ? "password" : (o.url ? "url" : "text");
         inp.value = o.value || "";
-        inp.placeholder = o.placeholder || "";
+        inp.placeholder = o.placeholder || o.title || "";
+        inp.setAttribute("aria-label", o.title || o.placeholder || "");
         inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
         inp.spellcheck = false;
+        wrap.addEventListener("click", function (ev) { ev.stopPropagation(); });
         wrap.appendChild(inp);
         if (o.secret) {
             var eye = document.createElement("button");
@@ -1633,6 +1635,7 @@
         global.addEventListener("keydown", onBackKey, true);
         inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); if (close) close(); save(); } });
         pageTyping(true);
+        try { inp.focus(); if (inp.setSelectionRange && inp.type !== "url") inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
         setTimeout(function () {
             if (ended) return;
             try { inp.focus(); if (inp.setSelectionRange && inp.type !== "url") inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
@@ -1709,13 +1712,42 @@
         }, 30);
     }
 
+    /* Visible TV text-entry popup with bordered text box and blinking cursor so users always see
+       where input goes (Android TV / Fire TV / Tizen / webOS remote keyboards). */
+    function renderTvField(field, val, placeholder, secret) {
+        var shown = val ? (secret ? new Array(Math.min(val.length, 24) + 1).join("•") : val) : "";
+        field.innerHTML = shown
+            ? "<span class='alert__txt'>" + esc(shown) + "</span><i class='caret'></i>"
+            : "<i class='caret'></i><span class='alert__ph'>" + esc(placeholder || "") + "</span>";
+    }
+    function openTvInputModal(o) {
+        var root = TV.$("alert");
+        if (!root) return null;
+        root.innerHTML = "";
+        var box = el("div", "alert__box is-tvinput");
+        box.appendChild(el("h2", "alert__title", esc(o.title || "")));
+        if (o.message) box.appendChild(el("p", "alert__sub", esc(o.message)));
+        var field = el("div", "alert__field is-active");
+        function update(v) { renderTvField(field, String(v || ""), o.placeholder || o.title || "", !!o.secret); }
+        update(o.value || "");
+        box.appendChild(field);
+        box.appendChild(el("p", "alert__msg", esc(T("Type it with the keyboard, then OK."))));
+        root.appendChild(box);
+        root.classList.add("is-open", "is-tvinput");
+        root._openedAt = Date.now();
+        return {
+            update: update,
+            close: function () { root.classList.remove("is-open", "is-tvinput"); }
+        };
+    }
+
     /* ---------- text input with the screen's keyboard ----------
        The hidden <input> takes the focus: the Samsung keyboard opens over the app.
        Done (or OK on it) keeps the text, Back / Cancel puts it back. */
     TV.editText = function (o) {
-        /* A phone or tablet: a field you can see, paste into and select in (the hidden one below can't). With a
-           title, in the app's dialog; else in a bar at the top, over the page that follows the typing. */
-        if (touchOn()) {
+        /* A phone, tablet, or Windows desktop: a real visible field you can type, paste and select in.
+           With a title, in the app's dialog; else in a bar at the top, over the page that follows the typing. */
+        if (touchOn() || TV.WINDOWS) {
             if (o.title) {
                 TV.fieldPrompt({ title: o.title, message: o.message, value: o.value, placeholder: o.placeholder, secret: o.secret, url: o.url,
                     onSave: function (v) { if (o.onDone) o.onDone(String(v || "").trim()); },
@@ -1723,6 +1755,7 @@
             } else touchBar(o);
             return;
         }
+        var tvModal = (o.title && !o._noModal) ? openTvInputModal(o) : null;
         var inp = TV.$("ime"), before = o.value || "";
         inp.type = o.secret ? "password" : (o.url ? "url" : "text");
         inp.value = before;
@@ -1734,10 +1767,11 @@
         /* Android with a recent .apk: the keyboard types into a field of Android's own (MainActivity typeText), which
            sends the text here a letter at a time. A keyboard typing into the page waited for the page at every letter,
            and Fire TV's froze while the page was busy (#40). */
-        var nat = TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.typeText === "function";
+        var nat = TV.ANDROID && !TV.WINDOWS && global.APLAndroid && typeof global.APLAndroid.typeText === "function";
         function finish(keep, fromAndroid) {
             if (finished) return;
             finished = true;
+            if (tvModal) tvModal.close();
             if (nat) {
                 global.__aplTyped = global.__aplTypeEnd = null;
                 if (!fromAndroid) { try { global.APLAndroid.typeEnd(); } catch (e) {} }
@@ -1756,7 +1790,10 @@
             if (c === 13 || c === TV.KEY.DONE) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); finish(true); }
             else if (c === TV.KEY.CANCEL || c === TV.KEY.RETURN || c === 27) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); finish(c === TV.KEY.RETURN ? true : false); }
         }
-        function onInput() { if (o.onInput) o.onInput(inp.value); }
+        function onInput() {
+            if (tvModal) tvModal.update(inp.value);
+            if (o.onInput) o.onInput(inp.value);
+        }
         function onBlur() { setTimeout(function () { finish(true); }, 50); }
         if (nat) {
             global.__aplTyped = function (v) { if (finished) return; inp.value = String(v || ""); onInput(); };
@@ -1775,25 +1812,17 @@
 
     /* A short text typed with the screen's keyboard, shown in a box while you type (a group's name...) */
     TV.prompt = function (o) {
-        if (touchOn()) {
-            TV.fieldPrompt({ title: o.title, value: o.value || "", placeholder: o.placeholder || "",
-                onSave: function (v) { v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); } });
+        var done = o.onDone || o.onOk;
+        if (touchOn() || TV.WINDOWS) {
+            TV.fieldPrompt({ title: o.title, message: o.message, value: o.value || "", placeholder: o.placeholder || o.title || "", secret: o.secret, url: o.url,
+                onSave: function (v) { v = String(v || "").trim(); if (v && done) done(v); } });
             return;
         }
-        var root = TV.$("alert");
-        root.innerHTML = "";
-        var box = el("div", "alert__box");
-        box.appendChild(el("h2", "alert__title", esc(o.title || "")));
-        var field = el("div", "alert__field");
-        function show(v) { field.innerHTML = v ? esc(v) : "<span class='alert__ph'>" + esc(o.placeholder || "") + "</span>"; }
-        show(o.value || "");
-        box.appendChild(field);
-        box.appendChild(el("p", "alert__msg", esc(T("Type it with the keyboard, then OK."))));
-        root.appendChild(box);
-        root.classList.add("is-open"); root._openedAt = Date.now();
-        TV.editText({ value: o.value || "", onInput: show,
-            onDone: function (v) { root.classList.remove("is-open"); v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); },
-            onCancel: function () { root.classList.remove("is-open"); } });
+        var modal = openTvInputModal(o);
+        TV.editText({ value: o.value || "", secret: o.secret, url: o.url, _noModal: true,
+            onInput: function (v) { if (modal) modal.update(v); },
+            onDone: function (v) { if (modal) modal.close(); v = String(v || "").trim(); if (v && done) done(v); },
+            onCancel: function () { if (modal) modal.close(); } });
     };
 
     /* ---------- the network, next to the clock (asked on Reddit: some screens lose their connection) ----------

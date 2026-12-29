@@ -309,7 +309,7 @@ internal sealed class AuraShell : IDisposable
                 'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','suspend','restore',
                 'toneSession','toneMode','adjustTone','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
                 'setFullscreen','toggleFullscreen','toggleMiniPlayer','setDisplayMode','setOrientation','setAutoPiPEnabled',
-                'viewportInfo','exit','background','openLink','openExternal','typeText','typeEnd','editing','leftEdge',
+                'viewportInfo','exit','background','openLink','openExternal','editing','leftEdge',
                 'audioVad','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',
                 'testDebridAsync','resolveDebridAsync','scrapeAsync','scrapeWithStatusAsync',
                 'canInstallApks','openUnknownSources','installApkUpdate','readyApkVersion','reopenApkInstaller',

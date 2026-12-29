@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,14 +13,20 @@ using System.Web;
 namespace AuraTV;
 
 /// <summary>
-/// Loopback HTTP helper on 127.0.0.1:8765..8769 mirroring Android's Helper.java.
+/// HTTP helper on port 8765..8769 mirroring Android's Helper.java (loopback proxy + LAN QR phone setup).
 /// Uses raw TcpListener (no Windows HTTP.SYS / URLACL dependency).
 /// </summary>
 internal sealed class HelperServer : IDisposable
 {
     private static readonly int[] Ports = [8765, 8766, 8767, 8768, 8769];
+    private const long SessionTtlMs = 15L * 60L * 1000L;
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, Dictionary<string, string>> _relayHeaders = new();
+    private readonly object _sessionLock = new();
+    private string? _sessionToken;
+    private long _sessionAtMs;
+    private int _wrongCodes;
+    private readonly List<string> _pendingItems = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
 
@@ -44,19 +51,26 @@ internal sealed class HelperServer : IDisposable
         if (_listener != null) return;
         foreach (int port in Ports)
         {
-            try
-            {
-                var l = new TcpListener(IPAddress.Loopback, port);
-                l.Start(64);
-                _listener = l;
-                BoundPort = port;
+            if (TryBind(IPAddress.Any, port) || TryBind(IPAddress.Loopback, port))
                 break;
-            }
-            catch { }
         }
         if (_listener == null) return;
         _cts = new CancellationTokenSource();
         Task.Run(() => AcceptLoop(_cts.Token));
+    }
+
+    private bool TryBind(IPAddress addr, int port)
+    {
+        try
+        {
+            var l = new TcpListener(addr, port);
+            l.ExclusiveAddressUse = true;
+            l.Start(64);
+            _listener = l;
+            BoundPort = port;
+            return true;
+        }
+        catch { return false; }
     }
 
     private async Task AcceptLoop(CancellationToken ct)
@@ -130,11 +144,76 @@ internal sealed class HelperServer : IDisposable
                     return;
                 }
 
+                // Public QR phone setup page & submit endpoint (authenticated via one-time session code k)
+                if (path == "/" || path == "/index.html")
+                {
+                    string? k = q["k"];
+                    bool ok = SessionOk(k);
+                    if (!string.IsNullOrEmpty(k) && !ok) NoteWrongCode();
+                    byte[] html = Encoding.UTF8.GetBytes(BuildPhonePageHtml(ok ? k : null));
+                    await WriteResponse(stream, 200, "text/html; charset=utf-8", html);
+                    return;
+                }
+
+                if (path == "/submit" && method == "POST")
+                {
+                    await HandlePhoneSubmit(body, stream);
+                    return;
+                }
+
                 if (!path.StartsWith("/px/f/", StringComparison.Ordinal)
                     && headers.TryGetValue("X-Aura-Token", out string? tok)
                     && !string.IsNullOrEmpty(tok) && tok != Token)
                 {
                     await WriteJson(stream, 403, "{\"error\":\"forbidden\"}");
+                    return;
+                }
+
+                if (path == "/session" && method == "POST")
+                {
+                    string newTok = NewSessionToken();
+                    var urls = LanAddresses().Select(ip => $"http://{ip}:{BoundPort}/?k={newTok}").ToList();
+                    if (urls.Count == 0) urls.Add($"http://127.0.0.1:{BoundPort}/?k={newTok}");
+                    lock (_sessionLock)
+                    {
+                        _sessionToken = newTok;
+                        _sessionAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        _wrongCodes = 0;
+                        _pendingItems.Clear();
+                    }
+                    await WriteJson(stream, 200, JsonSerializer.Serialize(new { token = newTok, urls }));
+                    return;
+                }
+
+                if (path == "/session/close")
+                {
+                    string? k = q["k"];
+                    lock (_sessionLock)
+                    {
+                        if (string.IsNullOrEmpty(k) || k == _sessionToken)
+                        {
+                            _sessionToken = null;
+                            _pendingItems.Clear();
+                        }
+                    }
+                    await WriteJson(stream, 200, "{\"ok\":1}");
+                    return;
+                }
+
+                if (path == "/pending")
+                {
+                    if (!SessionOk(q["k"]))
+                    {
+                        await WriteJson(stream, 200, "{\"items\":[],\"expired\":true}");
+                        return;
+                    }
+                    string itemsArr;
+                    lock (_sessionLock)
+                    {
+                        itemsArr = "[" + string.Join(",", _pendingItems) + "]";
+                        _pendingItems.Clear();
+                    }
+                    await WriteJson(stream, 200, "{\"items\":" + itemsArr + "}");
                     return;
                 }
 
@@ -375,6 +454,163 @@ internal sealed class HelperServer : IDisposable
         sb.Append("Connection: close\r\n\r\n");
         await s.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
         if (body.Length > 0) await s.WriteAsync(body);
+    }
+
+    private bool SessionOk(string? k)
+    {
+        if (string.IsNullOrWhiteSpace(k)) return false;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (_sessionLock)
+        {
+            if (_sessionToken == null || now - _sessionAtMs >= SessionTtlMs) return false;
+            return string.Equals(k.Trim(), _sessionToken, StringComparison.Ordinal);
+        }
+    }
+
+    private void NoteWrongCode()
+    {
+        lock (_sessionLock)
+        {
+            if (++_wrongCodes >= 20) { _sessionToken = null; _pendingItems.Clear(); }
+        }
+    }
+
+    private static string NewSessionToken()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        byte[] rnd = RandomNumberGenerator.GetBytes(8);
+        char[] outChars = new char[8];
+        for (int i = 0; i < 8; i++) outChars[i] = chars[rnd[i] % chars.Length];
+        return new string(outChars);
+    }
+
+    private static List<string> LanAddresses()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    string ip = ua.Address.ToString();
+                    if (!ip.StartsWith("127.") && !ip.StartsWith("169.254.") && !list.Contains(ip))
+                        list.Add(ip);
+                }
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    private async Task HandlePhoneSubmit(string body, NetworkStream stream)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            string k = root.TryGetProperty("k", out var kp) ? (kp.GetString() ?? "") : "";
+            if (!SessionOk(k)) { NoteWrongCode(); await WriteJson(stream, 403, "{\"ok\":0}"); return; }
+
+            var item = new Dictionary<string, object>();
+            string[] fields = ["type", "name", "epg", "server", "user", "pass", "url", "portal", "mac", "sn", "id1", "id2", "tmdb", "rdKey", "tbKey", "subdlKey", "ssKey"];
+            foreach (string f in fields)
+            {
+                if (root.TryGetProperty(f, out var vp) && vp.ValueKind == JsonValueKind.String)
+                {
+                    string v = (vp.GetString() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(v)) item[f] = v;
+                }
+            }
+            string jsonItem = JsonSerializer.Serialize(item);
+            lock (_sessionLock) _pendingItems.Add(jsonItem);
+            await WriteJson(stream, 200, "{\"ok\":1}");
+        }
+        catch
+        {
+            await WriteJson(stream, 400, "{\"ok\":0}");
+        }
+    }
+
+    private static string BuildPhonePageHtml(string? token)
+    {
+        const string css =
+            "*{box-sizing:border-box;margin:0;padding:0}body{font:17px -apple-system,BlinkMacSystemFont,'SF Pro Text',Roboto,sans-serif;background:#000;color:#fff;" +
+            "min-height:100vh;background:radial-gradient(120% 70% at 20% 0%,#1d2639 0%,#0b0d13 55%,#000 100%);padding:28px 20px 60px}" +
+            "h1{font-size:34px;font-weight:700;letter-spacing:-.5px;margin:18px 0 6px}h1 span{color:rgba(255,255,255,.6);font-weight:400}" +
+            "p.sub{color:rgba(255,255,255,.62);margin-bottom:26px;line-height:1.4}" +
+            ".seg{display:flex;background:rgba(118,118,128,.24);border-radius:12px;padding:3px;margin-bottom:22px}.seg button{flex:1;border:0;background:none;color:#fff;font:600 15px inherit;padding:10px 2px;border-radius:9px}" +
+            ".seg button.on{background:rgba(255,255,255,.9);color:#000}.card{background:rgba(255,255,255,.08);border-radius:16px;overflow:hidden;margin-bottom:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}" +
+            "label{display:block;padding:12px 16px 6px;font-size:13px;font-weight:600;color:rgba(255,255,255,.72);text-transform:uppercase;letter-spacing:.6px}" +
+            "input{display:block;width:calc(100% - 28px);margin:0 14px 14px;border:1.5px solid rgba(255,255,255,.32);border-radius:11px;background:rgba(0,0,0,.48);color:#fff;font:17px inherit;padding:12px 14px;outline:none;caret-color:#38a0ff;-webkit-appearance:none;appearance:none}" +
+            "input:focus{border-color:#38a0ff;background:rgba(0,0,0,.72);box-shadow:0 0 0 3px rgba(10,132,255,.3)}input::placeholder{color:rgba(255,255,255,.42)}" +
+            ".row{border-top:1px solid rgba(255,255,255,.08)}.hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}" +
+            "button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}button.go:disabled{opacity:.5}" +
+            ".msg{margin-top:16px;text-align:center;color:#ff6961}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
+            ".done p{color:rgba(255,255,255,.65)}.hide{display:none}.pw{display:flex;align-items:center;gap:8px;padding:0 14px 14px}.pw input{flex:1;width:auto;margin:0}" +
+            ".pw button{flex:none;border:1.5px solid rgba(255,255,255,.22);border-radius:10px;background:rgba(255,255,255,.08);color:#38a0ff;font:600 14px inherit;padding:11px 14px}";
+
+        if (string.IsNullOrEmpty(token))
+            return $"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Aura TV</title><style>{css}</style></head><body><div class=done><div class=big>&#8987;</div><h2>This code has expired</h2><p>On Aura TV, open Settings &rsaquo; From Your Phone, then scan the new code.</p></div></body></html>";
+
+        string tokJson = JsonSerializer.Serialize(token);
+        return $$$"""
+            <!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Aura TV</title><style>{{{css}}}</style></head><body>
+            <div id=form><h1>Aura <span>TV</span></h1><p class=sub id=subtxt>Send your playlist to Aura TV over your local Wi-Fi.</p>
+            <div id=iptvWrap>
+            <div class=seg><button id=bx class=on type=button>Xtream</button><button id=bm type=button>M3U</button><button id=bs type=button>Stalker</button><button id=bj type=button>Jellyfin</button><button id=bp type=button>Plex</button></div>
+            <div id=fx><div class=card><label>Server</label><input id=server inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080'>
+            <div class=row><label>Username</label><input id=user autocapitalize=off autocorrect=off placeholder='Username'></div>
+            <div class=row><label>Password</label><div class=pw><input id=pass type=password autocapitalize=off autocorrect=off placeholder='Password'><button type=button onclick="var p=document.getElementById('pass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'">Show</button></div></div></div>
+            <p class=hint>The three details your provider gave you. A get.php link pasted in Server works too.</p></div>
+            <div id=fm class=hide><div class=card><label>Playlist address (M3U)</label><input id=url inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/playlist.m3u'></div><p class=hint>Paste the link of your M3U playlist.</p></div>
+            <div id=fs class=hide><div class=card><label>Portal address</label><input id=portal inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080/c/'>
+            <div class=row><label>MAC address</label><input id=mac autocapitalize=characters autocorrect=off placeholder='00:1A:79:12:34:56'></div>
+            <div class=row><label>Serial number (optional)</label><input id=sn autocapitalize=characters autocorrect=off placeholder='Optional'></div>
+            <div class=row><label>Device ID 1 (optional)</label><input id=id1 autocapitalize=characters autocorrect=off placeholder='Optional'></div>
+            <div class=row><label>Device ID 2 (optional)</label><input id=id2 autocapitalize=characters autocorrect=off placeholder='Optional'></div></div></div>
+            <div id=fj class=hide><div class=card><label>Server</label><input id=jserver inputmode=url autocapitalize=off autocorrect=off placeholder='http://192.168.1.20:8096'>
+            <div class=row><label>Username</label><input id=juser autocapitalize=off autocorrect=off placeholder='Username'></div>
+            <div class=row><label>Password</label><div class=pw><input id=jpass type=password autocapitalize=off autocorrect=off placeholder='Password'><button type=button onclick="var p=document.getElementById('jpass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'">Show</button></div></div></div></div>
+            <div id=fp class=hide><p class=hint>Plex links with a code shown on Aura TV.</p></div>
+            <div class=card id=fe><label>Name (optional)</label><input id=name placeholder='My TV'>
+            <div class=row id=fepg><label>TV guide address, XMLTV (optional)</label><input id=epg inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/epg.xml'></div></div>
+            </div>
+            <div id=keysWrap class=hide>
+            <div class=card id=debridCard><label>Real-Debrid API key</label><input id=rdKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste Real-Debrid API token'>
+            <div class=row><label>TorBox API key</label><input id=tbKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste TorBox API key'></div></div>
+            <div class=card id=tmdbCard><label>TMDB key (optional)</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste TMDB API key'></div>
+            <div class='card hide' id=subsCard><label>SubDL API key</label><input id=subdlKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubDL API key'>
+            <div class=row><label>SubSource API key</label><input id=ssKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubSource API key'></div></div>
+            </div>
+            <button class=go id=go type=button>Send to the screen</button><div class=msg id=msg></div></div>
+            <div id=done class='done hide'><div class=big>&#10003;</div><h2>Sent!</h2><p id=donep>Look at your screen: Aura TV is applying your settings.</p></div>
+            <script>
+            var K={{{tokJson}}},mode='xtream',pm=((location.search.match(/[?&]mode=([a-z]+)/i)||[])[1]||'').toLowerCase();
+            function $(i){return document.getElementById(i)}
+            if(/^(debrid|rd|tb|tmdb|subs)$/.test(pm)){$('iptvWrap').className='hide';$('keysWrap').className='';
+            if(pm=='debrid'||pm=='rd'||pm=='tb'){$('tmdbCard').className='card hide';}
+            else if(pm=='tmdb'){$('debridCard').className='card hide';}
+            else if(pm=='subs'){$('debridCard').className='card hide';$('tmdbCard').className='card hide';$('subsCard').className='card';}}
+            var M={xtream:['bx','fx'],m3u:['bm','fm'],stalker:['bs','fs'],jellyfin:['bj','fj'],plex:['bp','fp']};
+            function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';}
+            $('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};
+            $('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value};
+            if(pm=='tmdb'){b.type='key';b.tmdb=$('tmdb').value.trim();}
+            else if(pm=='debrid'||pm=='rd'||pm=='tb'){b.type='key';b.rdKey=$('rdKey').value.trim();b.tbKey=$('tbKey').value.trim();}
+            else if(pm=='subs'){b.type='key';b.subdlKey=$('subdlKey').value.trim();b.ssKey=$('ssKey').value.trim();}
+            else if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\.php/i.test(b.server)&&(!b.user||!b.pass))){$('msg').textContent='Fill in the server, username and password.';return}}
+            else if(mode=='stalker'){b.portal=$('portal').value;b.mac=$('mac').value;b.sn=$('sn').value.trim();b.id1=$('id1').value.trim();b.id2=$('id2').value.trim();}
+            else if(mode=='jellyfin'){b.server=$('jserver').value;b.user=$('juser').value;b.pass=$('jpass').value;b.epg='';}
+            else if(mode=='m3u'){b.url=$('url').value;if(!b.url){$('msg').textContent='Paste the playlist link.';return}}
+            $('go').disabled=true;$('msg').textContent='';var x=new XMLHttpRequest();x.open('POST','/submit');x.setRequestHeader('Content-Type','application/json');
+            x.onload=function(){if(x.status==200){$('form').className='hide';$('done').className='done';}else{$('go').disabled=false;$('msg').textContent=x.status==403?'This code has expired.':'Could not reach Aura TV.';}};
+            x.onerror=function(){$('go').disabled=false;$('msg').textContent='Could not reach Aura TV.';};x.send(JSON.stringify(b));};
+            </script></body></html>
+            """;
     }
 
     public void Dispose()
