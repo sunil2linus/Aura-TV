@@ -27,6 +27,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     volatile int activeTier;
     volatile String input = "";
     final DebandGuard debandGuard = new DebandGuard();
+    final java.util.concurrent.atomic.AtomicInteger graphDrops = new java.util.concurrent.atomic.AtomicInteger();
     private volatile boolean rgb;
     final SdrFrameCheck check = new SdrFrameCheck();
     final SdrWindow window;
@@ -123,7 +124,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         private boolean hasBaseline;
         private long windowStartMs, ignoreUntilMs;
         private long smoothPlayMs, retrySmoothMs;
-        private int baseRendered, baseDropped;
+        private int baseRendered, baseDropped, baseGraphDrops;
 
         synchronized void noteDisruption(long nowMs) {
             hasBaseline = false;
@@ -159,12 +160,19 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         }
 
         synchronized boolean observe(long nowMs, int rendered, int dropped, float fps, boolean debandEnabled) {
-            return observe(nowMs, rendered, dropped, fps, debandEnabled, false, ToneSettings.QUALITY_PRO);
+            return observe(nowMs, rendered, dropped, 0, fps, debandEnabled, false, ToneSettings.QUALITY_PRO);
         }
 
-        /** Returns true whenever the suspension state or Auto tier cap transitions so callers can log once. */
         synchronized boolean observe(long nowMs, int rendered, int dropped, float fps, boolean debandEnabled,
                                      boolean autoQuality, int currentTier) {
+            return observe(nowMs, rendered, dropped, 0, fps, debandEnabled, autoQuality, currentTier);
+        }
+
+        /** Returns true whenever the suspension state or Auto tier cap transitions so callers can log once.
+         *  graphDropped tracks drops inside PlaybackVideoGraphWrapper/VideoSink whose frames already incremented
+         *  renderedOutputBufferCount when submitted to the sink, preventing denominator double-counting. */
+        synchronized boolean observe(long nowMs, int rendered, int dropped, int graphDropped, float fps,
+                                     boolean debandEnabled, boolean autoQuality, int currentTier) {
             boolean canStepTier = autoQuality && currentTier > ToneSettings.QUALITY_PERF;
             if (!debandEnabled && !canStepTier) {
                 hasBaseline = false;
@@ -180,6 +188,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                 windowStartMs = nowMs;
                 baseRendered = rendered;
                 baseDropped = dropped;
+                baseGraphDrops = graphDropped;
                 hasBaseline = true;
                 return false;
             }
@@ -188,17 +197,27 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
             int dR = Math.max(0, rendered - baseRendered);
             int dD = Math.max(0, dropped - baseDropped);
+            int dGraph = Math.min(dD, Math.max(0, graphDropped - baseGraphDrops));
+            int dDecoderDrops = dD - dGraph;
             windowStartMs = nowMs;
             baseRendered = rendered;
             baseDropped = dropped;
+            baseGraphDrops = graphDropped;
 
-            int total = dR + dD;
+            int total = Math.max(dD, dR + dDecoderDrops);
             float effFps = fps > 1f ? fps : 24f;
             int minFrames = effFps >= 45f ? 24 : 12;
-            if (total < minFrames) return false;
-
             long frameDurationMs = Math.round(total * 1000.0 / Math.max(15.0, effFps));
-            if (elapsed > MAX_CONTIGUOUS_WINDOW_MS && frameDurationMs * 2L < elapsed) {
+            boolean invalidGap = elapsed > MAX_CONTIGUOUS_WINDOW_MS && frameDurationMs * 2L < elapsed;
+            if (total < minFrames || invalidGap) {
+                // Invalid/interrupted windows break consecutive-drop streaks; if significant drops occurred
+                // during a degraded low-frame window, also restart smooth recovery progress.
+                consecutiveBad = 0;
+                tierBad = 0;
+                if (dD >= 2 && total > 0 && ((float) dD / (float) total) > 0.03f) {
+                    smoothPlayMs = 0L;
+                    retrySmoothMs = 0L;
+                }
                 return false;
             }
             long creditedMs = Math.min(elapsed, frameDurationMs);
@@ -340,7 +359,9 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         return renderer.shouldForceReleaseFrame(early, elapsed);
     }
     @Override public boolean shouldDropFrame(long early, long elapsed, boolean last) {
-        return renderer.shouldDropFrame(early, elapsed, last);
+        boolean drop = renderer.shouldDropFrame(early, elapsed, last);
+        if (drop) graphDrops.incrementAndGet();
+        return drop;
     }
     @Override public boolean shouldIgnoreFrame(long early, long position, long elapsed, boolean last,
                                               boolean skipped) throws ExoPlaybackException {

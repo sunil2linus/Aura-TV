@@ -259,6 +259,41 @@ public final class SdrFormatChecks {
         g2.observe(1000L, 100, 0, 24f, true);
         assertTrue(g2.observe(3100L, 140, 8, 24f, true) && g2.isSuspended(), "Severe burst suspends immediately");
 
-        System.out.println("130+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
+        // v154 Finding 1 regression: GL video-graph drops already counted in renderedOutputBufferCount
+        // 48 frames enter graph, 5 dropped in graph -> true drop rate 5/48 = 10.42% (>=10% severe -> immediate suspend)
+        SdrOutput.DebandGuard gGraph = new SdrOutput.DebandGuard();
+        gGraph.observe(0L, 0, 0, 0, 24f, true, true, ToneSettings.QUALITY_PRO);
+        assertTrue(gGraph.observe(2000L, 48, 5, 5, 24f, true, true, ToneSettings.QUALITY_PRO) && gGraph.isSuspended(),
+                "Graph-level 5/48 (10.42%) drops trigger immediate severe protection without double-counting");
+        // Mixed 3 decoder drops + 2 graph drops across 48 total frames (dR=45, dD=5, dGraph=2 -> total=48, 10.42%)
+        SdrOutput.DebandGuard gMixed = new SdrOutput.DebandGuard();
+        gMixed.observe(0L, 0, 0, 0, 24f, true, false, ToneSettings.QUALITY_PRO);
+        assertTrue(gMixed.observe(2000L, 45, 5, 2, 24f, true, false, ToneSettings.QUALITY_PRO) && gMixed.isSuspended(),
+                "Mixed decoder+graph drops compute accurate denominator");
+
+        // v154 Finding 2a regression: two isolated bad windows separated by an unreported 60s interruption must NOT suspend
+        SdrOutput.DebandGuard gIso = new SdrOutput.DebandGuard();
+        gIso.observe(0L, 0, 0, 24f, true);
+        assertTrue(!gIso.observe(2000L, 45, 3, 24f, true) && !gIso.isSuspended(), "First isolated bad window");
+        assertTrue(!gIso.observe(62000L, 47, 3, 24f, true) && !gIso.isSuspended(), "60s unreported interruption clears streak");
+        assertTrue(!gIso.observe(64000L, 92, 6, 24f, true) && !gIso.isSuspended(), "Second isolated bad window after 60s does not suspend");
+
+        // v154 Finding 2b regression: 28s smooth play + severely degraded low-frame window + 2s smooth play must NOT retry
+        SdrOutput.DebandGuard gLow = new SdrOutput.DebandGuard();
+        gLow.observe(0L, 0, 0, 24f, true);
+        assertTrue(gLow.observe(2000L, 40, 8, 24f, true) && gLow.isSuspended(), "Suspended before recovery test");
+        long tLow = 2000L; int rLow = 40;
+        for (int w = 0; w < 14; w++) {
+            tLow += 2000L; rLow += 48;
+            assertTrue(!gLow.observe(tLow, rLow, 8, 24f, true) && gLow.isSuspended(), "28s smooth play (" + w + ")");
+        }
+        // Severely degraded low-frame window (only 8 frames total, 5 dropped -> resets smooth recovery timer)
+        tLow += 2000L; rLow += 3;
+        assertTrue(!gLow.observe(tLow, rLow, 13, 24f, true) && gLow.isSuspended(), "Degraded low-frame window restarts recovery");
+        // Next 2s smooth window must NOT push smoothPlayMs over 30s
+        tLow += 2000L; rLow += 48;
+        assertTrue(!gLow.observe(tLow, rLow, 13, 24f, true) && gLow.isSuspended(), "2s after degraded window stays suspended");
+
+        System.out.println("140+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
     }
 }

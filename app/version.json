@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.154",
+ "version": "1.5.0.155",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.154: Fix all 5 SDR Cinema 2.0 review issues (DebandGuard startup/pause/single-retry, uniform IGN de-banding, aspect-invariant radius) + Auto quality step-down",
+ "notes": "Aura TV 1.5.0.155: Fix Media3 graph-drop double-counting and interrupted-window state in DebandGuard",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.154",
+   "package": "1.5.0.155",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },

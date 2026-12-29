@@ -1161,11 +1161,13 @@ final class Player {
             }
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (!play && reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                    if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
                     wantPlay = false;
                     event("focuslost", null);
                 }
             }
             @Override public void onPlaybackSuppressionReasonChanged(int reason) {
+                if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
                 event("focussuppressed", reason == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ? "true" : "false");
             }
             @Override public void onPlaybackStateChanged(int s) {
@@ -1325,11 +1327,12 @@ final class Player {
                             if (fps > 0f) graph.inputFps = fps;
                             boolean enabled = graph.controls != null && graph.controls.sdrDeband > 0;
                             boolean autoQ = graph.controls != null && graph.controls.sdrQuality == ToneSettings.QUALITY_AUTO;
-                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, fps, enabled, autoQ, graph.activeTier)) {
+                            int gDrops = graph.graphDrops.get();
+                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, gDrops, fps, enabled, autoQ, graph.activeTier)) {
                                 VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
                                     + " suspended=" + graph.debandGuard.isSuspended()
                                     + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
-                                    + " drops=" + dc.droppedBufferCount + " rendered=" + dc.renderedOutputBufferCount);
+                                    + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount);
                             }
                         }
                     }
@@ -1920,6 +1923,7 @@ final class Player {
     // Give it up when the activity actually leaves the screen.
     void suspend() {
         if (suspended) return;
+        if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
         if (pipMode) wantPlay = false;
         suspended = true;
         applyPlayback();
@@ -1927,6 +1931,7 @@ final class Player {
     }
     void restore() {
         if (!suspended) return;
+        if (sdrOutput != null) sdrOutput.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
         suspended = false;
         if (exo != null) exo.setAudioAttributes(MEDIA_ATTRS, true);
         applyPlayback();

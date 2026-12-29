@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AuraTV</AssemblyName>
     <RootNamespace>AuraTV</RootNamespace>
-    <Version>1.5.0.154</Version>
+    <Version>1.5.0.155</Version>
     <Product>Aura TV</Product>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableComHosting>false</EnableComHosting>
