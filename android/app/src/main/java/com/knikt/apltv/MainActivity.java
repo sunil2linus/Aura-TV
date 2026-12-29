@@ -816,6 +816,9 @@ public class MainActivity extends Activity {
                 && android.os.Build.MODEL != null
                 && android.os.Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
         }
+        @JavascriptInterface public boolean previewSdrSplit(int session, String values) {
+            return player != null && player.adjustTone(session, values, true);
+        }
         @JavascriptInterface public boolean adjustTone(int session, String values) {
             return player != null && player.adjustTone(session, values);
         }

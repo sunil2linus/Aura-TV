@@ -363,12 +363,19 @@ final class Player {
     }
 
     boolean adjustTone(int session, String values) {
+        return adjustTone(session, values, false);
+    }
+
+    boolean adjustTone(int session, String values, boolean split) {
         SdrOutput g = sdrOutput;
         if (g == null || session != g.session || !g.configured || !g.usesRgb()) return false;
         ToneSettings prev = g.controls;
         ToneSettings next = ToneSettings.parse(values);
+        g.splitPreview = split && g.sdrSource;
         g.controls = next;
-        if (prev == null || prev.sdrDeband != next.sdrDeband || prev.sdrQuality != next.sdrQuality) {
+        if (prev == null || prev.sdrDeband != next.sdrDeband || prev.sdrQuality != next.sdrQuality
+                || prev.sdrVibrance != next.sdrVibrance || prev.sdrDetail != next.sdrDetail
+                || prev.sdrContrast != next.sdrContrast) {
             g.debandGuard.resetForManualChange(android.os.SystemClock.elapsedRealtime());
         }
         return true;
@@ -1325,12 +1332,13 @@ final class Player {
                             Format vf = exo.getVideoFormat();
                             float fps = vf != null && vf.frameRate > 0f ? vf.frameRate : graph.inputFps;
                             if (fps > 0f) graph.inputFps = fps;
-                            boolean enabled = graph.controls != null && graph.controls.sdrDeband > 0;
-                            boolean autoQ = graph.controls != null && graph.controls.sdrQuality == ToneSettings.QUALITY_AUTO;
+                            ToneSettings applied = graph.controls;
+                            int enabled = SdrOutput.DebandGuard.effects(applied);
+                            boolean autoQ = applied.sdrQuality == ToneSettings.QUALITY_AUTO;
                             int gDrops = graph.graphDrops.get();
                             if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, gDrops, fps, enabled, autoQ, graph.activeTier)) {
                                 VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
-                                    + " suspended=" + graph.debandGuard.isSuspended()
+                                    + " pausedMask=" + graph.debandGuard.pausedMask()
                                     + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                                     + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount);
                             }
@@ -1860,6 +1868,8 @@ final class Player {
                             o.put("sdrQuality", tierText);
                             String dbStatus = sdrOutput.debandGuard.statusText();
                             if (!dbStatus.isEmpty()) o.put("sdrDebandStatus", dbStatus);
+                            String paused = sdrOutput.debandGuard.otherPaused();
+                            if (!paused.isEmpty()) o.put("sdrPaused", paused);
                         }
                     }
                 }

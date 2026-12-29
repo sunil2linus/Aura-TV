@@ -972,7 +972,7 @@
           help:"Smooths blocky 8-bit color banding in dark skies, fog, and compressed SDR/IPTV streams." },
         { key:"sdrQuality", label:"Processing Quality", def:"auto",
           options:[["auto","Auto (Recommended)"],["perf","Performance"],["high","High"],["pro","Cinema Pro"]],
-          help:"Auto selects Performance on lightweight TV GPUs, Cinema Pro (9-tap luminance CAS & dual-threshold de-banding) on Shield TV and flagship GPUs, and High on 4K60. Adaptive frame-drop protection stays active in all modes." }
+          help:"Auto selects Performance on lightweight TV GPUs, Cinema Pro (9-tap luminance CAS & dual-threshold de-banding) on Shield TV and flagship GPUs, and High on 4K60. Cinema Pro adds local contrast and multi-scale detail on capable GPUs below 4K. Auto can pause effects during sustained frame drops." }
     ];
     function toneValue(field) {
         var v = TV.pref(field.key);
@@ -1010,7 +1010,14 @@
             try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneSession ? global.APLAndroid.toneSession() : 0; }
             catch (e) { return 0; }
         },
-        apply:function (id, values, mode) {
+        canSplit:function () {
+            return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.previewSdrSplit);
+        },
+        apply:function (id, values, mode, split) {
+            if (split && mode === "sdr" && this.canSplit()) {
+                try { return !!id && global.APLAndroid.previewSdrSplit(id, toneValues(values, mode)); }
+                catch (e) { return false; }
+            }
             try { return !!id && global.APLAndroid.adjustTone(id, toneValues(values, mode)); }
             catch (e) { return false; }
         }

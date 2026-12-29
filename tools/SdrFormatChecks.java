@@ -294,6 +294,33 @@ public final class SdrFormatChecks {
         tLow += 2000L; rLow += 48;
         assertTrue(!gLow.observe(tLow, rLow, 13, 24f, true) && gLow.isSuspended(), "2s after degraded window stays suspended");
 
+        // Hisense regression: Auto can already be at Performance with de-banding off.
+        ToneSettings hisense = ToneSettings.parse("auto,75,0,22,0,0,100,100,10,0,auto");
+        int mask = SdrOutput.DebandGuard.effects(hisense);
+        SdrOutput.DebandGuard tv = new SdrOutput.DebandGuard();
+        tv.observe(0, 0, 0, 0, 24f, mask, true, 1);
+        assertTrue(tv.observe(2000, 32, 16, 0, 24f, mask, true, 1)
+                && tv.pausedMask() == SdrOutput.DebandGuard.VIBRANCE && !tv.isSuspended(),
+                "Auto Performance suspends Vibrance before Detail and Contrast");
+        assertTrue("Vibrance".equals(tv.otherPaused()) && hisense.sdrVibrance == 10,
+                "Only the rendering path changes, saved controls remain intact");
+        for (int k = 1; k <= 15; k++) tv.observe(2000 + k*2000, 32 + k*48, 16, 0, 24f, mask, true, 1);
+        assertEq(tv.pausedMask(), 0, "Vibrance gets one smooth-play retry");
+        tv.observe(33000, 776, 16, 0, 24f, mask, true, 1);
+        tv.observe(35000, 808, 32, 0, 24f, mask, true, 1);
+        assertEq(tv.pausedMask(), SdrOutput.DebandGuard.VIBRANCE, "Failed retry suspends Vibrance again");
+        tv.observe(37000, 840, 48, 0, 24f, mask, true, 1);
+        assertEq(tv.pausedMask(), SdrOutput.DebandGuard.VIBRANCE | SdrOutput.DebandGuard.DETAIL,
+                "Further drops can suspend Detail without restoring Vibrance");
+        tv.resetForManualChange(38000);
+        tv.observe(42000, 0, 0, 0, 24f, mask, false, 1);
+        tv.observe(44000, 30, 18, 0, 24f, mask, false, 1);
+        assertEq(tv.pausedMask(), 0, "Manual mode retains user choices after reset");
+        assertTrue(RgbToneMap.useCinemaPlus(true, 3, 1920, 1080), "Shield HD upgraded Cinema Pro");
+        assertTrue(!RgbToneMap.useCinemaPlus(true, 3, 3840, 1600)
+                && !RgbToneMap.useCinemaPlus(true, 2, 1920, 1080)
+                && !RgbToneMap.useCinemaPlus(false, 3, 1920, 1080), "Preserve UHD, High and lightweight paths");
+
         System.out.println("140+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier & DebandGuard checks passed");
     }
 }

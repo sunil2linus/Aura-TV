@@ -1255,6 +1255,7 @@
         if (s.sdrBuffer) row("SDR Buffer", s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
         if (s.sdrQuality) row("SDR Processing", s.sdrQuality);
+        if (s.sdrPaused) row("Paused for smooth playback", s.sdrPaused);
         if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
@@ -1303,13 +1304,16 @@
             before = [before[0], p0[0], p0[1], p0[2], p0[3], before[5] || "auto"];
         }
         pop = { kind:"tone", mode:tMode, session:session, index:0, before:before, values:before.slice(), compare:false };
+        pop.canSplit = tMode === "sdr" && TV.tone.canSplit && TV.tone.canSplit();
+        var actions = ["Compare with saved", "Reset to defaults", "Save and close"];
+        if (pop.canSplit) actions.splice(1, 0, "Split screen · Enhanced / Original");
         root.classList.add("is-tuning");
         popEl.className = "osd__pop is-on is-tone";
         popEl.innerHTML = "<div class='osd__pophead'>" + (tMode === "sdr" ? "SDR Cinema Enhancement" : "SDR picture") + "</div><div class='osd__poplist'>" +
             fields.map(function (field, i) {
                 return "<div class='osd__popitem' data-i='" + i + "'><span class='osd__poptxt'><b>" + esc(field.label) +
                     "</b></span><span class='tone-step' data-step='-1'>‹</span><em></em><span class='tone-step' data-step='1'>›</span></div>";
-            }).join("") + ["Compare with saved", "Reset to defaults", "Save and close"].map(function (label, j) {
+            }).join("") + actions.map(function (label, j) {
                 return "<div class='osd__popitem tone-action' data-i='" + (fields.length+j) + "'><b>" + label + "</b></div>";
             }).join("") + "</div><div class='osd__pophint'></div>";
         updateTonePanel();
@@ -1329,7 +1333,7 @@
             }
         }
         rows[fields.length].querySelector("b").textContent = pop.compare ? "Show adjustments" : "Compare with saved";
-        rows[fields.length + 2].querySelector("b").textContent = pop.compare ? "Keep saved picture" : "Save and close";
+        rows[rows.length - 1].querySelector("b").textContent = pop.compare ? "Keep saved picture" : "Save and close";
         popEl.querySelector(".osd__pophint").textContent = pop.compare ? "Showing saved picture" :
             (TV.player.state() === "PAUSED" ? "Resume to preview changes" : (touchUi() ? "Tap arrows to adjust · Back cancels" : "◀ ▶ Adjust  ·  Back cancels"));
         var row = rows[pop.index];
@@ -1341,9 +1345,15 @@
     function toneAction(i, step) {
         if (!pop || pop.kind !== "tone") return;
         var fields = toneFieldsFor(pop.mode);
-        if (i < 0 || i >= fields.length + 3) return;
+        var extra = pop.canSplit ? 1 : 0;
+        if (i < 0 || i >= fields.length + 3 + extra) return;
         pop.index = i;
-        if (i < fields.length) {
+        if (pop.canSplit && i === fields.length + 1) {
+            if (!pop.split && TV.player.state() === "PAUSED") { TV.toast("Resume playback to compare"); return; }
+            pop.split = !pop.split;
+            pop.compare = false;
+            root.classList.toggle("is-split", pop.split);
+        } else if (i < fields.length) {
             var choices = fields[i].options, cur = 0;
             for (var j = 0; j < choices.length; j++) if (choices[j][0] === pop.values[i]) cur = j;
             var next = step ? cur + step : (cur+1) % choices.length;
@@ -1360,7 +1370,7 @@
             pop.compare = false;
         } else if (i === fields.length) {
             pop.compare = !pop.compare;
-        } else if (i === fields.length+1) {
+        } else if (i === fields.length + 1 + extra) {
             if (pop.mode === "sdr") {
                 var defP = TV.tone.defaultSdrPreset ? TV.tone.defaultSdrPreset() : "cinema";
                 var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["50","50","40","60"];
@@ -1372,10 +1382,10 @@
         } else if (pop.compare) {
             closePop(); return;
         }
-        if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values, pop.mode)) {
+        if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values, pop.mode, pop.split)) {
             closePop(); TV.toast("SDR controls unavailable for this video"); return;
         }
-        if (i === fields.length + 2) {
+        if (i === fields.length + 2 + extra) {
             var values = pop.values;
             pop.saved = true;
             fields.forEach(function (field, n) { if (TV.tone.read(field) !== values[n]) TV.setPref(field.key, values[n]); });
@@ -1425,7 +1435,7 @@
     }
     function closePop(silent) {
         if (pop && pop.kind === "tone") {
-            root.classList.remove("is-tuning");
+            root.classList.remove("is-tuning", "is-split");
             if (!pop.saved) TV.tone.apply(pop.session, pop.before, pop.mode);
         }
         clearInterval(lineTimer);
@@ -1440,6 +1450,7 @@
        and nothing else happens (true). Never presses the button that has the focus. False: the tap is the
        picture's own (play / pause). */
     function touchOutside() {
+        if (pop && pop.split) { toneAction(pop.index, 0); return true; }
         if (!open) return true;
         if (pop) { closePop(); return true; }
         if (root.classList.contains("has-list")) { closeList(); return true; }
@@ -1490,12 +1501,13 @@
         if (f && listBox) listBox.scrollTop = Math.max(0, f.offsetTop - listBox.clientHeight / 2 + f.offsetHeight / 2);
     }
     function popKey(code) {
+        if (pop.split) { toneAction(pop.index, 0); return; }
         if (pop.kind === "tone") {
             if (TV.isBack(code)) { closePop(); return; }
             var tFields = toneFieldsFor(pop.mode);
             if (code === K.UP || code === K.DOWN) {
                 var next = pop.index + (code === K.DOWN ? 1 : -1);
-                if (next < 0 || next >= tFields.length + 3) { TV.sound.edge(); return; }
+                if (next < 0 || next >= tFields.length + 3 + (pop.canSplit ? 1 : 0)) { TV.sound.edge(); return; }
                 pop.index = next; TV.sound.tick(); updateTonePanel();
             } else if ((code === K.LEFT || code === K.RIGHT) && pop.index < tFields.length) {
                 toneAction(pop.index, code === K.RIGHT ? 1 : -1);

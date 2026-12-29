@@ -1611,6 +1611,13 @@ body.is-mobile-land .package--code .alert__buttons { grid-column: 2; }
 
 /* Judge the picture without the transport bar or its dark gradient. */
 .osd.is-tuning .osd__shade, .osd.is-tuning .osd__bar, .osd.is-tuning .osd__clock { visibility: hidden !important; }
+.osd.is-tuning.is-split .osd__pop.is-tone { visibility: hidden !important; }
+.osd.is-tuning.is-split::before, .osd.is-tuning.is-split::after {
+    position: absolute; top: 6%; padding: 10px 20px; border-radius: 12px;
+    background: rgba(0,0,0,.65); color: white; font-size: 22px; pointer-events: none;
+}
+.osd.is-tuning.is-split::before { content: "Enhanced"; right: 51%; }
+.osd.is-tuning.is-split::after { content: "Original"; left: 51%; }
 .osd.is-tuning .osd__pop.is-tone {
     display: flex; flex-direction: column; right: 64px; bottom: 50%; transform: translateY(50%);
     width: 522px; max-height: 86%; background: rgba(22, 24, 31, .96); color: #f7f8fb;

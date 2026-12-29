@@ -43,10 +43,18 @@ final class RgbToneMap extends BaseGlShaderProgram {
         uniform float uShadows;
         uniform float uMid;
         uniform float uGamma;
-        uniform int uMode;
         uniform float uDitherSteps;
+        #ifdef PERF_709
+        const int uSplit = 0;
+        const int uMode = 0;
+        const int uIsSdrSource = 1;
+        const int uTier = 1;
+        #else
+        uniform int uSplit;
+        uniform int uMode;
         uniform int uIsSdrSource;
         uniform int uTier;
+        #endif
         uniform vec2 uTexel;
         uniform vec4 uSdrParams;
         varying highp vec2 uv;
@@ -79,10 +87,12 @@ final class RgbToneMap extends BaseGlShaderProgram {
         }
 
         vec3 enhanceSdr(vec3 center) {
-            float detail = uSdrParams.x;
-            float contrast = uSdrParams.y;
-            float vibrance = uSdrParams.z;
-            float deband = uSdrParams.w;
+            // Source and enhanced halves share the exact same gamut, transfer and dither.
+            vec4 params = (uSplit == 1 && uv.x >= 0.5) ? vec4(0.0) : uSdrParams;
+            float detail = params.x;
+            float contrast = params.y;
+            float vibrance = params.z;
+            float deband = params.w;
             vec3 c = clamp(center, 0.0, 1.0);
             vec3 debandDelta = vec3(0.0);
             float debandMask = 0.0;
@@ -146,6 +156,18 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     float maxThresh = mix(0.028, 0.068, deband);
                     float wAvg = 1.0 - smoothstep(avgThresh * 0.4, avgThresh, avgDiff);
                     float wMax = 1.0 - smoothstep(maxThresh * 0.5, maxThresh, maxNbr);
+                    #ifdef CINEMA_PLUS
+                    // A low average can hide a real edge. Compare the two opposing
+                    // pairs and favour the direction along a smooth gradient.
+                    vec3 pairA = 0.5 * (s0 + s1);
+                    vec3 pairB = 0.5 * (s2 + s3);
+                    float slopeA = abs(luma709(s0 - s1));
+                    float slopeB = abs(luma709(s2 - s3));
+                    float axis = smoothstep(-0.035, 0.035, slopeA - slopeB);
+                    avg = mix(avg, mix(pairA, pairB, axis), 0.7);
+                    vec3 err = abs(avg - c);
+                    wAvg *= 1.0 - smoothstep(avgThresh * 0.5, avgThresh, max(err.r, max(err.g, err.b)));
+                    #endif
                     debandMask = wAvg * wMax * deband * 0.88;
                     debandDelta = (avg - c) * debandMask;
                 }
@@ -156,6 +178,25 @@ final class RgbToneMap extends BaseGlShaderProgram {
             //    - Tier 2 (High): 5-tap cross luma CAS + compression-noise coring + skin protection + adaptive anti-ringing
             //    - Tier 3 (Cinema Pro): 9-tap 3x3 isotropic luma CAS + edge-coherence noise suppression + adaptive anti-ringing
             float sharpDelta = 0.0;
+            #ifdef CINEMA_PLUS
+            // Wider scale for structure and local contrast. Keep it independent of
+            // Detail so that turning sharpening off also removes its fine component.
+            float structure = 0.0;
+            if (uTier == 3 && (detail > 0.001 || contrast > 0.001)) {
+                vec2 dx = vec2(3.5 * uTexel.x, 0.0);
+                vec2 dy = vec2(0.0, 3.5 * uTexel.y);
+                float l = luma709(c);
+                float a = luma709(texture2D(uPicture, clamp(uv + dx, 0.0, 1.0)).rgb);
+                float b = luma709(texture2D(uPicture, clamp(uv - dx, 0.0, 1.0)).rgb);
+                float d = luma709(texture2D(uPicture, clamp(uv + dy, 0.0, 1.0)).rgb);
+                float e = luma709(texture2D(uPicture, clamp(uv - dy, 0.0, 1.0)).rgb);
+                vec4 delta = vec4(a,b,d,e) - l;
+                vec4 weight = vec4(1.0) - smoothstep(vec4(0.055), vec4(0.22), abs(delta));
+                float band = -dot(delta, weight) * 0.25;
+                float mid = smoothstep(0.045, 0.22, l) * (1.0 - smoothstep(0.78, 0.98, l));
+                structure = clamp(band, -0.052, 0.052) * mid * smoothstep(0.008, 0.032, abs(band));
+            }
+            #endif
             if (detail > 0.001) {
                 float strength = detail * (0.70 + 0.30 * detail);
                 float lc = luma709(c);
@@ -237,10 +278,22 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     float amp = sqrt(clamp(min(softMin, 1.0 - softMax) / max(softMax, 1e-4), 0.0, 1.0));
                     float gain = strength * 1.25 * amp * core * (1.0 - 0.55 * smoothSkin);
                     float margin = 0.024 * strength * (1.0 - smoothstep(0.16, 0.42, localSpan));
+                    #ifdef CINEMA_PLUS
+                    // Reject isolated compression speckles and reduce halos on strong silhouettes.
+                    float edge = smoothstep(0.12, 0.38, localSpan);
+                    gain *= mix(0.4, 1.12, coherence) * (1.0 - 0.62 * edge);
+                    margin *= 0.45 * (1.0 - edge);
+                    float coarse = strength * structure * 0.25 * (1.0 - smoothSkin);
+                    float clampedY = clamp(lc + hp * gain + coarse, max(0.0, softMin - margin), min(1.0, softMax + margin));
+                    #else
                     float clampedY = clamp(lc + hp * gain, max(0.0, softMin - margin), min(1.0, softMax + margin));
+                    #endif
                     sharpDelta = clampedY - lc;
                 }
             }
+            #ifdef CINEMA_PLUS
+            sharpDelta += contrast * structure * 0.38;
+            #endif
             // Apply de-band offset and luminance-only sharpening (damped where de-banding smoothed flat gradients).
             c = clamp(c + debandDelta + vec3(sharpDelta * (1.0 - 0.85 * debandMask)), 0.0, 1.0);
 
@@ -286,6 +339,16 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 // Avoid amplifying color compression noise in very dark shadows.
                 float shadowSafe = smoothstep(0.012, 0.085, y);
                 float boost = vibrance * 0.38 * shadowSafe * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
+                #ifdef CINEMA_PLUS
+                if (uTier == 3) {
+                    // Emphasize muted midtones. Limit gain before gamut clipping so
+                    // saturated colours keep their hue and warm skin stays natural.
+                    boost *= 1.0 + 0.45 * (1.0 - skin) * (1.0 - smoothstep(0.35, 0.85, sat));
+                    float head = (1.0 - mxC) / max(mxC - y, 0.0001);
+                    float toe = mnC / max(y - mnC, 0.0001);
+                    boost = min(boost, max(0.0, min(head, toe)));
+                }
+                #endif
                 lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
             }
 
@@ -387,7 +450,40 @@ final class RgbToneMap extends BaseGlShaderProgram {
         }
         """;
 
-    private final GlProgram program;
+    private final GlProgram standard;
+    private GlProgram performance, cinema;
+    private boolean performanceFailed, cinemaFailed;
+
+    static boolean useCinemaPlus(boolean capable, int tier, int width, int height) {
+        return capable && tier == ToneSettings.QUALITY_PRO && width > 0 && height > 0
+                && !SdrOutput.isUhdInput(width, height);
+    }
+
+    private static GlProgram createProgram(String defines) throws GlUtil.GlException {
+        GlProgram result = new GlProgram(VERTEX, defines + FRAGMENT);
+        result.setBufferAttribute("aPosition", GlUtil.getNormalizedCoordinateBounds(), 4);
+        return result;
+    }
+
+    // Cache on this GL context. A driver rejecting an optional program must not break playback.
+    private GlProgram selectProgram(int tier, int mode) {
+        boolean lean = tier == ToneSettings.QUALITY_PERF && mode == SdrWindow.MODE_BT709_G22;
+        try {
+            if (lean && !performanceFailed) {
+                if (performance == null) performance = createProgram("#define PERF_709 1\n");
+                return performance;
+            }
+            if (!cinemaFailed && useCinemaPlus(highTierGpu, tier, w, h)) {
+                if (cinema == null) cinema = createProgram("#define CINEMA_PLUS 1\n");
+                return cinema;
+            }
+        } catch (GlUtil.GlException | RuntimeException fail) {
+            if (lean) performanceFailed = true;
+            else cinemaFailed = true;
+            VodTrace.log("SDR", "optional_shader_failed tier=" + tier + " " + fail.getClass().getSimpleName());
+        }
+        return standard;
+    }
     private boolean drew;
 
     private static boolean canRenderFloatFbo() {
@@ -478,8 +574,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
         String gpu = GLES20.glGetString(GLES20.GL_RENDERER);
         this.highTierGpu = isHighTierGpu(gpu);
         try {
-            program = new GlProgram(VERTEX, FRAGMENT);
-            program.setBufferAttribute("aPosition", GlUtil.getNormalizedCoordinateBounds(), 4);
+            standard = createProgram("");
             // Allocate the tiny history buffers once so a live Fixed -> Adaptive switch never recompiles.
             meter = new SceneMeter();
             try { meter.init(VERTEX); }
@@ -531,21 +626,14 @@ final class RgbToneMap extends BaseGlShaderProgram {
                         + " ditherSteps=" + (int) ditherSteps);
             }
             boolean isSdr = graph.sdrSource;
-            boolean wantMeter = meter != null && (isSdr ? tone.sdrContrast > 0 : tone.adaptive);
+            int paused = isSdr ? graph.debandGuard.pausedMask() : 0;
+            boolean contrast = (paused & SdrOutput.DebandGuard.CONTRAST) == 0 && tone.sdrContrast > 0;
+            boolean wantMeter = meter != null && (isSdr ? contrast : tone.adaptive);
             int scene = texture;
             if (wantMeter) {
                 try { scene = meter.update(texture, timeUs, w, h); }
                 catch (GlUtil.GlException fail) { disableMeter(); wantMeter = false; }
             }
-            program.use();
-            program.setSamplerTexIdUniform("uScene", scene, 1);
-            program.setFloatUniform("uAdaptive", wantMeter ? 1f : 0f);
-            program.setFloatUniform("uWhite", tone.white * 0.01f);
-            program.setFloatUniform("uShadows", tone.shadows * 0.85f);
-            program.setFloatUniform("uMid", tone.mid * 0.4f);
-            program.setFloatUniform("uGamma", tone.gamma / 22f);
-            program.setIntUniform("uMode", curMode);
-            program.setFloatUniform("uDitherSteps", ditherSteps);
             int baseTier = isSdr ? SdrOutput.resolveTier(tone.sdrQuality, highTierGpu, w, h, graph.inputFps) : 0;
             int tier = (isSdr && tone.sdrQuality == ToneSettings.QUALITY_AUTO)
                     ? Math.min(baseTier, graph.debandGuard.autoTierCap())
@@ -558,15 +646,29 @@ final class RgbToneMap extends BaseGlShaderProgram {
                         + " cap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                         + " res=" + w + "x" + h + " fps=" + graph.inputFps);
             }
-            float effDeband = graph.debandGuard.isSuspended() ? 0f : tone.sdrDeband * 0.01f;
-            program.setIntUniform("uIsSdrSource", isSdr ? 1 : 0);
-            program.setIntUniform("uTier", tier);
+            boolean split = isSdr && graph.splitPreview;
+            GlProgram program = split && tier == ToneSettings.QUALITY_PERF ? standard : selectProgram(tier, curMode);
+            program.use();
+            program.setSamplerTexIdUniform("uScene", scene, 1);
+            program.setFloatUniform("uAdaptive", wantMeter ? 1f : 0f);
+            program.setFloatUniform("uDitherSteps", ditherSteps);
+            // HDR and dynamic mode uniforms are optimized out of the BT.709-only shader.
+            if (program != performance) {
+                program.setIntUniform("uSplit", split ? 1 : 0);
+                program.setFloatUniform("uWhite", tone.white * 0.01f);
+                program.setFloatUniform("uShadows", tone.shadows * 0.85f);
+                program.setFloatUniform("uMid", tone.mid * 0.4f);
+                program.setFloatUniform("uGamma", tone.gamma / 22f);
+                program.setIntUniform("uMode", curMode);
+                program.setIntUniform("uIsSdrSource", isSdr ? 1 : 0);
+                program.setIntUniform("uTier", tier);
+            }
             program.setFloatsUniform("uTexel", new float[] { w > 0 ? 1f / w : 0f, h > 0 ? 1f / h : 0f });
             program.setFloatsUniform("uSdrParams", new float[] {
-                tone.sdrDetail * 0.01f,
-                tone.sdrContrast * 0.01f,
-                tone.sdrVibrance * 0.01f,
-                effDeband
+                (paused & SdrOutput.DebandGuard.DETAIL) == 0 ? tone.sdrDetail * 0.01f : 0f,
+                contrast ? tone.sdrContrast * 0.01f : 0f,
+                (paused & SdrOutput.DebandGuard.VIBRANCE) == 0 ? tone.sdrVibrance * 0.01f : 0f,
+                (paused & SdrOutput.DebandGuard.DEBAND) == 0 ? tone.sdrDeband * 0.01f : 0f
             });
             program.setSamplerTexIdUniform("uPicture", texture, 0);
             program.bindAttributesAndUniforms();
@@ -587,7 +689,15 @@ final class RgbToneMap extends BaseGlShaderProgram {
 
     @Override public void release() throws VideoFrameProcessingException {
         try {
-            try { if (meter != null) meter.release(); } finally { program.delete(); }
+            try {
+                if (meter != null) meter.release();
+            } finally {
+                try { if (cinema != null) cinema.delete(); }
+                finally {
+                    try { if (performance != null) performance.delete(); }
+                    finally { standard.delete(); }
+                }
+            }
         } catch (GlUtil.GlException e) {
             throw new VideoFrameProcessingException(e);
         } finally {
