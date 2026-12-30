@@ -38,6 +38,7 @@ for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,tr
     assert.equal(t.opens[0].AURA_SDR_TONE, undefined);
     assert.equal(t.opens[0].AURA_SDR_WIDE, undefined);
     assert.equal(t.opens[0].AURA_SDR_WCG_WIN, undefined);
+    assert.equal(t.opens[0].AURA_SDR_UHD_MODE, undefined);
 }
 // Independent 4K, gamut (bt709 / p3 / bt2020), and Window WCG toggles must stay cleanly gated.
 assert.equal(trial("exo_sdr",false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
@@ -51,6 +52,8 @@ assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid"}).opens[0].AURA_SDR_
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"custom",sdrDetail:"50",sdrContrast:"40",sdrVibrance:"10",sdrDeband:"70"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,40,10,70");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid",sdrQuality:"pro"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,80,90,80,80,pro");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema",sdrQuality:"perf"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,50,40,60,perf");
+assert.equal(trial("exo_sdr",false,true).opens[0].AURA_SDR_UHD_MODE, "native");
+assert.equal(trial("exo_sdr",false,true,{sdr4kSdrMode:"supersample"}).opens[0].AURA_SDR_UHD_MODE, "supersample");
 const only4k = trial("exo_sdr", false, true, { sdr4kMode: "4k", sdrColorMode: "bt709", sdrWinColorMode: "wide" });
 assert.equal(only4k.opens[0].AURA_SDR_4K, "1");
 assert.equal(only4k.opens[0].AURA_SDR_GAMUT, "bt709");

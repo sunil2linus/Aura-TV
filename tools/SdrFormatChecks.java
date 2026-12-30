@@ -329,6 +329,24 @@ public final class SdrFormatChecks {
         assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(true, true, false), "4K-UI Android TV keeps 4K SDR GL");
         assertTrue(SdrOutput.shouldAllowUhdSdrEnhance(false, false, false), "Pixel / mobile keeps 4K SDR GL");
 
+        // v163 4K SDR Supersampled 1080p policy & exact aspect-preserving Presentation sizing
+        assertEq(SdrOutput.resolveUhdSdrPolicy(true, false, false, false), SdrOutput.UHD_SDR_NATIVE, "Hisense default -> Native 4K");
+        assertEq(SdrOutput.resolveUhdSdrPolicy(true, false, false, true), SdrOutput.UHD_SDR_SUPERSAMPLE, "Hisense supersample -> Enhanced 1080p");
+        assertEq(SdrOutput.resolveUhdSdrPolicy(true, true, true, true), SdrOutput.UHD_SDR_FULL, "Shield 4K never supersamples");
+        assertEq(SdrOutput.resolveUhdSdrPolicy(true, false, true, true), SdrOutput.UHD_SDR_FULL, "Shield 1080p stays full policy");
+        assertEq(SdrOutput.resolveUhdSdrPolicy(true, true, false, true), SdrOutput.UHD_SDR_FULL, "4K-UI TV stays full policy");
+        assertEq(SdrOutput.resolveUhdSdrPolicy(false, false, false, true), SdrOutput.UHD_SDR_FULL, "Pixel / mobile stays full policy");
+        int[] ss169 = SdrOutput.supersampleSize(3840, 2160);
+        assertTrue(ss169 != null && ss169[0] == 1920 && ss169[1] == 1080, "3840x2160 -> 1920x1080");
+        int[] ssScope = SdrOutput.supersampleSize(3840, 1600);
+        assertTrue(ssScope != null && ssScope[0] == 1920 && ssScope[1] == 800, "3840x1600 -> 1920x800");
+        int[] ssCrop = SdrOutput.supersampleSize(3832, 1596);
+        assertTrue(ssCrop != null && ssCrop[0] == 1920 && ssCrop[1] == 800, "3832x1596 -> 1920x800");
+        int[] ss43 = SdrOutput.supersampleSize(2880, 2160);
+        assertTrue(ss43 != null && ss43[0] == 1440 && ss43[1] == 1080, "2880x2160 -> 1440x1080");
+        assertTrue(SdrOutput.supersampleSize(1920, 1080) == null, "1080p returns null");
+        assertTrue(SdrOutput.supersampleSize(0, 0) == null, "0x0 returns null");
+
         Format uhdSdrHevc = new androidx.media3.common.Format.Builder()
                 .setSampleMimeType(MimeTypes.VIDEO_H265).setWidth(3840).setHeight(2160)
                 .setColorInfo(new androidx.media3.common.ColorInfo.Builder()

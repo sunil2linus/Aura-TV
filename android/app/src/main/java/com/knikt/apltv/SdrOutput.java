@@ -7,6 +7,7 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.GlUtil;
 import androidx.media3.effect.DefaultVideoFrameProcessor;
+import androidx.media3.effect.Presentation;
 import androidx.media3.effect.PreviewingSingleInputVideoGraph;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.video.PlaybackVideoGraphWrapper;
@@ -29,8 +30,15 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     volatile String input = "";
     final DebandGuard debandGuard = new DebandGuard();
     final java.util.concurrent.atomic.AtomicInteger graphDrops = new java.util.concurrent.atomic.AtomicInteger();
+    static final int UHD_SDR_NATIVE = 0;
+    static final int UHD_SDR_SUPERSAMPLE = 1;
+    static final int UHD_SDR_FULL = 2;
+
     private volatile boolean rgb;
+    final int uhdSdrPolicy;
     final boolean allowUhdSdrEnhance;
+    volatile boolean supersampled;
+    volatile String supersampleLabel = "";
     final SdrFrameCheck check = new SdrFrameCheck();
     final SdrWindow window;
     private final androidx.media3.effect.GlEffect effect;
@@ -41,15 +49,20 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     SdrOutput(Context context, long joiningMs, int gamut) {
-        this(context, joiningMs, gamut, ToneSettings.DEFAULT, true);
+        this(context, joiningMs, gamut, ToneSettings.DEFAULT, UHD_SDR_FULL);
     }
 
     SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone) {
-        this(context, joiningMs, gamut, tone, true);
+        this(context, joiningMs, gamut, tone, UHD_SDR_FULL);
     }
 
     SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, boolean allowUhdSdrEnhance) {
-        this.allowUhdSdrEnhance = allowUhdSdrEnhance;
+        this(context, joiningMs, gamut, tone, allowUhdSdrEnhance ? UHD_SDR_FULL : UHD_SDR_NATIVE);
+    }
+
+    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdSdrPolicy) {
+        this.uhdSdrPolicy = uhdSdrPolicy;
+        this.allowUhdSdrEnhance = uhdSdrPolicy != UHD_SDR_NATIVE;
         controls = tone;
         timing = tone.telemetry ? new SampleTiming() : null;
         window = new SdrWindow(gamut);
@@ -87,7 +100,23 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     // This format is for the texture importer only. Never send it to MediaCodec.
     Format graphInput(Format base) {
         if (!rgb) return base;
-        sink.setPendingVideoEffects(java.util.Collections.singletonList(effect));
+        HdrEvidence ev = evidence.get(base);
+        int[] ss = (uhdSdrPolicy == UHD_SDR_SUPERSAMPLE && !ev.convert && isUhdInput(base.width, base.height))
+            ? supersampleSize(base.width, base.height) : null;
+        if (ss != null) {
+            supersampled = true;
+            supersampleLabel = base.width + "x" + base.height + "->" + ss[0] + "x" + ss[1];
+            // Prepending Presentation (a MatrixTransformation) fuses the 4K->1080p downscale into
+            // Media3's OES-to-RGB sampler pass so SceneMeter and RgbToneMap only process ~2.1M pixels.
+            Presentation downscale = Presentation.createForWidthAndHeight(
+                ss[0], ss[1], Presentation.LAYOUT_STRETCH_TO_FIT);
+            sink.setPendingVideoEffects(java.util.Arrays.asList(downscale, effect));
+            VodTrace.log("SDR", "uhd_sdr_supersample " + supersampleLabel);
+        } else {
+            supersampled = false;
+            supersampleLabel = "";
+            sink.setPendingVideoEffects(java.util.Collections.singletonList(effect));
+        }
         return base.buildUpon().setColorInfo(ColorInfo.SDR_BT709_LIMITED).build();
     }
 
@@ -96,13 +125,30 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         return width >= 3600 || height >= 2000;
     }
 
-    /** On Android TV devices whose Android UI display mode is below 4K (e.g. Hisense/MediaTek 1080p
-     *  Android 10), GPU-rendered frames are forced through 1080p CLIENT composition instead of the
-     *  dedicated 4K hardware video plane while burning 4x shader load. Keep 4K SDR on the native 4K
-     *  video layer there, while keeping 4K SDR enhancement on 4K-mode TVs (Shield TV), Shield hardware,
-     *  and phones/tablets. */
+    /** Compute even aspect-preserving target dimensions fitting inside 1920x1080 for 4K-to-1080p
+     *  supersampling (e.g. 3840x2160 -> 1920x1080, 3840x1600 -> 1920x800, 2880x2160 -> 1440x1080).
+     *  Returns null when already <= 1920x1080 or dimensions are invalid. */
+    static int[] supersampleSize(int width, int height) {
+        if (width <= 0 || height <= 0) return null;
+        if (width <= 1920 && height <= 1080) return null;
+        double scale = Math.min(1920.0 / width, 1080.0 / height);
+        int tw = Math.max(2, ((int) Math.round(width * scale) + 1) & ~1);
+        int th = Math.max(2, ((int) Math.round(height * scale) + 1) & ~1);
+        if (tw > 1920) tw = 1920;
+        if (th > 1080) th = 1080;
+        return new int[] { tw, th };
+    }
+
+    /** Resolves 4K SDR policy: 4K-mode TVs (Shield TV), Shield hardware, and phones/tablets always
+     *  keep full 4K shader processing. On 1080p-UI Android TVs (e.g. Hisense 100L9G), users can choose
+     *  between native 4K hardware video plane (default) or 4K-supersampled 1080p enhancement. */
+    static int resolveUhdSdrPolicy(boolean isTv, boolean is4kDisplayMode, boolean isShield, boolean preferSupersample) {
+        if (!isTv || is4kDisplayMode || isShield) return UHD_SDR_FULL;
+        return preferSupersample ? UHD_SDR_SUPERSAMPLE : UHD_SDR_NATIVE;
+    }
+
     static boolean shouldAllowUhdSdrEnhance(boolean isTv, boolean is4kDisplayMode, boolean isShield) {
-        return !isTv || is4kDisplayMode || isShield;
+        return resolveUhdSdrPolicy(isTv, is4kDisplayMode, isShield, false) != UHD_SDR_NATIVE;
     }
 
     /** Resolves effective SDR Cinema Enhancement tier (1=Performance, 2=High, 3=Cinema Pro).

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.162",
+ "version": "1.5.0.163",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Preserve native 4K video layer for 4K SDR on 1080p-UI TVs (Hisense), add GPU collapse fallback to ExoPlayer, buffer-aware lower-quality prompt, and hide paused Cast banner over picture menus",
+ "notes": "Add 4K SDR on 1080p TVs setting with 4K-supersampled 1080p SDR Cinema Enhancement mode for Hisense and lightweight Android TVs",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.162",
+   "package": "1.5.0.163",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
@@ -108,7 +108,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "632f63541a5959c5820481e33d339420101c1c409129fc74a68f9f47cc1675d9",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "feec068175dacd925e79aa30461dfaf0a6180c9d2852c9b317b8ccb4ea7a1d25",
+  "js/player.js": "688c86a1635c36e1d3da3a2a6a9d1b2bc35d9c893f1caca3f2945d98afe5d680",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "86c40281d4bb02ee06e014121ddba6744677998875ed1f65c34398c0f85d0323",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -129,7 +129,7 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "f2ed3a1e6b28ee9aa427057aeffc399f7910bab6de0703c997cf02410a20b961",
-  "js/settings.js": "fcd001be7b2d85de6a838d823aa405557232c7d8a60684584d7752ef0ef26745",
+  "js/settings.js": "f43e2cd09bace0b3b24c7b97c6abf4794407398230e887b26fc9bceb55f5e408",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

@@ -428,6 +428,7 @@
                     try { av.setStreamingProperty("AURA_SDR_GAMUT", sdrGamut); } catch (e) {}
                     try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native"); } catch (e) {}
                 }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}

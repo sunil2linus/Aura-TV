@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private Player player;
     private volatile String pendingUrl = null;
     private volatile int pendingSession;
-    private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin;
+    private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin, pendingUhdSdrSupersample;
     private volatile ToneSettings pendingTone = ToneSettings.DEFAULT;
     private volatile int pendingGamut = SdrWindow.GAMUT_BT709;
     private final java.util.List<String[]> pendingProps = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -855,7 +855,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openSession(String url, int session) {
             pendingSession = session;
             pendingTone = ToneSettings.DEFAULT;
-            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
             pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = url;
             pendingProps.clear();
@@ -864,7 +864,7 @@ public class MainActivity extends Activity {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null || player == null) return;
-            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone, pendingSession);
+            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone, pendingSession, pendingUhdSdrSupersample);
             for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
             pendingProps.clear();
             player.prepare();
@@ -874,7 +874,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void stop() { if (player != null) player.stop(); }
         @JavascriptInterface public void close() {
             pendingTone = ToneSettings.DEFAULT;
-            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
             pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = null;
             pendingProps.clear();
@@ -893,7 +893,7 @@ public class MainActivity extends Activity {
             if ("AURA_EXO_SDR".equals(key)) {
                 pendingSdr = pendingUrl != null && supportsExoSdr() && "1".equals(value);
                 if (!pendingSdr) {
-                    pendingUhd = pendingWide = pendingWcgWin = false;
+                    pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
                     pendingGamut = SdrWindow.GAMUT_BT709;
                 }
                 return;
@@ -920,6 +920,10 @@ public class MainActivity extends Activity {
             }
             if ("AURA_SDR_WCG_WIN".equals(key)) {
                 pendingWcgWin = pendingSdr && "1".equals(value);
+                return;
+            }
+            if ("AURA_SDR_UHD_MODE".equals(key)) {
+                pendingUhdSdrSupersample = pendingSdr && "supersample".equals(value);
                 return;
             }
             if ("AURA_LIVE".equals(key)) {

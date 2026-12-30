@@ -115,7 +115,7 @@ final class Player {
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
     private volatile boolean dvP7Failed = false;
     private volatile Boolean dvDecoderPresent = null;
-    private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, fixedUhd, wcgWinApplied;
+    private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, requestUhdSdrSupersample, fixedUhd, wcgWinApplied;
     private int fixedUhdW = 0, fixedUhdH = 0;
     private int currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
     private volatile float lastVideoAspect = 0f;
@@ -930,10 +930,10 @@ final class Player {
                         eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, null));
                     if (sdrRequested) {
                         // Media3 maps tracks to the first renderer with full support. All other
-                        // tracks (including 4K SDR on 1080p-UI TVs and DV P5) go straight to the native renderer.
-                        boolean allowUhdSdr = SdrOutput.shouldAllowUhdSdrEnhance(
-                            isTvDevice(), is4kDisplayMode(), isShieldDevice());
-                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, allowUhdSdr);
+                        // tracks (including 4K SDR on 1080p-UI TVs in native mode and DV P5) go straight to the native renderer.
+                        int uhdSdrPolicy = SdrOutput.resolveUhdSdrPolicy(
+                            isTvDevice(), is4kDisplayMode(), isShieldDevice(), requestUhdSdrSupersample);
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, uhdSdrPolicy);
                         out.add(i, new DvFallbackVideoRenderer(
                             context, getCodecAdapterFactory(), mediaCodecSelector,
                             allowedVideoJoiningTimeMs, enableDecoderFallback,
@@ -1579,6 +1579,10 @@ final class Player {
     }
 
     void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session) {
+        open(u, requestSdr, uhd, gamut, wcgWin, settings, session, false);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session, boolean uhdSdrSupersample) {
         final int normGamut = requestSdr && (gamut == SdrWindow.GAMUT_DISPLAY_P3 || gamut == SdrWindow.GAMUT_BT2020)
                 ? gamut : SdrWindow.GAMUT_BT709;
         final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
@@ -1591,6 +1595,7 @@ final class Player {
         VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr
                 + " req4k=" + uhd + " reqGamut=" + SdrWindow.gamutName(normGamut)
                 + " reqWide=" + wide + " reqWcgWin=" + wcgWin
+                + " uhdSdrSs=" + (requestSdr && uhdSdrSupersample)
                 + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
@@ -1603,6 +1608,7 @@ final class Player {
             if (requestSdr) VodTrace.log("SDR", "tone " + tone);
             sdrRequested = requestSdr;
             requestUhd = requestSdr && uhd;
+            requestUhdSdrSupersample = requestSdr && uhdSdrSupersample;
             requestGamut = normGamut;
             requestWide = wide;
             requestWcgWin = wide && wcgWin;
@@ -1887,7 +1893,8 @@ final class Player {
                     if (sdrOutput != null) o.put("sdrDetection", sdrOutput.evidence.get(v).reason);
                     if (sdrOutput != null && sdrOutput.configured) {
                         SdrWindow w = sdrOutput.window;
-                        o.put("sdrBuffer", bufferSize() + " / " + (w.width > 0 ? w.width + "x" + w.height : "pending"));
+                        String ssTag = sdrOutput.supersampled ? " (4K supersampled)" : "";
+                        o.put("sdrBuffer", bufferSize() + " / " + (w.width > 0 ? w.width + "x" + w.height : "pending") + ssTag);
                         String winTag = wcgWinApplied ? " · WCG win" : "";
                         String winFmt = w.bitDepthLabel();
                         boolean addFbo = !w.isFloatSurface() && w.fboPrecisionBits >= 16;
