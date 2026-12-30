@@ -419,6 +419,7 @@ body.is-mobile.in-rows .mtop { transform: translateY(-105%) !important; opacity:
 /* Android TV / Shield TV 60fps boost: skip painting off-screen Home rows and isolate card layout/paint */
 #v-home .row { content-visibility: auto; contain-intrinsic-size: auto var(--shelf-height, 494px); padding-bottom: 40px; margin-bottom: -14px; }
 /* Prepare only the nearby TV shelves. Distant shelves keep automatic paint culling. */
+#v-home .row.is-passing,
 body:not(.is-mobile):not(.is-light):not(.reduce-motion) #v-home .row.is-near {
     content-visibility: visible;
     contain: layout style paint;

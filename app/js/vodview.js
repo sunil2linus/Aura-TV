@@ -877,7 +877,32 @@
             var z = Math.max(0, zone);
             return i >= z - 1 && i <= z + (TV.SMALL ? 1 : 2);
         }
-        var artRowTimer = null, preloadTimer = null, glide = null, landingTimer = null;
+        var artRowTimer = null, preloadTimer = null, glide = null, landingTimer = null, warmTimer = null;
+        function classicTV() {
+            var b = document.body.classList;
+            return cfg.id === "home" && !engine && TV.ANDROID && !TV.IOS && !TV.WINDOWS && !TV.SMALL &&
+                !isMobile() && !b.contains("is-touch") && !b.contains("is-light") &&
+                !b.contains("reduce-motion") && !b.contains("t-noslide");
+        }
+        // The first three strips already request artwork at startup. Prepare their
+        // cursor metrics and glow one at a time while the hero is still idle.
+        function warmTop() {
+            if (warmTimer || zone >= 0 || !classicTV()) return;
+            var i = 0, pending = false, passes = 0;
+            function next() {
+                warmTimer = null;
+                if (!visible || document.hidden || zone >= 0 || glide || grid || diag ||
+                        Date.now() < TV.shelfBusyUntil || !strips[i] || !classicTV()) return;
+                if (!strips[i++].primeFocus()) pending = true;
+                if (i < 3 && strips[i]) warmTimer = setTimeout(next, 100);
+                else if (pending && ++passes < 3) {
+                    // A slow first download may finish after the first pass.
+                    i = 0; pending = false;
+                    warmTimer = setTimeout(next, 900);
+                }
+            }
+            warmTimer = setTimeout(next, 350);
+        }
         // TV.shelfBusyUntil also keeps the artwork queue on its smaller per-frame budget.
         function prepareShelves() {
             if (cfg.id !== "home" || isMobile() || TV.SMALL || document.body.classList.contains("reduce-motion")) return;
@@ -912,8 +937,11 @@
         function artRows() {
             if (!visible || document.hidden) return;
             if (engine) { engine.move(zone); return; }
+            if (glide && glide.motion) return;
+            if (!glide && Date.now() < TV.shelfBusyUntil && classicTV()) { artRowsSoon(); return; }
             prepareShelves();
             strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
+            warmTop();
             if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 150);
         }
         function artRowsSoon() {
@@ -942,6 +970,18 @@
         function finishGlide() {
             if (!glide) return;
             global.cancelAnimationFrame(glide.frame);
+            if (glide.motion) {
+                clearTimeout(glide.poll);
+                // Keyup, reversal and OK can arrive between row notifications.
+                // Pin the exact composited position before starting the landing.
+                var y = displayedY(glide.y);
+                trackMotion(glide, y);
+                page.style.transform = translateY(y);
+                glide.motion.onfinish = null;
+                glide.motion.cancel();
+                glide.y = displayedY(y); // Commit the pinned transform before restoring transitions.
+                strips.forEach(function (s) { s.root.classList.remove("is-passing"); });
+            }
             page.classList.remove("is-gliding");
             // A tap is already travelling to the right row with the normal
             // shelf easing. Only a continuous hold needs a short landing.
@@ -967,6 +1007,58 @@
             page.classList.add("is-rows");
             TV.bg("");
         }
+        function translateY(y) { return "translate3d(0, " + y.toFixed(2) + "px, 0)"; }
+        function trackMotion(g, y) {
+            g.y = y;
+            var next = zone + g.dir;
+            while (g.stops[next] !== undefined && (y - (g.anchor + g.stops[next]) / 2) * g.dir <= 0) {
+                zone = next;
+                g.anchor = g.stops[zone];
+                next += g.dir;
+                clearGlideHero();
+            }
+        }
+        // One transform animation for the full hold. The timer only updates the
+        // artwork window. Delayed JS cannot slow the animation or decide the OK target.
+        function startMotion(g) {
+            if (!classicTV() || !page.animate) return false;
+            var end = g.dir > 0 ? strips.length - 1 : (featured.length ? -1 : 0);
+            var from = g.y, to = rowY(end), duration = (from - to) * g.dir / 1.6;
+            if (!(duration > 0)) return false;
+            // Home reserves the measured height of offscreen clips. The catalog
+            // cannot change during a hold, so take a single layout snapshot.
+            g.stops = strips.map(function (_, i) { return rowY(i); });
+            if (featured.length) g.stops[-1] = 0;
+            g.anchor = g.stops[zone];
+            try {
+                g.motion = page.animate([{ transform: translateY(from) }, { transform: translateY(to) }],
+                    { duration: duration, easing: "linear", fill: "both" });
+            } catch (e) { return false; }
+            var prepared;
+            function notify() {
+                if (glide !== g) return;
+                if (!visible || document.hidden || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") {
+                    finishGlide(); return;
+                }
+                lastKey = TV.keyAt = Date.now();
+                var progress = Math.min(1, (g.motion.currentTime || 0) / duration);
+                trackMotion(g, from + (to - from) * progress);
+                // Batch two rows at a time. Keep the original layer hints stable,
+                // and give upcoming shelves time to paint before they enter view.
+                if (prepared === undefined || Math.abs(prepared - zone) >= 2) {
+                    prepared = zone;
+                    strips.forEach(function (s, i) {
+                        var d = (i - zone) * g.dir;
+                        s.root.classList.toggle("is-passing", d >= -2 && d <= 4);
+                        if (d >= 0 && d <= 4) s.primeVisible();
+                    });
+                }
+                g.poll = setTimeout(notify, 96);
+            }
+            g.motion.onfinish = function () { if (glide === g) finishGlide(); };
+            notify();
+            return true;
+        }
         function glideFrame(now) {
             var g = glide;
             if (!g) return;
@@ -986,6 +1078,10 @@
                 g.time = now;
                 page.style.transition = "none";
                 if (info) info.style.display = "none";
+            }
+            if (!g.triedMotion) {
+                g.triedMotion = true;
+                if (startMotion(g)) return;
             }
             // Integrate distance with a gentle ramp-in so row titles stay readable while gliding.
             // Cap long frames so a stall never sends focus flying past the user.
@@ -1009,7 +1105,7 @@
                 // Avoid per-row focus/glow/synopsis churn while gliding; finishGlide() runs paint() once on release.
                 artRowsSoon();
             }
-            page.style.transform = "translate3d(0, " + g.y.toFixed(2) + "px, 0)";
+            page.style.transform = translateY(g.y);
             g.frame = global.requestAnimationFrame(glideFrame);
         }
         function displayedY(fallback) {
@@ -1031,7 +1127,12 @@
             var y = engine && firstStep ? rowY(zone) : displayedY(rowY(zone));
             // A stationary hero-to-Continue Watching step or a reversal near
             // its target still needs ordinary focus navigation.
-            if (firstStep && (y - anchor) * dir < 220) return false;
+            if (firstStep && (y - anchor) * dir < 220) {
+                // Hero to Continue Watching uses ordinary navigation. Give the
+                // short step the same quiet interval as a full shelf transition.
+                if (classicTV()) TV.shelfBusyUntil = Date.now() + 800;
+                return false;
+            }
             var target = rowY(next);
             endLanding();
             cancelInfo();
@@ -2005,6 +2106,7 @@
                 clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
                 clearTimeout(preloadTimer); preloadTimer = null;
                 finishGlide(); endLanding();
+                clearTimeout(warmTimer); warmTimer = null;
                 cancelInfo();
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");

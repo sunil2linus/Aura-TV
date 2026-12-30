@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.165",
+ "version": "1.5.0.166",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Keep all 4K SDR, HDR10, and Dolby Vision on default native 4K player by default on 1080p-UI TVs (Hisense), using Experimental mode for 1080p and lower",
+ "notes": "Classic Home on Android TV prepares the first rows in advance and uses continuous scrolling when you hold Up or Down. Single presses keep the existing easing.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.165",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -110,7 +109,7 @@
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
   "js/player.js": "688c86a1635c36e1d3da3a2a6a9d1b2bc35d9c893f1caca3f2945d98afe5d680",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
-  "js/ui.js": "86c40281d4bb02ee06e014121ddba6744677998875ed1f65c34398c0f85d0323",
+  "js/ui.js": "49ba7e8e7738c043574892dcf6d2c119b41a99aa6cdf2408f5ef51d42bf13f53",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
   "js/guide.js": "d2a0f96f217545fa7cf3d0c9291af7a65f5042c09564c9b376d535628d668097",
   "js/sports.js": "0e430da97bdd188b72bb30c486dadf86b141b8684d2dfab0dbbd5531bdff40c7",
@@ -124,7 +123,7 @@
   "js/simkl.js": "0c06dc7c0db7bfd3ca1e16c05bc4647eb41c82fe834b696dcfcda86e7a58feb8",
   "js/config-sync.js": "6baadb3404b6b2689c44519d6ec3d0711ce468184343ac8215cf1868d6306b61",
   "js/home-engine.js": "14c154fbb819f51194c50446f3b783d0f73d5e85628a87bc62ae29df43fef685",
-  "js/vodview.js": "47fca233a60cb3ef21157bba6c564024405d23ec8e674c90246418d44895a659",
+  "js/vodview.js": "994f55ff0fab4bf8c3945394b2e13a4f2187faac3fa88dfdbb8aa8a16e76c117",
   "js/homevod.js": "5bab01ef00814a913f72bedda41260c960ff22a17524284b8bc7dd5f0e77cd09",
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
@@ -141,7 +140,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "c9b0219f4602c355ea5530c2d48726e8c683122541dd4a4207a0db2fc75adc8e"
+  "css/tv2.css": "4eaa642500ce2604568e7b8ab412138d285ed835507d13d616d84d0fe339c6c9"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

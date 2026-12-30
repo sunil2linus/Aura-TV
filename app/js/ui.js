@@ -431,6 +431,21 @@
         if (document.body && document.body.classList.contains("is-mobile-land")) return 48;
         return this.left;
     };
+    // For a moving Classic Home shelf, queue just the visible covers and a small margin.
+    Strip.prototype.primeVisible = function () {
+        var start = Math.max(0, this.index - 2), count = this.kind === "wide" ? 7 : 11;
+        start = Math.min(start, Math.max(0, this.cards.length - count));
+        for (var i = start; i < Math.min(this.cards.length, start + count); i++) {
+            var c = this.cards[i];
+            if (c._art && !c._loaded) { c._loaded = true; c._art(); }
+        }
+    };
+    Strip.prototype.primeFocus = function () {
+        if (!this._step && this.cards.length > 1) this.step();
+        var card = this.cards[this.index];
+        glow(card);
+        return !card || !card._art || !!card._glow;
+    };
     Strip.prototype.lazy = function (forceAll) {
         if (this.preloadAll) {
             if (!forceAll && this.artGate && !this.artGate()) return;
