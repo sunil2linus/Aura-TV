@@ -263,5 +263,18 @@ function createHarness() {
     await Promise.resolve();
     assert.equal(castEl.classList.contains("is-on"), false, "Cast banner cannot reappear over open picture panel");
 
-    console.log("v162 OSD buffer-aware step-down and Cast banner overlap checks passed");
+    // 3. Mobile touchShow() matches Android TV's 1500 ms auto-hide timeout (not 3000 ms)
+    h.TV._top.key(27); // close tone popup
+    h.TV.osd.togglePlay(); // resume -> PLAYING
+    h.ids.osd.classList.remove("is-shown");
+    h.timers.length = 0;
+    h.TV.osd.touchShow();
+    assert.equal(h.ids.osd.classList.contains("is-shown"), true, "touchShow reveals OSD");
+    const hideT = h.timers.find(t => !t.cleared && t.ms === 1500);
+    assert.ok(hideT, "Mobile touchShow schedules 1500 ms auto-hide timer matching Android TV");
+    assert.equal(h.timers.some(t => !t.cleared && t.ms === 3000), false, "No slow 3000 ms hide timer on mobile");
+    h.flushTimers(1500);
+    assert.equal(h.ids.osd.classList.contains("is-shown"), false, "Mobile OSD hides after 1500 ms");
+
+    console.log("v162/v164 OSD buffer-aware step-down, Cast banner overlap & mobile 1.5s auto-hide checks passed");
 })().catch(e => { console.error(e); process.exit(1); });

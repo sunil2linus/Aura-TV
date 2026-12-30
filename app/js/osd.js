@@ -1469,7 +1469,7 @@
     function touchShow() {
         if (!open || rateOpen) return;
         drawBar(); if (mode === "live") tickClock();
-        show(mode === "vod" && TV.player.state() === "PAUSED" ? 0 : 3000);
+        show(mode === "vod" && TV.player.state() === "PAUSED" ? 0 : (TV.WINDOWS ? 2500 : 1500));
     }
     function refreshPop() {
         if (pop && pop.kind === "tone") { updateTonePanel(); return; }
@@ -3052,7 +3052,7 @@
         ok: function () {
             if (pop) { popOk(); return; }
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) { tsResume(); if (touchUi() || TV.WINDOWS) { zone = "live"; show(); } } else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     if (listMode === "cats") {
@@ -3084,7 +3084,7 @@
             if (zone === "icons") {
                 var ik = (vb && vb.kinds[iconIndex]) || "subs";
                 if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
-                if (ik === "versions") { hideCast(); if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
+                if (ik === "versions") { hideCast(); if (touchUi() || TV.WINDOWS) { zone = "track"; drawVod(); show(); } if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
                 openPop(ik);
                 return;
             }

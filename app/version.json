@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.163",
+ "version": "1.5.0.164",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Add 4K SDR on 1080p TVs setting with 4K-supersampled 1080p SDR Cinema Enhancement mode for Hisense and lightweight Android TVs",
+ "notes": "Match mobile player OSD auto-hide timeout (1.5s) to Android TV and clear sticky icon focus after tapping Versions or Live resume",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.163",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -133,7 +132,7 @@
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "cc771108911634f36e500488f64bf5a3c64ecbea431a8ed82cbb64e23141eff2",
+  "js/osd.js": "550567f5888cc7da0a163381d9f8022ba0fb1ff7bd7f36fe15e347fa1c30c42d",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",
