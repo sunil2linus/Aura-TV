@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.164",
+ "version": "1.5.0.165",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Match mobile player OSD auto-hide timeout (1.5s) to Android TV and clear sticky icon focus after tapping Versions or Live resume",
+ "notes": "Keep all 4K SDR, HDR10, and Dolby Vision on default native 4K player by default on 1080p-UI TVs (Hisense), using Experimental mode for 1080p and lower",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.163",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.165",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -128,7 +129,7 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "f2ed3a1e6b28ee9aa427057aeffc399f7910bab6de0703c997cf02410a20b961",
-  "js/settings.js": "f43e2cd09bace0b3b24c7b97c6abf4794407398230e887b26fc9bceb55f5e408",
+  "js/settings.js": "94b108d951ccb27e67b4a748d5981c3b47a06a070b867c6b61d868b9f29c35b2",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

@@ -352,13 +352,48 @@ public final class SdrFormatChecks {
                 .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
                         .setColorSpace(C.COLOR_SPACE_BT709)
                         .setColorTransfer(C.COLOR_TRANSFER_SDR).build()).build();
+        Format uhdHdr10 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265).setWidth(3840).setHeight(2160)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_ST2084).build()).build();
+        Format uhdDvP8 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("dvhe.08.06").setWidth(3840).setHeight(2160)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_ST2084).build()).build();
+        Format uhdDvP7 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("dvhe.07.06").setWidth(3840).setHeight(2160).build();
         Format hdSdrH264 = new androidx.media3.common.Format.Builder()
                 .setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1920).setHeight(1080).build();
+        Format hdHdr10 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_H265).setWidth(1920).setHeight(1080)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_ST2084).build()).build();
+        Format hdDvP8 = new androidx.media3.common.Format.Builder()
+                .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("dvhe.08.06").setWidth(1920).setHeight(1080)
+                .setColorInfo(new androidx.media3.common.ColorInfo.Builder()
+                        .setColorSpace(C.COLOR_SPACE_BT2020)
+                        .setColorTransfer(C.COLOR_TRANSFER_ST2084).build()).build();
         HdrEvidence uhdEv = HdrEvidence.inspect(uhdSdrHevc);
         HdrEvidence hdEv = HdrEvidence.inspect(hdSdrH264);
         assertTrue(!SdrOutput.allowsSdrEnhance(uhdSdrHevc, uhdEv, cinemaTone, false), "Hisense skips GL for 4K SDR");
         assertTrue(SdrOutput.allowsSdrEnhance(hdSdrH264, hdEv, cinemaTone, false), "Hisense keeps GL for 1080p SDR");
         assertTrue(SdrOutput.allowsSdrEnhance(uhdSdrHevc, uhdEv, cinemaTone, true), "Shield/Pixel keeps GL for 4K SDR");
+        // v165: On 1080p-UI TVs (allowUhdGl=false), ALL 4K (SDR, HDR10, DV P7/P8) route to default native 4K player,
+        // while <=1080p (SDR, HDR10, DV) stay in experimental GL mode; Shield/Pixel (allowUhdGl=true) keep all 4K.
+        assertTrue(!SdrOutput.allowsFormat(uhdSdrHevc, uhdEv, cinemaTone, false), "1080p TV routes 4K SDR to native player");
+        assertTrue(!SdrOutput.allowsFormat(uhdHdr10, HdrEvidence.inspect(uhdHdr10), offTone, false), "1080p TV routes 4K HDR10 to native player");
+        assertTrue(!SdrOutput.allowsFormat(uhdDvP8, HdrEvidence.inspect(uhdDvP8), offTone, false), "1080p TV routes 4K DV P8 to native player");
+        assertTrue(!SdrOutput.allowsFormat(uhdDvP7, HdrEvidence.inspect(uhdDvP7), offTone, false), "1080p TV routes 4K DV P7 to native player");
+        assertTrue(SdrOutput.allowsFormat(hdSdrH264, hdEv, cinemaTone, false), "1080p TV keeps 1080p SDR in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(hdHdr10, HdrEvidence.inspect(hdHdr10), offTone, false), "1080p TV keeps 1080p HDR10 in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(hdDvP8, HdrEvidence.inspect(hdDvP8), offTone, false), "1080p TV keeps 1080p DV P8 in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(uhdSdrHevc, uhdEv, cinemaTone, true), "Shield/Pixel keeps 4K SDR in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(uhdHdr10, HdrEvidence.inspect(uhdHdr10), offTone, true), "Shield/Pixel keeps 4K HDR10 in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(uhdDvP8, HdrEvidence.inspect(uhdDvP8), offTone, true), "Shield/Pixel keeps 4K DV P8 in experimental mode");
+        assertTrue(SdrOutput.allowsFormat(uhdDvP7, HdrEvidence.inspect(uhdDvP7), offTone, true), "Shield/Pixel keeps 4K DV P7 in experimental mode");
 
         // v162 DebandGuard GPU collapse safety fallback (backpressured 2.4 fps slideshow with full media buffer)
         SdrOutput.DebandGuard gCollapse = new SdrOutput.DebandGuard();

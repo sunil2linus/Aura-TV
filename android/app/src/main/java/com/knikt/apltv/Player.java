@@ -761,7 +761,7 @@ final class Player {
             probe = null;
             SdrOutput graph = sdrOutput;
             if (output == null && owner == selector && graph != null && holder.format != null
-                    && graph.evidence.needsSample(holder.format)) {
+                    && graph.allowsProbe(holder.format) && graph.evidence.needsSample(holder.format)) {
                 probe = holder.format;
                 probeSamples = 2;
             }
@@ -806,7 +806,8 @@ final class Player {
             if (sdrRequested && owner == selector && graph != null) {
                 VodTrace.log("SDR", "decoder_output graph=" + (output != null)
                     + " " + mediaFormatSummary(mediaFormat));
-                if (output == null && mediaFormat != null && graph.evidence.get(format).canProbe) {
+                if (output == null && mediaFormat != null && graph.allowsProbe(format)
+                        && graph.evidence.get(format).canProbe) {
                     int space = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_STANDARD);
                     int transfer = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_TRANSFER);
                     int range = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_RANGE);

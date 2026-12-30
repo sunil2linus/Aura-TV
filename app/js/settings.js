@@ -521,22 +521,20 @@
                         playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
                             run: function () { choose(field.label, field.key, field.options, null, v); } });
                     });
-                    if (sdrPresetVal !== "off") {
-                        var uhdSdrMode = TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native";
-                        playbackRows.push({
-                            label: "4K SDR on 1080p TVs",
-                            value: uhdSdrMode === "supersample" ? "Enhanced 1080p (4K Supersampled)" : "Native 4K (Hardware Layer)",
-                            acc: "chevron",
-                            desc: "Applies to 1080p-UI Android TVs and projectors (such as Hisense). Native 4K keeps true 4K on the TV's hardware video plane. Enhanced 1080p supersamples 4K SDR down to 1080p before applying SDR Cinema Enhancement for smooth 24 fps playback. Shield TV and 4K-UI devices always run full 4K.",
-                            run: function () {
-                                choose("4K SDR on 1080p TVs", "sdr4kSdrMode", [
-                                    ["native", "Native 4K (Hardware Layer)"],
-                                    ["supersample", "Enhanced 1080p (4K Supersampled)"]
-                                ], null, uhdSdrMode);
-                            }
-                        });
-                    }
                 }
+                var uhdSdrMode = TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native";
+                playbackRows.push({
+                    label: "4K Playback on 1080p TVs",
+                    value: uhdSdrMode === "supersample" ? "Experimental 1080p (4K Supersampled)" : "Native 4K / Default Player (Default)",
+                    acc: "chevron",
+                    desc: "Applies to 1080p-UI Android TVs and projectors (such as Hisense). By default, 4K SDR, HDR10, and Dolby Vision play on the native 4K hardware video plane while 1080p and lower stay in Experimental mode. Shield TV and phones always run full 4K Experimental mode.",
+                    run: function () {
+                        choose("4K Playback on 1080p TVs", "sdr4kSdrMode", [
+                            ["native", "Native 4K / Default Player (Default)"],
+                            ["supersample", "Experimental 1080p (4K Supersampled)"]
+                        ], null, uhdSdrMode);
+                    }
+                });
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
                 playbackRows.push({
                     label: "SDR Render Resolution (Experimental)",

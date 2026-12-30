@@ -100,8 +100,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     // This format is for the texture importer only. Never send it to MediaCodec.
     Format graphInput(Format base) {
         if (!rgb) return base;
-        HdrEvidence ev = evidence.get(base);
-        int[] ss = (uhdSdrPolicy == UHD_SDR_SUPERSAMPLE && !ev.convert && isUhdInput(base.width, base.height))
+        int[] ss = (uhdSdrPolicy == UHD_SDR_SUPERSAMPLE && isUhdInput(base.width, base.height))
             ? supersampleSize(base.width, base.height) : null;
         if (ss != null) {
             supersampled = true;
@@ -111,7 +110,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             Presentation downscale = Presentation.createForWidthAndHeight(
                 ss[0], ss[1], Presentation.LAYOUT_STRETCH_TO_FIT);
             sink.setPendingVideoEffects(java.util.Arrays.asList(downscale, effect));
-            VodTrace.log("SDR", "uhd_sdr_supersample " + supersampleLabel);
+            VodTrace.log("SDR", "uhd_supersample " + supersampleLabel);
         } else {
             supersampled = false;
             supersampleLabel = "";
@@ -410,22 +409,34 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         // Re-inspecting the container here loses colour evidence obtained from the first keyframe.
         return !MimeTypes.VIDEO_H265.equals(f.sampleMimeType) || evidence.confirmedSdr;
     }
-    static boolean allowsSdrEnhance(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdSdrEnhance) {
+    static boolean allowsSdrEnhance(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdGl) {
         if (controls == null || !controls.sdrEnhanceActive() || !isEnhanceableSdr(f, e)) return false;
-        if (!allowUhdSdrEnhance && isUhdInput(f.width, f.height)) return false;
+        if (!allowUhdGl && isUhdInput(f.width, f.height)) return false;
         return true;
     }
 
-    boolean accepts(Format f) {
-        HdrEvidence e = evidence.get(f);
+    static boolean allowsFormat(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdGl) {
+        if (f == null || e == null) return false;
+        // On 1080p-UI / lightweight TVs (UHD_SDR_NATIVE), keep all 4K (SDR, HDR10, and DV) on the
+        // native 4K hardware video plane by default; only <=1080p uses the experimental GL graph.
+        if (!allowUhdGl && isUhdInput(f.width, f.height)) return false;
         if (e.convert) return true;
         if (e.canProbe) return false;
-        return allowsSdrEnhance(f, e, controls, allowUhdSdrEnhance);
+        return allowsSdrEnhance(f, e, controls, allowUhdGl);
+    }
+
+    boolean allowsProbe(Format f) {
+        return f != null && (allowUhdSdrEnhance || !isUhdInput(f.width, f.height));
+    }
+
+    boolean accepts(Format f) {
+        if (f == null) return false;
+        return allowsFormat(f, evidence.get(f), controls, allowUhdSdrEnhance);
     }
 
     String skipReason(Format f, HdrEvidence e) {
-        if (!allowUhdSdrEnhance && f != null && controls != null && controls.sdrEnhanceActive()
-                && isEnhanceableSdr(f, e) && isUhdInput(f.width, f.height)) {
+        if (!allowUhdSdrEnhance && f != null && isUhdInput(f.width, f.height)) {
+            if (e != null && e.convert) return "4K HDR/DV preserved on native 4K video layer";
             return "4K SDR preserved on native 4K video layer";
         }
         return e != null ? e.reason : "unknown";
