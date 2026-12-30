@@ -1062,4 +1062,17 @@
         return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
     TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, rating: rating, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, rtBadge: rtBadge, knownImdb: knownImdb, knownRt: knownRt, combinedScore: combinedScore, known: known, enabled: function () { return !!KEY; } };
+    // Cinemeta search commonly omits language. Resolve by IMDb ID, never by
+    // the shared title of two different shows. A missing mapping is harmless.
+    TV.meta.searchImdb = function (type, imdb) {
+        if (!KEY || !/^tt\d+$/.test(imdb)) return Promise.resolve(null);
+        var kind = type === "series" ? "tv" : "movie";
+        return tmdbReq(API + "/find/" + imdb + "?external_source=imdb_id", KEY, 4000).then(function (j) {
+            var rows = j && j[kind + "_results"], r = rows && rows[0];
+            if (!r || !r.id) return null;
+            if (r.adult) return { adult: true };
+            rememberId(kind, r.id, imdb);
+            return { id: r.id, lang: r.original_language || "" };
+        }, function () { return null; });
+    };
 })(window);

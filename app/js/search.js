@@ -237,6 +237,25 @@
         drawField();
         runSoon();
     }
+    function language(it) {
+        var lang = it.wLang || it.tLang || it.original_language || (it._ref && it._ref.l);
+        if (!lang && TV.meta.known) {
+            var m = TV.meta.known(it);
+            if (m && !(m.imdbId && it.imdb && m.imdbId !== it.imdb) &&
+                    !(m.tmdbId && it.tmdb && String(m.tmdbId) !== String(it.tmdb))) lang = m.olang;
+        }
+        return lang || "";
+    }
+    function labelCard(card, it, lang) {
+        if (!card || !card._artSub || !lang) return;
+        var name = TV.homeConfig && TV.homeConfig.langName ? TV.homeConfig.langName(lang) : lang;
+        card._artSub.textContent = (it.year ? it.year + " · " : "") + name;
+    }
+    function searchPoster(it) {
+        var card = TV.card.poster(it);
+        labelCard(card, it, language(it));
+        return card;
+    }
     var runSoon = TV.debounce(run, 280), asked = 0, ranFor = null;
     function run() {
         ranFor = query;
@@ -258,7 +277,7 @@
             var s = was[what];
             if (s && s.setItems) { delete was[what]; s.setItems(items.slice()); s.index = Math.min(s.index, items.length - 1); }
             else s = new TV.Strip({ title: title, items: items.slice(), kind: kind, height: kind === "channel" ? 290 : 440,
-                make: function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.poster(it); } });
+                make: function (it) { return kind === "channel" ? TV.card.channel(it) : searchPoster(it); } });
             s.kindOf = kind; s.what = what;
             strips.push(s);
             return s;
@@ -275,23 +294,35 @@
         TV.epg.ensure(r.live.slice(0, 12));
         remote(my);
     }
-    /* With a Stremio account: the titles TMDB finds in your language that your playlists miss and your addons play
-       join the Movies and Series rows (one row each, not a row of their own), as the addons are asked */
+    // Combine playable results in the existing Movies and Series strips. Kids
+    // profiles use only TMDB's filtered search, never the public catalog.
     var lastRemote = null;
-    function remoteOn() { return !!(TV.stremio && TV.stremio.account() && TV.meta.enabled()); }
+    function allowCinemeta() {
+        return TV.stremio.search && TV.stremio.wantHasImdb && !(TV.profiles && TV.profiles.isKids());
+    }
+    function remoteOn() { return !!(TV.stremio && TV.stremio.account() && (TV.meta.enabled() || allowCinemeta())); }
+    function current(lr) { return lr === lastRemote && lr.my === asked && lr.q === query; }
     function noResults(wait) {
         resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(wait || T("No results for “{q}”", { q: query })) + "</div></div>";
     }
     function remote(my) {
         lastRemote = null;
         if (!remoteOn()) return;
-        var q = query;
-        var done = function () { if (my === asked && !strips.length) noResults(""); };
-        TV.meta.searchTitles(q).then(function (list) {
-            if (my !== asked) return;
-            if (!list.length) { done(); return; }
-            setTimeout(done, 8000);
-            lastRemote = { my: my, list: list };
+        var cine = allowCinemeta(), tmdb = TV.meta.enabled();
+        var lr = lastRemote = { my: my, q: query, list: [] };
+        var done = function () { if (current(lr) && !strips.length) noResults(""); };
+        var pending = (cine ? 1 : 0) + (tmdb ? 1 : 0);
+        function empty() { if (!--pending) done(); }
+        setTimeout(done, 8000);
+        // Wait for typing to pause before starting the extra catalog requests.
+        if (cine) setTimeout(function () {
+            if (current(lr) && allowCinemeta()) searchCinemeta(lr, empty);
+        }, 350);
+        if (!tmdb) return;
+        TV.meta.searchTitles(query).then(function (list) {
+            if (!current(lr)) return;
+            if (!list.length) { empty(); return; }
+            lr.list = list;
             // these first in the addons' queue: they are on the screen
             var soon = TV.debounce(mergeRemote, 250);
             list.forEach(function (x) {
@@ -300,35 +331,104 @@
                 TV.stremio.wantHas(tp, x.id, function (v) { if (v) soon(); }, true);
             });
             mergeRemote();
-        }, done);
+        }, empty);
+    }
+    function titleKey(text) {
+        return String(text || "").toLowerCase().replace(/[\s.\-_:’'–—]+/g, "");
+    }
+    function imdbOf(x) {
+        var id = x.imdb || x.imdbId || x.seriesId || x.sid;
+        if (/^tt\d+$/.test(id)) return id;
+        return x.tmdb && TV.stremio.cachedImdb ? TV.stremio.cachedImdb(x.kind, x.tmdb) : "";
+    }
+    function sameResult(a, b) {
+        if (a.id === b.id) return true;
+        var ai = imdbOf(a), bi = imdbOf(b);
+        if (ai && bi) return ai === bi;
+        if (a.tmdb && b.tmdb) return String(a.tmdb) === String(b.tmdb);
+        if (!a.year || String(a.year) !== String(b.year)) return false;
+        var key = titleKey(a.title || a.name);
+        if (!key || key !== titleKey(b.title || b.name)) return false;
+        var la = language(a), lb = language(b);
+        return !la || !lb || la === lb;
+    }
+    function searchCinemeta(lr, empty) {
+        var key = titleKey(lr.q);
+        if (!key) { empty(); return; }
+        TV.stremio.search(lr.q, null, true).then(function (rows) {
+            if (!current(lr) || !allowCinemeta()) return;
+            var matches = 0;
+            ["movies", "series"].forEach(function (kind) {
+                // Limit the second source to exact title matches. A common
+                // prefix should not launch forty additional stream checks.
+                rows[kind].filter(function (it) {
+                    var title = titleKey(it.name);
+                    return (title === key || (it.year && title + it.year === key)) && !D.isHidden(it);
+                }).slice(0, 4).forEach(function (it) {
+                    matches++;
+                    TV.meta.searchImdb(it.kind, it.imdb).then(function (ref) {
+                        if (!current(lr) || !allowCinemeta() || (ref && ref.adult)) return;
+                        if (ref) {
+                            it.tmdb = String(ref.id);
+                            it.wLang = ref.lang || it.wLang;
+                        }
+                        TV.stremio.rememberTitle(it.imdb, it.name, it.year, "", it.wLang);
+                        function found(yes) {
+                            if (!yes || !current(lr) || !allowCinemeta() || D.isHidden(it)) return;
+                            appendResults(kind, [D.addVirtual(it)]);
+                        }
+                        if (ref && TV.stremio.knownHas(it.kind, it.tmdb)) found(true);
+                        else TV.stremio.wantHasImdb(it.kind, it.imdb, found);
+                    });
+                });
+            });
+            if (!matches) empty();
+        }, empty);
     }
     function mergeRemote() {
         var lr = lastRemote;
-        if (!lr || lr.my !== asked) return;
+        if (!lr || !current(lr)) return;
         ["movies", "series"].forEach(function (kind) {
             var list = lr.list.filter(function (x) { return x.kind === kind; });
             if (!list.length) return;
             D.findTitles(kind, list).then(function (found) {
-                if (lr.my !== asked || !found.length) return;
-                var s = strips.filter(function (x) { return x.what === kind; })[0], have = {};
-                (s ? s.items : []).forEach(function (x) { have[x.id] = 1; have["k" + D.versionKey(x)] = 1; });
-                var fresh = found.filter(function (x) { return !have[x.id] && !have["k" + D.versionKey(x)]; });
-                if (!fresh.length) return;
-                if (s) { fresh.forEach(function (x) { s.items.push(x); }); s.lazy(); return; }
-                // the row is new: in its place (channels, movies, series)
-                var cur = typeof zone === "number" ? strips[zone] : null;
-                if (!strips.length) resIn.innerHTML = "";
-                var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: function (it) { return TV.card.poster(it); } });
-                ns.kindOf = "poster"; ns.what = kind;
-                var order = { live: 0, movies: 1, series: 2 };
-                strips.push(ns);
-                strips.sort(function (x, y) { return order[x.what] - order[y.what]; });
-                var at = strips.indexOf(ns);
-                if (at + 1 < strips.length) resIn.insertBefore(ns.root, strips[at + 1].root); else resIn.appendChild(ns.root);
-                if (cur) zone = strips.indexOf(cur);
-                paint();
+                if (current(lr)) appendResults(kind, found);
             });
         });
+    }
+    function appendResults(kind, found) {
+        var s = strips.filter(function (x) { return x.what === kind; })[0];
+        var items = s ? s.items : [], fresh = [];
+        found.forEach(function (it) {
+            if (D.isHidden(it)) return;
+            for (var i = 0; i < items.length; i++) {
+                if (!sameResult(items[i], it)) continue;
+                labelCard(s.cards[i], items[i], language(items[i]) || language(it));
+                return;
+            }
+            if (!fresh.some(function (x) { return sameResult(x, it); })) fresh.push(it);
+        });
+        if (!fresh.length) return;
+        if (s) {
+            // lazy() paints existing cards only. Mount the new visible
+            // results without resetting the selection or a moving strip.
+            s.items.push.apply(s.items, fresh);
+            s.grow(s.index + 9);
+            s.lazy();
+            return;
+        }
+        // the row is new: in its place (channels, movies, series)
+        var cur = typeof zone === "number" ? strips[zone] : null;
+        if (!strips.length) resIn.innerHTML = "";
+        var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: searchPoster });
+        ns.kindOf = "poster"; ns.what = kind;
+        var order = { live: 0, movies: 1, series: 2 };
+        strips.push(ns);
+        strips.sort(function (x, y) { return order[x.what] - order[y.what]; });
+        var at = strips.indexOf(ns);
+        if (at + 1 < strips.length) resIn.insertBefore(ns.root, strips[at + 1].root); else resIn.appendChild(ns.root);
+        if (cur) zone = strips.indexOf(cur);
+        paint();
     }
     // your addons were found to play more titles: they join the rows of the search on the screen
     D.onChange(function (w) { if (w === "virtual" && visible && lastRemote) mergeRemote(); });

@@ -1407,13 +1407,12 @@
     /* ---------- searching in your addons ----------
        Any title, not only the ones of the catalogs APL TV loaded: the addons' catalogs that search (Cinemeta's
        Popular does). Movies and series, 20 of each at most, the ones APL TV has already left out. */
-    function search(q, known) {
+    function search(q, known, cinemetaOnly) {
         q = String(q || "").trim();
-        var srcs = TV.data.sources().filter(function (s) { return s.type === "stremio" && s.authKey && s.addons; });
-        var src = srcs[0] || (hasNativeDebrid() ? account() : null);
+        var src = account();
         if (q.length < 2 || !src) return Promise.resolve({ movies: [], series: [] });
         var jobs = [];
-        (src.addons || []).forEach(function (a) {
+        (cinemetaOnly ? [] : src.addons || []).forEach(function (a) {
             (a.m.catalogs || []).forEach(function (c) { if (c.search && (c.type === "movie" || c.type === "series")) jobs.push({ a: a, c: c }); });
         });
         // a catalog of each type is enough (the first, often Cinemeta's; direct Cinemeta fallback for on-device Debrid without Stremio)
@@ -1423,9 +1422,18 @@
         }
         return Promise.all(pick.map(function (j) {
             return getJSON(j.a.url + "/catalog/" + j.c.type + "/" + pathId(j.c.id) + "/search=" + encodeURIComponent(q) + ".json", 12000).then(function (r) {
-                return ((r && r.metas) || []).slice(0, 20).map(function (m) {
-                    if (m && m.id && m.name) rememberTitle(m.id, m.name, yearOf(m));
-                    return itemOf(src, m, j.c.type === "series" ? "series" : "movie", src.id + ":search", 0);
+                return (r && Array.isArray(r.metas) ? r.metas : []).slice(0, 20).filter(function (m) {
+                    return m && m.id && m.name && (!cinemetaOnly || (/^tt\d+$/.test(m.id) && !m.adult &&
+                        (!m.type || m.type === j.c.type) && !TV.smart.isAdult(m.name)));
+                }).map(function (m) {
+                    var it = itemOf(src, m, j.c.type === "series" ? "series" : "movie", src.id + ":search", 0);
+                    if (cinemetaOnly) {
+                        it.imdb = m.id;
+                        it.title = it.name;
+                        it.virtual = true;
+                        it.wLang = m.original_language || "";
+                    } else rememberTitle(m.id, m.name, yearOf(m));
+                    return it;
                 }).filter(function (it) { return !known || !known[it.id]; });
             }, function () { return []; });
         })).then(function (r) {
@@ -2587,6 +2595,7 @@
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
+                   cachedImdb: function (type, id) { return imdbs[hk(type, id)] || ""; },
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, confirmedHas: confirmedHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, hasStremioAccount: hasStremioAccount, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
