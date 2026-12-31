@@ -1331,7 +1331,7 @@
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
         if (TV.WINDOWS) {
-            if (s.hdrGuard) row("Drop protection", s.hdrGuard);
+            if (s.hdrGuard || s.sdrGuard) row("Drop protection", s.hdrGuard || s.sdrGuard);
             if (s.trimLut) row("Picture adjustments", "Output LUT");
             if (s.videoSync) row("Video sync", s.videoSync);
             if (+s.voMs >= 0) row("GPU passes", (+s.voMs).toFixed(1) + " ms fresh" +
@@ -1344,6 +1344,12 @@
         if (s.audioAtmos && acLabel && !/atmos/i.test(acLabel)) acLabel += " Atmos";
         row(T("Sound"), [acLabel, chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
         if (s.audioOutput) row("Audio output", s.audioOutput);
+        if (TV.WINDOWS && s.audioSpatialFormat) {
+            if (s.audioEndpoint) row("Audio device", s.audioEndpoint);
+            row("Windows spatial sound", s.audioSpatialFormat);
+        }
+        if (TV.WINDOWS && s.audioDelivery)
+            row("Audio delivery", s.audioDelivery);
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");
         row(T("Buffer"), s.buffered !== undefined && s.buffered >= 0 ? T("{n} s ahead", { n: Math.round(s.buffered) }) : "");
         if (!TV.WINDOWS || s.decDropped === undefined) row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");

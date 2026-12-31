@@ -216,15 +216,21 @@ internal static class SelfTests
         // Native Windows COM endpoint + Spatial Audio probe (must never throw even in headless/sandbox sessions)
         var probe = WindowsAudioProbe.Probe();
         Assert(!string.IsNullOrWhiteSpace(probe.FriendlyName), "WindowsAudioProbe returns non-empty endpoint name");
-        Console.WriteLine($"AudioProbe: endpoint=\"{probe.FriendlyName}\" spatial={probe.SpatialActive} dynObj={probe.MaxDynamicObjects} mask=0x{probe.StaticChannelMask:X}");
+        Console.WriteLine($"AudioProbe: endpoint=\"{probe.FriendlyName}\" spatial={probe.SpatialActive} format={probe.SpatialFormat} dynObj={probe.MaxDynamicObjects} mask=0x{probe.StaticChannelMask:X}");
 
         // Audio output telemetry formatting (must report actual backend & never fabricate unverified channels/HRTF)
         var spatialOn = new WindowsAudioProbe.AudioEndpointInfo("id", "RIG 900 MAX", true, 116, 0x3FFF, true);
         var spatialOff = new WindowsAudioProbe.AudioEndpointInfo("id", "AKG N700NC", false, 0, 0x3, false);
         string s1 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOn);
-        Assert(s1.Contains("7.1 32-bit float 48 kHz") && s1.Contains("Windows Spatial Audio Active (116 obj)") && s1.Contains("RIG 900 MAX"), "Spatial active summary formatted");
+        Assert(s1.Contains("7.1 32-bit float 48 kHz") && !s1.Contains("obj"), "Endpoint capacity never reported as movie objects");
         string s2 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOff);
-        Assert(s2.Contains("Windows Spatial Audio Off") && s2.Contains("AKG N700NC"), "Spatial inactive summary formatted");
+        Assert(s2 == s1, "WASAPI channel output is independent of endpoint capability");
+        Assert(WindowsAudioProbe.FormatName("{1459ac38-3875-49bf-bb59-0fe80f4d395d}") == "Dolby Atmos for Headphones", "Detect Atmos headphones");
+        Assert(WindowsAudioProbe.FormatName("{4C81E564-C8EF-4AD9-9F2C-9EF995533790}") == "Dolby Atmos for Speakers", "Distinguish Atmos speakers");
+        Assert(WindowsAudioProbe.FormatName("") == "Off" && WindowsAudioProbe.FormatName(null) == "Unknown", "Distinguish disabled and unavailable formats");
+        Assert(MpvPlayer.AudioDelivery("float", true, 6, 6) == "PCM · No Atmos objects", "5.1 PCM keeps channels only");
+        Assert(MpvPlayer.AudioDelivery("float", true, 8, 6).Contains("downmix"), "Flag downmix");
+        Assert(MpvPlayer.AudioDelivery("spdif-truehd", true, 8, 2) == "Encoded bitstream", "Bitstream carriers are not downmixes");
         string s3 = MpvPlayer.FormatAudioOutputSummary("passthrough", "wasapi", "7.1", "spdif-truehd", 48000, spatialOff);
         Assert(s3.Contains("WASAPI Exclusive") && s3.Contains("Bitstream (TRUEHD)"), "TrueHD bitstream summary formatted");
         string s4 = MpvPlayer.FormatAudioOutputSummary("hrtf", "openal", "7.1", "s16", 48000, spatialOff);
@@ -335,6 +341,23 @@ internal static class SelfTests
             "Redraw timing independently measured");
 
         var guard = new WindowsDropGuard();
+        Assert(!guard.AdvanceSdr(0, false, false), "No SDR fallback with enhancement off");
+        Assert(guard.AdvanceSdr(3, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.Performance,
+            "Cinema Pro first switches to Performance");
+        Assert(guard.AdvanceSdr(1, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.ColorOnly,
+            "Keep color and skip neighborhood filters");
+        Assert(guard.AdvanceSdr(1, false, true) && guard.Sdr == WindowsDropGuard.SdrStage.Paused &&
+            !guard.AdvanceSdr(1, false, true), "Persistent SDR drops stop optional processing once");
+        Assert(!guard.Temporary709 && guard.Current == WindowsDropGuard.Stage.Original,
+            "SDR fallback never changes HDR state or gamut");
+        guard.RestoreSdr();
+        Assert(guard.Sdr == WindowsDropGuard.SdrStage.Original && guard.AdvanceSdr(1, true, false) &&
+            guard.Sdr == WindowsDropGuard.SdrStage.Paused, "Manual adjustment retries SDR and skips empty color stage");
+        guard.Reset();
+        Assert(guard.Sdr == WindowsDropGuard.SdrStage.Original, "New video clears SDR fallback");
+        string luma = WindowsSdrShader.BuildLuma(42, 69);
+        Assert(luma.Contains("//!HOOK LUMA") && luma.Contains("42.0 * 0.01") && luma.Contains("69.0 * 0.01"),
+            "Native luma shader honors detail and de-banding sliders");
         long ticks = 100;
         double position = 0;
         int drops = 0;
@@ -413,6 +436,13 @@ internal static class SelfTests
         Assert(trimLines[1] == "0.000000 0.000000 0.000000" &&
             trimLines[(trimLines.Length / 2)] == "0.500000 0.500000 0.500000" &&
             trimLines[^1] == "1.000000 1.000000 1.000000", "Neutral output LUT preserves encoded SDR without tone mapping twice");
+        string[] colors = File.ReadAllLines(cube.GetPath(outputTrim with { Contrast = 100, Vibrance = 100 }));
+        Assert(colors.Length == trimLines.Length && colors[1] == trimLines[1] && colors[^1] == trimLines[^1] &&
+            colors[1 + 8 * (1 + 33 + 33*33)] != trimLines[1 + 8 * (1 + 33 + 33*33)], "SDR color LUT retains black and white and adjusts contrast");
+        var tint = WindowsHdrLut.SdrColor(new(.15f,.28f,.40f), 0, 100);
+        Assert(tint.X < MathF.Pow(.15f, 1/2.2f) && tint.Z > MathF.Pow(.40f, 1/2.2f), "SDR vibrance separates muted colors");
+        var gray = WindowsHdrLut.SdrColor(new(.25f), 100, 100);
+        Assert(gray.X == gray.Y && gray.Y == gray.Z, "SDR gray stays neutral");
         Assert(WindowsHdrLut.ApplyTrim(new(.05f), outputTrim with { Shadows = 2 }).X >
             WindowsHdrLut.ApplyTrim(new(.05f), outputTrim).X, "Output LUT honors the shadow control");
         float previous = -1;

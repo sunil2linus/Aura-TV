@@ -534,12 +534,12 @@
             });
             var guardChoices = [["auto", "Automatic"], ["wide", "Keep wide gamut"], ["off", T("Off")]];
             playbackRows.push({
-                label: "HDR frame drop protection",
+                label: "Video frame drop protection",
                 value: guardMode === "wide" ? "Keep wide gamut" : guardMode === "off" ? T("Off") : "Automatic",
                 acc: "chevron",
-                desc: "On lower-power integrated GPUs, repeated drops can trigger faster color processing or temporarily pause shadow, midtone and gamma adjustments. Automatic also allows temporary Rec.709 for signaled wide gamut. Manual BT.2020 stays locked. Resolution and saved settings stay unchanged.",
+                desc: "On lower-power integrated GPUs, repeated drops can reduce or pause SDR enhancement for this video. HDR can use faster color processing or pause picture adjustments. Automatic also allows temporary Rec.709 for signaled HDR conversion. Manual BT.2020 stays locked. Resolution and saved settings stay unchanged.",
                 run: function () {
-                    choose("HDR frame drop protection", "winHdrGuard", guardChoices, function () {
+                    choose("Video frame drop protection", "winHdrGuard", guardChoices, function () {
                         try { global.APLAndroid.property("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     }, guardMode);
                 }
@@ -726,23 +726,26 @@
                 if (Array.isArray(parsedDevs) && parsedDevs.length) aDevs = parsedDevs;
             } catch (e) {}
             var modeLabels = {
-                spatial: "Dolby Atmos for Headphones / Spatial 7.1",
+                spatial: "Windows Spatial Sound (up to 7.1 PCM)",
                 passthrough: "HDMI Bitstream (TrueHD Atmos / DTS:X)",
                 hrtf: "Headphones 3D Binaural (Built-in HRTF)",
                 stereo: "Hi-Fi Stereo (2.0 Direct)"
             };
             var epName = aStatus.endpointName || "Windows Default";
-            var spatialHint = aStatus.spatialActive
-                ? ("Windows Spatial Audio is ACTIVE on " + epName + ".")
-                : ("Tip: Enable 'Dolby Atmos for Headphones' in Windows Sound Settings for " + epName + " to unlock spatial headphone rendering.");
+            var spatialHint = "Check Spatial sound in Windows for " + epName + ".";
+            if (aStatus.spatialFormat && aStatus.spatialFormat !== "Unknown") {
+                spatialHint = aStatus.spatialFormat === "Off"
+                    ? "Spatial sound is off for " + epName + ". Enable Dolby Atmos for Headphones in Windows to use it."
+                    : "Windows has selected " + aStatus.spatialFormat + " for " + epName + ".";
+            }
             audioRows.push({
                 label: "Windows Audio Output",
                 acc: "chevron",
                 value: modeLabels[winMode] || modeLabels.spatial,
-                desc: "Spatial 7.1 sends 32-bit float 7.1 PCM (DRC off, SoX 28-bit resampling) into Windows Dolby Atmos for Headphones / DTS:X. HDMI Bitstream sends untouched lossless TrueHD Atmos & DTS:X to an AVR, Sonos, or JVC processor. Built-in HRTF renders 7.1 binaurally on any headphones without Dolby Access. " + spatialHint,
+                desc: "Windows Spatial Sound receives up to 7.1 PCM channels without the original Atmos objects. HDMI Bitstream passes supported encoded tracks to a compatible receiver. Built-in HRTF creates headphone surround independently. " + spatialHint,
                 run: function () {
                     choose("Windows Audio Output", "winAudioMode", [
-                        ["spatial", "Dolby Atmos for Headphones / Spatial 7.1 (Recommended)"],
+                        ["spatial", "Windows Spatial Sound · Up to 7.1 PCM (Recommended)"],
                         ["passthrough", "HDMI Bitstream (TrueHD Atmos / DTS:X)"],
                         ["hrtf", "Headphones 3D Binaural (Built-in HRTF)"],
                         ["stereo", "Hi-Fi Stereo (2.0 Direct)"]
@@ -760,7 +763,7 @@
                 acc: "chevron",
                 value: curDevLabel,
                 desc: winMode === "hrtf"
-                    ? "Built-in HRTF (OpenAL Soft) always uses your Windows Default playback device. Switch to Spatial 7.1 or HDMI Bitstream to target a specific endpoint here."
+                    ? "Built-in HRTF (OpenAL Soft) always uses your Windows Default playback device. Switch to Windows Spatial Sound or HDMI Bitstream to target a specific endpoint here."
                     : "Choose which Windows audio endpoint Aura TV outputs to (wireless headset dongle, Bluetooth headphones, or HDMI). Applies immediately.",
                 run: function () {
                     choose("Audio Output Device", "winAudioDevice", aDevs.map(function (d) {

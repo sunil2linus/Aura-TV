@@ -5,6 +5,28 @@ namespace AuraTV;
 internal sealed class WindowsDropGuard
 {
     internal enum Stage { Original, WideLut, Rec709, Efficient, Neutral }
+    internal enum SdrStage { Original, Performance, ColorOnly, Paused }
+    internal SdrStage Sdr { get; private set; }
+
+    public void RestoreSdr()
+    {
+        Sdr = SdrStage.Original;
+        RestartSampling();
+    }
+
+    public bool AdvanceSdr(int tier, bool spatialFilters, bool color)
+    {
+        if (Sdr == SdrStage.Paused || (!spatialFilters && !color)) return false;
+        if (Sdr == SdrStage.Original && tier > WindowsSdrShader.TierPerformance)
+            Sdr = SdrStage.Performance;
+        else if (Sdr != SdrStage.ColorOnly && spatialFilters && color)
+            Sdr = SdrStage.ColorOnly;
+        else
+            Sdr = SdrStage.Paused;
+        RestartSampling();
+        return true;
+    }
+
     private long _lastTicks, _start, _drops;
     private double _lastPosition;
     private int _badWindows, _slowWindows;
@@ -17,7 +39,7 @@ internal sealed class WindowsDropGuard
     {
         Current = Stage.Original;
         Temporary709 = false;
-        RestartSampling();
+        RestoreSdr();
     }
 
     public void RestartSampling()

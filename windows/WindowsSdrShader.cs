@@ -16,6 +16,47 @@ internal static class WindowsSdrShader
     public const int TierHigh = 2;
     public const int TierCinemaPro = 3;
 
+    // Operate on the native Y plane before the RGB conversion. Keep chroma
+    // untouched and avoid intermediate full-size RGBA textures at UHD.
+    internal static string BuildLuma(int detail, int deband) => FormattableString.Invariant($$"""
+        //!HOOK LUMA
+        //!BIND HOOKED
+        //!COMPONENTS 1
+        //!DESC Aura SDR luma
+        vec4 hook() {
+            float d = {{detail}}.0 * 0.01;
+            float b = {{deband}}.0 * 0.01;
+            float y = HOOKED_texOff(0).r;
+            float correction = 0.0;
+            float mask = 0.0;
+            if (b > 0.0) {
+                // Share a sampling direction within each small block. Reject
+                // pairs straddling an edge even when their average matches y.
+                vec2 tile = floor(gl_FragCoord.xy * 0.25);
+                float n = fract(dot(tile, vec2(0.75487766, 0.56984029)));
+                vec2 stepUV = (n < 0.5 ? vec2(3.5, 0.0) : vec2(0.0, 3.5)) * HOOKED_pt;
+                float a = HOOKED_tex(HOOKED_pos + stepUV).r - y;
+                float c = HOOKED_tex(HOOKED_pos - stepUV).r - y;
+                float threshold = mix(0.010, 0.032, b);
+                mask = b * 0.85 * (1.0 - smoothstep(0.4 * threshold, threshold, max(abs(a), abs(c))));
+                correction = 0.5 * (a + c) * mask;
+            }
+            if (d > 0.0) {
+                vec2 h = HOOKED_pt * 0.5;
+                float a = HOOKED_tex(HOOKED_pos + h).r;
+                float c = HOOKED_tex(HOOKED_pos - h).r;
+                float hp = y - 0.5 * (a + c);
+                float core = smoothstep(0.008, 0.030, abs(hp));
+                float strength = d * (0.70 + 0.30 * d);
+                float sharp = hp * strength * 1.95 * core * (1.0 - min(abs(hp) * 4.5, 0.8));
+                float lo = min(y, min(a,c)), hi = max(y, max(a,c));
+                float margin = 0.022 * strength * (1.0 - smoothstep(0.16, 0.42, hi - lo));
+                correction += clamp(sharp, lo - y - margin, hi - y + margin) * (1.0 - 0.85 * mask);
+            }
+            return vec4(clamp(y + correction, 0.0, 1.0), 0.0, 0.0, 1.0);
+        }
+        """);
+
     public static int ResolveTier(string? quality, bool lowPowerGpu = false)
     {
         string q = (quality ?? "").Trim().ToLowerInvariant();
@@ -24,7 +65,7 @@ internal static class WindowsSdrShader
             "perf" or "performance" or "1" => TierPerformance,
             "high" or "2" => TierHigh,
             "pro" or "cinemapro" or "3" => TierCinemaPro,
-            // Auto selects Performance on low-CU integrated GPUs (e.g. 2-CU Radeon 610M) for drop-free 4K,
+            // Auto selects Performance on low-CU integrated GPUs (e.g. 2-CU Radeon 610M) for 4K playback,
             // and Cinema Pro (Tier 3) on discrete or high-CU GPUs.
             _ => lowPowerGpu ? TierPerformance : TierCinemaPro
         };

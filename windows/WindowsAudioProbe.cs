@@ -36,7 +36,86 @@ internal static class WindowsAudioProbe
         bool SpatialActive,
         uint MaxDynamicObjects,
         uint StaticChannelMask,
-        bool HasHeightChannels);
+        bool HasHeightChannels, string SpatialFormat = "Unknown");
+
+    // Windows.Media.Audio.SpatialAudioDeviceConfiguration (Windows 10 1809+).
+    // Both WinRT interfaces start with IInspectable after IUnknown. Use HSTRING
+    // handles explicitly so older Windows installs need no WinRT projection.
+    [ComImport, Guid("3EC37F7B-936D-4E04-9728-2827D9F758C4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISpatialAudioDeviceConfigurationStatics
+    {
+        [PreserveSig] int GetIids(out uint count, out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+        [PreserveSig] int GetForDeviceId(IntPtr id, out ISpatialAudioDeviceConfiguration config);
+    }
+
+    [ComImport, Guid("EE830034-61CF-5749-9DA4-10F0FE028199"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISpatialAudioDeviceConfiguration
+    {
+        [PreserveSig] int GetIids(out uint count, out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+        [PreserveSig] int GetDeviceId(out IntPtr id);
+        [PreserveSig] int GetIsSpatialAudioSupported(out byte supported);
+        [PreserveSig] int IsSpatialAudioFormatSupported(IntPtr format, out byte supported);
+        [PreserveSig] int GetActiveSpatialAudioFormat(out IntPtr format);
+    }
+
+    [DllImport("combase.dll")] private static extern int RoInitialize(uint type);
+    [DllImport("combase.dll")] private static extern void RoUninitialize();
+    [DllImport("combase.dll")] private static extern int RoGetActivationFactory(IntPtr name, ref Guid iid, out ISpatialAudioDeviceConfigurationStatics factory);
+    [DllImport("combase.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int WindowsCreateString(string value, int length, out IntPtr handle);
+    [DllImport("combase.dll")] private static extern int WindowsDeleteString(IntPtr value);
+    [DllImport("combase.dll")] private static extern IntPtr WindowsGetStringRawBuffer(IntPtr value, out int length);
+
+    // IDs published by Windows.Media.Audio.SpatialAudioFormatSubtype.
+    internal static string FormatName(string? id) => id?.Trim('{', '}').ToUpperInvariant() switch
+    {
+        "" or "00000000-0000-0000-0000-000000000000" => "Off",
+        "1459AC38-3875-49BF-BB59-0FE80F4D395D" => "Dolby Atmos for Headphones",
+        "4C81E564-C8EF-4AD9-9F2C-9EF995533790" => "Dolby Atmos for Speakers",
+        "A289735D-FA3E-4E35-9D7D-B6F896ACB2E7" => "Dolby Atmos for Home Theater",
+        "B53D940C-B846-4831-9F76-D102B9B725A0" => "Windows Sonic",
+        "4444ACB0-8DC0-4C2C-A0D8-2C76DB470F86" => "DTS Headphone:X",
+        "ADAFD3C6-AC4C-404A-836A-9615E9060564" => "DTS:X Ultra",
+        "10201B4A-3322-4967-BF40-2CAA9BAFCA44" => "DTS:X for Home Theater",
+        _ => "Unknown"
+    };
+
+    private static string ReadSpatialFormat(string? endpoint)
+    {
+        if (string.IsNullOrEmpty(endpoint) || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return "Unknown";
+        const string type = "Windows.Media.Audio.SpatialAudioDeviceConfiguration";
+        string id = @"\\?\SWD#MMDEVAPI#" + endpoint + "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+        ISpatialAudioDeviceConfigurationStatics? factory = null;
+        ISpatialAudioDeviceConfiguration? config = null;
+        IntPtr name = default, device = default, format = default;
+        bool initialized = false;
+        try
+        {
+            initialized = RoInitialize(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA ? 0u : 1u) >= 0;
+            Guid iid = typeof(ISpatialAudioDeviceConfigurationStatics).GUID;
+            if (!initialized || WindowsCreateString(type, type.Length, out name) < 0 ||
+                WindowsCreateString(id, id.Length, out device) < 0 ||
+                RoGetActivationFactory(name, ref iid, out factory) < 0 || factory == null ||
+                factory.GetForDeviceId(device, out config) < 0 || config == null ||
+                config.GetActiveSpatialAudioFormat(out format) < 0) return "Unknown";
+            if (format == IntPtr.Zero) return "Off";
+            return FormatName(Marshal.PtrToStringUni(WindowsGetStringRawBuffer(format, out int length), length));
+        }
+        catch (Exception) { return "Unknown"; }
+        finally
+        {
+            if (format != IntPtr.Zero) WindowsDeleteString(format);
+            if (device != IntPtr.Zero) WindowsDeleteString(device);
+            if (name != IntPtr.Zero) WindowsDeleteString(name);
+            if (config != null) Marshal.ReleaseComObject(config);
+            if (factory != null) Marshal.ReleaseComObject(factory);
+            if (initialized) RoUninitialize();
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PropertyKey
@@ -159,7 +238,7 @@ internal static class WindowsAudioProbe
             try { device.GetId(out devId); } catch { }
             string friendly = ReadFriendlyName(device);
 
-            bool spatialActive = false;
+            string format = ReadSpatialFormat(devId);
             uint maxDynamic = 0;
             uint staticMask = 0;
             object? spatialObj = null;
@@ -173,7 +252,6 @@ internal static class WindowsAudioProbe
                         maxDynamic = dyn;
                     if (spatial.GetNativeStaticObjectTypeMask(out uint mask) >= 0)
                         staticMask = mask;
-                    spatialActive = maxDynamic > 0 || (staticMask & TopChannelsMask) != 0;
                 }
             }
             catch { }
@@ -186,10 +264,10 @@ internal static class WindowsAudioProbe
             return new AudioEndpointInfo(
                 devId ?? "",
                 friendly,
-                spatialActive,
+                format is not ("Unknown" or "Off"),
                 maxDynamic,
                 staticMask,
-                (staticMask & TopChannelsMask) != 0);
+                (staticMask & TopChannelsMask) != 0, format);
         }
         catch
         {
@@ -204,7 +282,7 @@ internal static class WindowsAudioProbe
         }
     }
 
-    private static AudioEndpointInfo Empty() => new("", "Windows Default", false, 0, 0, false);
+    private static AudioEndpointInfo Empty() => new("", "Device unavailable", false, 0, 0, false);
 
     private static IMMDevice? ResolveDevice(IMMDeviceEnumerator enumerator, string? mpvDeviceSpec)
     {
@@ -246,6 +324,7 @@ internal static class WindowsAudioProbe
                         try { Marshal.ReleaseComObject(col); } catch { }
                 }
             }
+            return null; // A disconnected selection must never inherit another device’s format.
         }
 
         if (enumerator.GetDefaultAudioEndpoint(ERender, EMultimedia, out IMMDevice def) >= 0)

@@ -285,7 +285,11 @@ internal sealed partial class MpvPlayer : IDisposable
                     _pendingTone = value;
                     _sessionHasTone = true;
                 }
-                if (_prepared && !_isLive) ApplyToneString(_pendingTone);
+                if (_prepared && !_isLive)
+                {
+                    if (!_isHdrSource) _guard.RestoreSdr();
+                    ApplyToneString(_pendingTone);
+                }
             }
             else if (key.Equals("AURA_SDR_GAMUT", StringComparison.OrdinalIgnoreCase))
             {
@@ -525,7 +529,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 MpvNative.mpv_set_property_string(_mpv, "audio-channels", "stereo");
                 MpvNative.mpv_set_property_string(_mpv, "audio-device", dev);
             }
-            else // "spatial" — WASAPI shared 7.1 float into Windows Spatial Sound (Dolby Atmos for Headphones / DTS:X / Sonic)
+            else // "spatial" — WASAPI shared channel PCM for Windows Spatial Sound (Dolby Atmos for Headphones / DTS:X / Sonic)
             {
                 MpvNative.mpv_set_property_string(_mpv, "ao", "wasapi");
                 MpvNative.mpv_set_property_string(_mpv, "audio-exclusive", "no");
@@ -596,6 +600,7 @@ internal sealed partial class MpvPlayer : IDisposable
             device = dev,
             endpointName = probe.FriendlyName,
             spatialActive = probe.SpatialActive,
+            spatialFormat = probe.SpatialFormat,
             maxDynamicObjects = probe.MaxDynamicObjects,
             hasHeightChannels = probe.HasHeightChannels,
             currentAo,
@@ -931,7 +936,8 @@ internal sealed partial class MpvPlayer : IDisposable
                 _pendingTone = values;
                 _sessionHasTone = true;
             }
-            _guard.ResumeTrims();
+            if (_isHdrSource) _guard.ResumeTrims();
+            else _guard.RestoreSdr();
             ApplyToneString(values);
             return true;
         }
@@ -981,6 +987,7 @@ internal sealed partial class MpvPlayer : IDisposable
             string[] v = values.Split(',');
             if (_isHdrSource)
             {
+                if (_sdrLut) ClearLut();
                 _activeSdrEnhance = false;
                 _activeSdrTier = 0;
 
@@ -1030,13 +1037,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 string qual = v.Length >= 11 ? v[10] : "auto";
                 int tier = WindowsSdrShader.ResolveTier(qual, _gpuInfo.IsLowPowerIntegrated);
 
-                bool active = detail > 0 || contrast > 0 || vibrance > 0 || deband > 0;
-                _activeSdrEnhance = active;
-                _activeSdrTier = active ? tier : 0;
-                string? sdrGlsl = active
-                    ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier)
-                    : null;
-                ApplyUserShader("aura-sdr-enhance", sdrGlsl);
+                ApplySdr(detail, contrast, vibrance, deband, tier);
             }
         }
         catch { }
@@ -1135,14 +1136,28 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["gpuPasses"] = FormatGpuPasses(passes),
                 ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
-                ["audioSpatial"] = probe.SpatialActive
+                ["audioSpatial"] = probe.SpatialActive,
+                ["audioEndpoint"] = probe.FriendlyName,
+                ["audioSpatialFormat"] = mode == "spatial" && currentAo == "wasapi" &&
+                    !outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? probe.SpatialFormat : "",
+                ["audioDelivery"] = AudioDelivery(outFmt, trackAtmos, ch, (int)MpvNative.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);
             if (surface.Length > 0) o["videoSurface"] = surface;
             if (voMs >= 0) o["voMs"] = voMs;
             if (redrawMs >= 0) o["redrawMs"] = redrawMs;
             if (!string.IsNullOrEmpty(hdr)) o["hdr"] = hdr;
-            else if (!_isLive) o["sdrQuality"] = _activeSdrEnhance ? $"libplacebo GPU · {WindowsSdrShader.TierLabel(_activeSdrTier)}" : "Off";
+            else if (!_isLive)
+            {
+                o["sdrQuality"] = SdrStatus;
+                o["sdrGuard"] = _guard.Sdr switch
+                {
+                    WindowsDropGuard.SdrStage.Performance => "Performance for this video",
+                    WindowsDropGuard.SdrStage.ColorOnly => "Detail and de-banding paused",
+                    WindowsDropGuard.SdrStage.Paused => "SDR enhancement paused",
+                    _ => ""
+                };
+            }
             if (trackAtmos) o["audioAtmos"] = true;
             if (!string.IsNullOrEmpty(primaries)) o["sdrDetection"] = $"{primaries} / {(string.IsNullOrEmpty(gamma) ? "sdr" : gamma)}";
             return JsonSerializer.Serialize(o);
@@ -1284,12 +1299,16 @@ internal sealed partial class MpvPlayer : IDisposable
         if (mode == "passthrough" || mode == "stereo")
             return $"{backend} · {chain} · {ep}";
 
-        string spatialTag = probe.SpatialActive
-            ? (probe.MaxDynamicObjects > 0
-                ? $"Windows Spatial Audio Active ({probe.MaxDynamicObjects} obj)"
-                : "Windows Spatial Audio Active")
-            : "Windows Spatial Audio Off";
-        return $"{backend} · {chain} · {spatialTag} · {ep}";
+        return $"{backend} · {chain}";
+    }
+
+    internal static string AudioDelivery(string format, bool atmos, int decoded, int output)
+    {
+        if (string.IsNullOrEmpty(format)) return "";
+        if (format.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase)) return "Encoded bitstream";
+        string pcm = decoded > 0 && output > 0 && output < decoded
+            ? $"PCM downmix · {decoded} → {output} channels" : "PCM";
+        return atmos ? pcm + " · No Atmos objects" : pcm;
     }
 
     private void EventLoop()
@@ -1441,6 +1460,17 @@ internal sealed partial class MpvPlayer : IDisposable
                                 _isHdrSource = nextHdr;
                                 RestoreRequestedPicture();
                                 _log?.Invoke("MPV", $"source {(_isHdrSource ? _hdrKind : "SDR")} gamma={g} matrix={m} gamut={EffectiveGamut}");
+                            }
+                        }
+                        // FILE_LOADED may precede the first decoded frame. Retry
+                        // the plane selection without resetting drop protection.
+                        else if (!nextHdr && _activeSdrEnhance && _gpuInfo.IsLowPowerIntegrated)
+                        {
+                            lock (_lock)
+                            {
+                                if (sess != _session || !_prepared) break;
+                                if (_fastSdrEligible != CanUseFastSdr(m))
+                                    ApplyToneString(_pendingTone);
                             }
                         }
                     }

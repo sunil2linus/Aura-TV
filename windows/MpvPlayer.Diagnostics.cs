@@ -62,6 +62,6 @@ internal sealed partial class MpvPlayer
         double hz = MpvNative.GetDouble(_mpv, "display-fps");
         long profile = MpvNative.GetInt64(_mpv, "current-tracks/video/dolby-vision-profile");
         _log?.Invoke("MPV", $"render {w}x{h} surface={ReadSurface(w, h)} hz={hz:0.##} hdr={_hdrKind} dvProfile={profile} " +
-            $"stage={_guard.Current} gamut={EffectiveGamut} voDrop={drops} trimLut={_trimLutActive} passes={string.Join(" | ", FormatGpuPasses(passes))}");
+            $"stage={_guard.Current} gamut={EffectiveGamut} voDrop={drops} trimLut={_trimLutActive} sdr={SdrStatus} sdrGuard={_guard.Sdr} passes={string.Join(" | ", FormatGpuPasses(passes))}");
     }
 }
