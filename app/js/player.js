@@ -354,19 +354,18 @@
         // A new decoder has no confirmed playback position, even on a same-URL switch.
         if (!opts.live) emit("onPositionPending", opts.start || 0);
         openAt = Date.now();
-        var wantSdr = TV.WINDOWS
-            ? !opts.live && !opts.forceExo
-            : !!(TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
-                && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+        var wantExoSdr = !!(!TV.WINDOWS && TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
+            && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+        var wantSdr = wantExoSdr || !!(TV.WINDOWS && !opts.live);
         cur.sdr = wantSdr;
-        var wantSdr4k = !!(wantSdr && TV.pref("sdr4kMode") === "4k");
+        var wantSdr4k = !!(wantExoSdr && TV.pref("sdr4kMode") === "4k");
         var rawSdrColor = wantSdr ? TV.pref("sdrColorMode") : null;
-        var sdrGamut = (rawSdrColor === "p3" || rawSdrColor === "bt2020") ? rawSdrColor : "bt709";
-        var wantSdrWide = !!(wantSdr && sdrGamut !== "bt709");
+        var sdrGamut = (rawSdrColor === "p3" || rawSdrColor === "bt2020" || (TV.WINDOWS && rawSdrColor === "bt2020_signaled")) ? rawSdrColor : "bt709";
+        var wantSdrWide = !!(wantExoSdr && sdrGamut !== "bt709");
         var wantSdrWcgWin = !!(wantSdrWide && TV.pref("sdrWinColorMode") === "wide");
-        // Fall back on the already resolved URL once. Never mark the provider as failed for a GL error.
+        // Fall back on the already resolved URL once (Android experimental ExoPlayer only — never on Windows libmpv).
         function retryNative(reason) {
-            if (!wantSdr || opts.forceExo || !cur || cur.token !== my) return false;
+            if (!wantExoSdr || opts.forceExo || !cur || cur.token !== my) return false;
             opts.forceExo = true;
             if (started && lastTime > 0) opts.start = lastTime / 1000;
             if (userPaused) opts._paused = true;
@@ -389,13 +388,13 @@
         setVideoState();
         emit("onBuffering", true);
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
-        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantSdr ? "exo_sdr" : "exo") + " live=" + (opts.live ? 1 : 0)
+        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (TV.WINDOWS ? "libmpv" : (wantExoSdr ? "exo_sdr" : "exo")) + " live=" + (opts.live ? 1 : 0)
             + (wantSdr ? (" sdr4k=" + (wantSdr4k ? 1 : 0) + " sdrGamut=" + sdrGamut + " sdrWide=" + (wantSdrWide ? 1 : 0) + " sdrWcg=" + (wantSdrWcgWin ? 1 : 0)) : ""));
         watchStall();
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started && !userPaused && !(TV.ANDROID && state() === "PAUSED")) {
                 TV.log("start timeout");
-                vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (wantSdr ? "exo_sdr" : "exo"));
+                vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (TV.WINDOWS ? "libmpv" : (wantExoSdr ? "exo_sdr" : "exo")));
                 if (!opts.live) probeLink(url, opts);
                 if (retryNative("start_timeout")) return;
                 if (again || opts.live) reconnect("start timeout"); else emit("onError", "timeout");
@@ -422,15 +421,18 @@
             av.open(url);
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_IS_LIVE", opts.live ? "1" : "0"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "seamless" : "off")); } catch (e) {}
                 if (wantSdr) {
-                    try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_SDR_4K", wantSdr4k ? "1" : "0"); } catch (e) {}
+                    if (wantExoSdr) {
+                        try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_SDR_4K", wantSdr4k ? "1" : "0"); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native"); } catch (e) {}
+                    }
                     try { av.setStreamingProperty("AURA_SDR_TONE", toneValues()); } catch (e) {}
                     try { av.setStreamingProperty("AURA_SDR_GAMUT", sdrGamut); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native"); } catch (e) {}
                 }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
@@ -698,7 +700,11 @@
             var out = list.map(function (t) {
                 var x = trackInfo(t.extra_info);
                 return { index: t.index, type: t.type, lang: x.language || x.track_lang || x.lang || x.Language || "", name: x.label || x.track_name || x.name || x.title || "",
-                         codec: x.fourCC || "", channels: x.channels || "", atmos: !!x.atmos, bitrate: +x.bitrate || 0 };
+                         codec: x.fourCC || "", codecProfile: x.codec_profile || x.codecProfile || "", channels: x.channels || "",
+                         atmos: !!x.atmos, bitrate: +x.bitrate || 0,
+                         commentary: !!(x.commentary === true || x.commentary === "true" || x.commentary === 1),
+                         visualImpaired: !!(x.visual_impaired === true || x.visual_impaired === "true" || x.visual_impaired === 1),
+                         hearingImpaired: !!(x.hearing_impaired === true || x.hearing_impaired === "true" || x.hearing_impaired === 1) };
             });
             // What the TV leaves empty, from the .mkv file itself (#34: no subtitle languages on a QE65S90C)
             return TV.mkv ? TV.mkv.fill(out, cur.url) : out;

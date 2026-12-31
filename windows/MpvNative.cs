@@ -16,6 +16,7 @@ internal static class MpvNative
 
     public const int EventNone = 0;
     public const int EventShutdown = 1;
+    public const int EventLogMessage = 2;
     public const int EventStartFile = 6;
     public const int EventEndFile = 7;
     public const int EventFileLoaded = 8;
@@ -53,6 +54,15 @@ internal static class MpvNative
         public int Error;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MpvEventLogMessage
+    {
+        public IntPtr Prefix;
+        public IntPtr Level;
+        public IntPtr Text;
+        public int LogLevel;
+    }
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr mpv_create();
 
@@ -88,6 +98,9 @@ internal static class MpvNative
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_observe_property(IntPtr ctx, ulong replyUserdata, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int mpv_request_log_messages(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string minLevel);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_command(IntPtr ctx, IntPtr[] args);

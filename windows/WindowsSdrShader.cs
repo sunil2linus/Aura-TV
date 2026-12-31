@@ -1,0 +1,381 @@
+using System.Globalization;
+
+namespace AuraTV;
+
+/// <summary>
+/// Generates dedicated libplacebo GLSL OUTPUT hook shaders for Aura TV Windows:
+///   1. HDR/DV-to-SDR trim hook: exact true-black-preserving shadow recovery toe,
+///      midtone bell, and relative gamma trim matching Android's RgbToneMap.java.
+///   2. SDR Cinema Enhancement hook: true 3-tier (Performance / High / Cinema Pro)
+///      IGN de-banding, luminance-only edge-aware FidelityFX CAS, filmic C1-shoulder
+///      contrast &amp; highlight pop, and shadow-safe skin-tone-protected vibrance.
+/// </summary>
+internal static class WindowsSdrShader
+{
+    public const int TierPerformance = 1;
+    public const int TierHigh = 2;
+    public const int TierCinemaPro = 3;
+
+    public static int ResolveTier(string? quality)
+    {
+        string q = (quality ?? "").Trim().ToLowerInvariant();
+        return q switch
+        {
+            "perf" or "performance" or "1" => TierPerformance,
+            "high" or "2" => TierHigh,
+            "pro" or "cinemapro" or "3" => TierCinemaPro,
+            // Auto on Windows desktop/mini-PC GPUs selects Cinema Pro (Tier 3).
+            _ => TierCinemaPro
+        };
+    }
+
+    public static string TierLabel(int tier) => tier switch
+    {
+        TierPerformance => "Performance (Tier 1)",
+        TierHigh => "High (Tier 2)",
+        TierCinemaPro => "Cinema Pro (Tier 3)",
+        _ => "Off"
+    };
+
+    /// <summary>
+    /// Builds the HDR/DV-to-SDR shadow recovery toe, midtone bell, and gamma trim hook
+    /// using the exact constants and formulas from Android's RgbToneMap.java.
+    /// </summary>
+    public static string BuildHdrTrimGlsl(int shadows, int mid, int gamma10)
+    {
+        double uShadows = Math.Clamp(shadows, 0, 3) * 0.85;
+        double uMid = Math.Clamp(mid, -3, 3) * 0.40;
+        double uGamma = Math.Clamp(gamma10, 18, 25) / 22.0;
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            """
+            //!HOOK OUTPUT
+            //!BIND HOOKED
+            //!DESC Aura TV Shadow Recovery, Midtone & Gamma Trim
+
+            vec4 hook() {{
+                vec4 color = HOOKED_texOff(0);
+                vec3 c = clamp(color.rgb, 0.0, 1.0);
+                vec3 lin = pow(max(c, vec3(1e-6)), vec3(2.2));
+                float gray = dot(lin, vec3(0.2627, 0.6780, 0.0593));
+                if (gray > 1e-5) {{
+                    float scale = 1.0;
+                    float uShadows = {0:0.####};
+                    if (uShadows > 0.001) {{
+                        float toe = 1.0 + 36.0 * gray;
+                        float lift = 1.0 + uShadows * (1.0 - gray) / (toe * toe);
+                        gray *= lift;
+                        scale *= lift;
+                    }}
+                    float uMid = {1:0.####};
+                    if (abs(uMid) > 0.001) {{
+                        float m = 1.0 + uMid * gray * (1.0 - gray) * (1.0 - gray);
+                        gray *= m;
+                        scale *= m;
+                    }}
+                    float uGamma = {2:0.####};
+                    if (abs(uGamma - 1.0) > 0.001) {{
+                        float trim = pow(max(1e-5, gray), uGamma - 1.0);
+                        scale *= trim;
+                    }}
+                    lin = clamp(lin * scale, 0.0, 1.0);
+                    c = pow(max(lin, vec3(1e-6)), vec3(1.0 / 2.2));
+                    c = mix(vec3(0.0), c, step(vec3(1e-6), lin));
+                }}
+                return vec4(c, color.a);
+            }}
+            """,
+            uShadows, uMid, uGamma);
+    }
+
+    /// <summary>
+    /// Builds the dedicated 3-tier SDR Cinema Enhancement libplacebo OUTPUT shader matching
+    /// Android's RgbToneMap.java enhanceSdr() pipeline:
+    ///   - Tier 1 (Performance): 2-tap IGN deband + 2-tap diagonal luma CAS + filmic contrast + skin-safe vibrance
+    ///   - Tier 2 (High): 4-tap cross IGN deband + 5-tap skin-protected luma CAS + filmic contrast + vibrance
+    ///   - Tier 3 (Cinema Pro): 4-tap rotated dual-threshold gradient-axis deband + 9-tap isotropic luma CAS
+    ///     with edge-coherence &amp; multi-scale local structure + filmic C1-shoulder contrast + gamut-safe vibrance
+    /// </summary>
+    public static string BuildSdrEnhanceGlsl(int detailPct, int contrastPct, int vibrancePct, int debandPct, int tier)
+    {
+        int t = Math.Clamp(tier, TierPerformance, TierCinemaPro);
+        double detail = Math.Clamp(detailPct, 0, 100) * 0.01;
+        double contrast = Math.Clamp(contrastPct, 0, 100) * 0.01;
+        double vibrance = Math.Clamp(vibrancePct, 0, 100) * 0.01;
+        double deband = Math.Clamp(debandPct, 0, 100) * 0.01;
+        string tierName = TierLabel(t);
+
+        string debandBlock = t switch
+        {
+            TierPerformance => """
+                    float sgn = h1 < 0.5 ? 1.0 : -1.0;
+                    float j = fract(h1 * 2.0);
+                    vec2 dir = normalize(vec2(mix(0.55, 1.0, j), sgn * mix(1.0, 0.55, j)));
+                    float rad = mix(2.5, 4.5, h2);
+                    vec2 d1 = dir * rad * px;
+                    vec3 s0 = HOOKED_tex(clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = HOOKED_tex(clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 avg = 0.5 * (s0 + s1);
+                    float lDiff = abs(luma709(avg) - luma709(c));
+                    vec3 diff = abs(avg - c);
+                    float cDiff = max(lDiff, max(diff.r, max(diff.g, diff.b)));
+                    float thresh = mix(0.010, 0.032, deband);
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, cDiff);
+                    debandMask = w * deband * 0.85;
+                    debandDelta = (avg - c) * debandMask;
+            """,
+            TierHigh => """
+                    float tt = h1 * 2.0 - 1.0;
+                    vec2 dir = normalize(vec2(tt, 1.0 - abs(tt)));
+                    float rad = mix(4.0, 8.5, h2);
+                    vec2 d1 = dir * rad * px;
+                    vec2 d2 = vec2(-dir.y, dir.x) * rad * px;
+                    vec3 s0 = HOOKED_tex(clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = HOOKED_tex(clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s2 = HOOKED_tex(clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s3 = HOOKED_tex(clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                    vec3 diff = abs(avg - c);
+                    float maxDiff = max(diff.r, max(diff.g, diff.b));
+                    float thresh = mix(0.012, 0.034, deband);
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, maxDiff);
+                    debandMask = w * deband * 0.85;
+                    debandDelta = (avg - c) * debandMask;
+            """,
+            _ => """
+                    float ang = h1 * 6.2831853;
+                    float rad = mix(5.0, 12.0, h2);
+                    vec2 dir = vec2(cos(ang), sin(ang));
+                    vec2 d1 = dir * rad * px;
+                    vec2 d2 = vec2(-dir.y, dir.x) * rad * px;
+                    vec3 s0 = HOOKED_tex(clamp(uv + d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s1 = HOOKED_tex(clamp(uv - d1, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s2 = HOOKED_tex(clamp(uv + d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 s3 = HOOKED_tex(clamp(uv - d2, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 avg = 0.25 * (s0 + s1 + s2 + s3);
+                    vec3 ad = abs(avg - c);
+                    float avgDiff = max(ad.r, max(ad.g, ad.b));
+                    vec3 md = max(max(abs(s0 - c), abs(s1 - c)), max(abs(s2 - c), abs(s3 - c)));
+                    float maxNbr = max(md.r, max(md.g, md.b));
+                    float avgThresh = mix(0.012, 0.032, deband);
+                    float maxThresh = mix(0.028, 0.068, deband);
+                    float wAvg = 1.0 - smoothstep(avgThresh * 0.4, avgThresh, avgDiff);
+                    float wMax = 1.0 - smoothstep(maxThresh * 0.5, maxThresh, maxNbr);
+                    vec3 pairA = 0.5 * (s0 + s1);
+                    vec3 pairB = 0.5 * (s2 + s3);
+                    float slopeA = abs(luma709(s0 - s1));
+                    float slopeB = abs(luma709(s2 - s3));
+                    float axis = smoothstep(-0.035, 0.035, slopeA - slopeB);
+                    avg = mix(avg, mix(pairA, pairB, axis), 0.7);
+                    vec3 err = abs(avg - c);
+                    wAvg *= 1.0 - smoothstep(avgThresh * 0.5, avgThresh, max(err.r, max(err.g, err.b)));
+                    debandMask = wAvg * wMax * deband * 0.88;
+                    debandDelta = (avg - c) * debandMask;
+            """
+        };
+
+        string structureBlock = t == TierCinemaPro
+            ? """
+                float structure = 0.0;
+                if (detail > 0.001 || contrast > 0.001) {
+                    vec2 dx = vec2(3.5 * px.x, 0.0);
+                    vec2 dy = vec2(0.0, 3.5 * px.y);
+                    float l = luma709(c);
+                    float a = luma709(HOOKED_tex(clamp(uv + dx, vec2(0.0), vec2(1.0))).rgb);
+                    float b = luma709(HOOKED_tex(clamp(uv - dx, vec2(0.0), vec2(1.0))).rgb);
+                    float d = luma709(HOOKED_tex(clamp(uv + dy, vec2(0.0), vec2(1.0))).rgb);
+                    float e = luma709(HOOKED_tex(clamp(uv - dy, vec2(0.0), vec2(1.0))).rgb);
+                    vec4 delta = vec4(a, b, d, e) - l;
+                    vec4 weight = vec4(1.0) - smoothstep(vec4(0.055), vec4(0.22), abs(delta));
+                    float band = -dot(delta, weight) * 0.25;
+                    float midW = smoothstep(0.045, 0.22, l) * (1.0 - smoothstep(0.78, 0.98, l));
+                    structure = clamp(band, -0.052, 0.052) * midW * smoothstep(0.008, 0.032, abs(band));
+                }
+            """
+            : "    float structure = 0.0;";
+
+        string casBlock = t switch
+        {
+            TierPerformance => """
+                    vec2 halfStep = px * 0.5;
+                    float la = luma709(HOOKED_tex(clamp(uv + halfStep, vec2(0.0), vec2(1.0))).rgb);
+                    float lb = luma709(HOOKED_tex(clamp(uv - halfStep, vec2(0.0), vec2(1.0))).rgb);
+                    float mn1 = min(lc, min(la, lb));
+                    float mx1 = max(lc, max(la, lb));
+                    float span1 = mx1 - mn1;
+                    float hp = lc - 0.5 * (la + lb);
+                    float ahp = abs(hp);
+                    float core = smoothstep(0.008, 0.030, ahp);
+                    float halo = 1.0 - clamp(ahp * 4.5, 0.0, 0.80);
+                    float rawD = clamp(hp * strength * 1.95 * core * halo, -0.14, 0.14);
+                    float margin1 = 0.022 * strength * (1.0 - smoothstep(0.16, 0.42, span1));
+                    float clamped1 = clamp(lc + rawD, max(0.0, mn1 - margin1), min(1.0, mx1 + margin1));
+                    sharpDelta = clamped1 - lc;
+            """,
+            TierHigh => """
+                    float ln = luma709(HOOKED_tex(clamp(uv + vec2(0.0, -px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float ls = luma709(HOOKED_tex(clamp(uv + vec2(0.0,  px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float le = luma709(HOOKED_tex(clamp(uv + vec2( px.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lw = luma709(HOOKED_tex(clamp(uv + vec2(-px.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float mn = min(lc, min(min(ln, ls), min(le, lw)));
+                    float mx = max(lc, max(max(ln, ls), max(le, lw)));
+                    float lavg = 0.25 * (ln + ls + le + lw);
+                    float hp = lc - lavg;
+                    float ahp = abs(hp);
+                    float localSpan = mx - mn;
+                    float core = smoothstep(0.007, 0.026, ahp);
+                    float mxS = max(c.r, max(c.g, c.b));
+                    float mnS = min(c.r, min(c.g, c.b));
+                    float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
+                    float skinS = smoothstep(0.0, 0.08, c.r - c.g)
+                                * smoothstep(0.0, 0.05, c.g - c.b)
+                                * (1.0 - smoothstep(0.42, 0.78, satS));
+                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localSpan));
+                    float amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+                    float gain = strength * 1.15 * amp * core * (1.0 - 0.55 * smoothSkin);
+                    float margin = 0.025 * strength * (1.0 - smoothstep(0.18, 0.45, localSpan));
+                    float clampedY = clamp(lc + hp * gain, max(0.0, mn - margin), min(1.0, mx + margin));
+                    sharpDelta = clampedY - lc;
+            """,
+            _ => """
+                    float ln  = luma709(HOOKED_tex(clamp(uv + vec2(0.0, -px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float ls  = luma709(HOOKED_tex(clamp(uv + vec2(0.0,  px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float le  = luma709(HOOKED_tex(clamp(uv + vec2( px.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lw  = luma709(HOOKED_tex(clamp(uv + vec2(-px.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
+                    float lnw = luma709(HOOKED_tex(clamp(uv + vec2(-px.x, -px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lne = luma709(HOOKED_tex(clamp(uv + vec2( px.x, -px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lsw = luma709(HOOKED_tex(clamp(uv + vec2(-px.x,  px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float lse = luma709(HOOKED_tex(clamp(uv + vec2( px.x,  px.y), vec2(0.0), vec2(1.0))).rgb);
+                    float mnC = min(lc, min(min(ln, ls), min(le, lw)));
+                    float mxC = max(lc, max(max(ln, ls), max(le, lw)));
+                    float mnD = min(min(lnw, lne), min(lsw, lse));
+                    float mxD = max(max(lnw, lne), max(lsw, lse));
+                    float softMin = 0.5 * (mnC + min(mnC, mnD));
+                    float softMax = 0.5 * (mxC + max(mxC, mxD));
+                    float lavg = (2.0 * (ln + ls + le + lw) + (lnw + lne + lsw + lse)) / 12.0;
+                    float hp = lc - lavg;
+                    float ahp = abs(hp);
+                    float localSpan = softMax - softMin;
+                    float gx = (le - lw) + 0.5 * ((lne + lse) - (lnw + lsw));
+                    float gy = (ls - ln) + 0.5 * ((lsw + lse) - (lnw + lne));
+                    float grad = sqrt(gx * gx + gy * gy) * 0.5;
+                    float coherence = smoothstep(0.015, 0.065, grad + ahp * 0.5);
+                    float core = smoothstep(0.007, 0.025, ahp) * mix(0.45, 1.0, coherence);
+                    float mxS = max(c.r, max(c.g, c.b));
+                    float mnS = min(c.r, min(c.g, c.b));
+                    float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
+                    float skinS = smoothstep(0.0, 0.08, c.r - c.g)
+                                * smoothstep(0.0, 0.05, c.g - c.b)
+                                * (1.0 - smoothstep(0.42, 0.78, satS));
+                    float smoothSkin = skinS * (1.0 - smoothstep(0.05, 0.16, localSpan));
+                    float amp = sqrt(clamp(min(softMin, 1.0 - softMax) / max(softMax, 1e-4), 0.0, 1.0));
+                    float edge = smoothstep(0.12, 0.38, localSpan);
+                    float gain = strength * 1.25 * amp * core * (1.0 - 0.55 * smoothSkin)
+                               * mix(0.4, 1.12, coherence) * (1.0 - 0.62 * edge);
+                    float margin = 0.024 * strength * (1.0 - smoothstep(0.16, 0.42, localSpan)) * 0.45 * (1.0 - edge);
+                    float coarse = strength * structure * 0.25 * (1.0 - smoothSkin);
+                    float clampedY = clamp(lc + hp * gain + coarse, max(0.0, softMin - margin), min(1.0, softMax + margin));
+                    sharpDelta = clampedY - lc;
+            """
+        };
+
+        string structureContrastAdd = t == TierCinemaPro
+            ? "    sharpDelta += contrast * structure * 0.38;"
+            : "";
+
+        string vibranceProClamp = t == TierCinemaPro
+            ? """
+                    boost *= 1.0 + 0.45 * (1.0 - skin) * (1.0 - smoothstep(0.35, 0.85, sat));
+                    float headV = (1.0 - mxC) / max(mxC - y, 0.0001);
+                    float toeV = mnC / max(y - mnC, 0.0001);
+                    boost = min(boost, max(0.0, min(headV, toeV)));
+            """
+            : "";
+
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            """
+            //!HOOK OUTPUT
+            //!BIND HOOKED
+            //!DESC Aura TV SDR Cinema Enhancement ({0})
+
+            float luma709(vec3 rgb) {{
+                return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+            }}
+
+            vec3 safePow(vec3 x, float e) {{
+                return mix(vec3(0.0), pow(max(x, vec3(1e-6)), vec3(e)), step(vec3(1e-6), x));
+            }}
+
+            vec4 hook() {{
+                vec2 uv = HOOKED_pos;
+                vec2 px = HOOKED_pt;
+                vec4 color = HOOKED_texOff(0);
+                vec3 c = clamp(color.rgb, 0.0, 1.0);
+
+                float detail = {1:0.####};
+                float contrast = {2:0.####};
+                float vibrance = {3:0.####};
+                float deband = {4:0.####};
+
+                vec3 debandDelta = vec3(0.0);
+                float debandMask = 0.0;
+                if (deband > 0.001) {{
+                    float h1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                    float h2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
+            {5}
+                }}
+
+            {6}
+                float sharpDelta = 0.0;
+                if (detail > 0.001) {{
+                    float strength = detail * (0.70 + 0.30 * detail);
+                    float lc = luma709(c);
+            {7}
+                }}
+            {8}
+                c = clamp(c + debandDelta + vec3(sharpDelta * (1.0 - 0.85 * debandMask)), 0.0, 1.0);
+
+                vec3 lin = safePow(c, 2.2);
+                float y = luma709(lin);
+
+                if (contrast > 0.001 && y > 1e-5) {{
+                    float blackTight = 1.0 - contrast * 0.14 * (1.0 - smoothstep(0.01, 0.18, y));
+                    float hiBoost = 1.0 + contrast * 0.24 * smoothstep(0.42, 0.92, y);
+                    float sCurve = 1.0 + contrast * 0.12 * (y - 0.32) * (1.0 - y);
+                    float rawY = y * blackTight * hiBoost * sCurve;
+                    float peakRaw = 1.0 + contrast * 0.24;
+                    float newY = rawY;
+                    if (rawY > 0.72 && peakRaw > 1.0001) {{
+                        float head = 0.28;
+                        float d = rawY - 0.72;
+                        float dMax = peakRaw - 0.72;
+                        float a = (head * dMax) / max(1e-4, dMax - head);
+                        newY = 0.72 + head * (d / (d + a)) * ((dMax + a) / dMax);
+                    }}
+                    newY = clamp(newY, 0.0, 1.0);
+                    lin = clamp(lin * (newY / y), 0.0, 1.0);
+                    y = newY;
+                }}
+
+                if (vibrance > 0.001) {{
+                    float mxC = max(lin.r, max(lin.g, lin.b));
+                    float mnC = min(lin.r, min(lin.g, lin.b));
+                    float sat = mxC > 1e-4 ? (mxC - mnC) / mxC : 0.0;
+                    float skin = smoothstep(0.0, 0.12, lin.r - lin.g)
+                               * smoothstep(0.0, 0.08, lin.g - lin.b)
+                               * (1.0 - smoothstep(0.45, 0.80, sat));
+                    float shadowSafe = smoothstep(0.012, 0.085, y);
+                    float boost = vibrance * 0.38 * shadowSafe * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
+            {9}
+                    lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
+                }}
+
+                c = safePow(lin, 1.0 / 2.2);
+                return vec4(c, color.a);
+            }}
+            """,
+            tierName, detail, contrast, vibrance, deband,
+            debandBlock, structureBlock, casBlock, structureContrastAdd, vibranceProClamp);
+    }
+}

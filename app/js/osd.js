@@ -304,26 +304,47 @@
     // a subtitle track marked forced: in the file (.mkv), or in its name ("Forced", "Forcés", "Forzados", "Wymuszone")
     function isForced(t) { return !!t.forced || /\bforc|\bforzad|\bforzat|\bwymusz/i.test(String(t.name || "")); }
 
+    function isSecondaryAudio(a) {
+        if (!a) return false;
+        if (a.commentary || a.visualImpaired) return true;
+        var name = String(a.name || "");
+        return /\b(commentary|director(?:'s)?\s+comment|cast\s+comment|audio\s*desc(?:ription|riptive)?|visually?\s*impair(?:ed)?|descriptive(?:\s+audio)?|\bad\b|narration|voice[\s-]*over|isolated\s+score)\b/i.test(name);
+    }
+
     function audioQualityScore(a) {
         if (!a) return -1;
-        var name = String(a.name || ""), codec = String(a.codec || "").toLowerCase();
+        var name = String(a.name || ""), codec = String(a.codec || "").toLowerCase(), prof = String(a.codecProfile || "").toLowerCase();
+        var meta = codec + " " + prof + " " + name.toLowerCase();
         var ch = +a.channels || 0;
+        var isAtmos = !!(a.atmos || /\b(atmos|joc)\b/i.test(meta));
+        var isDtsX = /\bdts[:\s.-]*x\b/i.test(meta);
+        var isDtsHd = /\bdts[-.\s]*(hd|ma|hra|master)\b/i.test(meta) || /dts[-.]?(hd|ma|x)/i.test(codec);
+        var isTrueHd = /true-?hd|mlp/i.test(codec) || /\btrue-?hd\b/i.test(prof);
+        var isEac3 = /e-?ac-?3|eac3|ec-?3/i.test(codec);
+        var isLosslessPcm = /\b(flac|pcm|lpcm)\b/i.test(codec);
+
+        // Explicit codec tier hierarchy:
+        // Lossless object (TrueHD Atmos / DTS:X) > Lossless surround (TrueHD / DTS-HD MA / PCM)
+        // > Lossy object (DD+ Atmos) > Lossy surround (DD+ / DTS / AC-3) > Stereo lossless > Opus > AAC
         var score = 0;
-        // Penalize commentary / audio description tracks so main soundtrack always wins within a language.
-        if (/\b(commentary|director|audio\s*desc|descriptive|\bad\b|narration)\b/i.test(name)) score -= 500;
-        if (a.atmos || /\b(atmos|joc)\b/i.test(name)) score += 120;
-        if (/true-?hd|mlp/i.test(codec)) score += 100;
-        else if (/dts[-.]?(hd|ma|x)/i.test(codec) || /\b(dts-?hd|dts:x|dtsx)\b/i.test(name)) score += 92;
-        else if (/e-?ac-?3|eac3|ec-?3/i.test(codec)) score += 75;
-        else if (/flac|pcm|lpcm/i.test(codec)) score += 70;
-        else if (/dts/i.test(codec)) score += 65;
-        else if (/ac-?3|ac3/i.test(codec)) score += 50;
-        else if (/opus/i.test(codec)) score += 40;
-        else if (/aac|mp4a/i.test(codec)) score += 30;
-        if (ch >= 8) score += 35;
-        else if (ch >= 6) score += 20;
+        if (isTrueHd && isAtmos) score = 1020;
+        else if (isDtsX) score = 1010;
+        else if (isTrueHd) score = 900;
+        else if (isDtsHd) score = 890;
+        else if (isLosslessPcm && ch >= 6) score = 850;
+        else if (isEac3 && isAtmos) score = 750;
+        else if (isEac3) score = 650;
+        else if (/dts/i.test(codec)) score = 620;
+        else if (/ac-?3|ac3/i.test(codec)) score = 550;
+        else if (isLosslessPcm) score = 520;
+        else if (/opus/i.test(codec)) score = 500;
+        else if (/aac|mp4a/i.test(codec)) score = 450;
+        else score = 400;
+
+        if (ch >= 8) score += 40;
+        else if (ch >= 6) score += 25;
         else if (ch === 2) score += 5;
-        if (+a.bitrate > 0) score += Math.min(15, Math.floor(+a.bitrate / 200000));
+        if (+a.bitrate > 0) score += Math.min(15, Math.floor(+a.bitrate / 300000));
         return score;
     }
 
@@ -359,11 +380,13 @@
                     }
                 });
                 if (matches.length) {
-                    // Within the matched language, prefer the highest-quality non-commentary track (Atmos / TrueHD / DTS-HD > DD+ > AC-3 > AAC).
-                    var hit = matches[0], bestSc = audioQualityScore(hit);
-                    for (var mi = 1; mi < matches.length; mi++) {
-                        var sc = audioQualityScore(matches[mi]);
-                        if (sc > bestSc) { bestSc = sc; hit = matches[mi]; }
+                    // Hard-exclude commentary / audio description whenever a main soundtrack exists in the matched language.
+                    var mainMatches = matches.filter(function (a) { return !isSecondaryAudio(a); });
+                    var pool = mainMatches.length ? mainMatches : matches;
+                    var hit = pool[0], bestSc = audioQualityScore(hit);
+                    for (var mi = 1; mi < pool.length; mi++) {
+                        var sc = audioQualityScore(pool[mi]);
+                        if (sc > bestSc) { bestSc = sc; hit = pool[mi]; }
                     }
                     chosenAudio = hit;
                     if (hit.index !== curA) TV.player.selectTrack("AUDIO", hit.index);
@@ -1112,9 +1135,14 @@
             var st = TV.player.stats() || {};
             items = [{ label: T("Sound of the Video"), sub: [codecName(st.acodec), chName(st.channels)].filter(Boolean).join(" · "), check: true, run: function () { closePop(); } }];
         } else items = audio.map(function (a, i) {
-            var cn = codecs[String(a.codec).toLowerCase()] || codecName(a.codec) || String(a.codec || "").replace(/^audio\/(x-)?/i, "").toUpperCase();
+            var prof = String(a.codecProfile || "");
+            var cn = (/dts[:\s.-]*x/i.test(prof) ? "DTS:X" : /dts[-.\s]*(hd|ma)/i.test(prof) ? "DTS-HD MA" : "")
+                || codecs[String(a.codec).toLowerCase()] || codecName(a.codec) || String(a.codec || "").replace(/^audio\/(x-)?/i, "").toUpperCase();
             if (a.atmos && cn && !/atmos/i.test(cn) && !/atmos/i.test(String(a.name || ""))) cn += " Atmos";
-            var extra = [a.channels ? (a.channels >= 8 ? "7.1" : a.channels >= 6 ? "5.1" : a.channels == 2 ? T("Stereo") : "") : "", cn].filter(Boolean).join(" · ");
+            var flags = [];
+            if (a.commentary) flags.push("Commentary");
+            if (a.visualImpaired) flags.push("Audio Description");
+            var extra = [a.channels ? (a.channels >= 8 ? "7.1" : a.channels >= 6 ? "5.1" : a.channels == 2 ? T("Stereo") : "") : "", cn].concat(flags).filter(Boolean).join(" · ");
             var tl = trackLabel(a, i);
             return { label: tl.label, sub: [tl.sub, extra].filter(Boolean).join(" · "), check: a.index === curA, run: function () {
                 TV.player.selectTrack("AUDIO", a.index); TV.log("audio track " + a.index + " (" + a.lang + ")"); closePop();

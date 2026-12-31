@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.168",
+ "version": "1.5.0.169",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Windows high-resolution audio + Dolby Atmos (Spatial 7.1, HDMI TrueHD/DTS:X bitstream, Built-in HRTF), 10-bit wide-gamut DV/HDR-to-SDR tuning, smooth 24p AFR, and automatic highest-quality Atmos audio track selection.",
+ "notes": "Fix audio track selection (exclude commentary/AD, rank lossless above DD+ Atmos), isolate Windows picture settings & Live TV, add signaled wide-gamut DXGI reporting, 3-tier libplacebo SDR Cinema shaders, safer AFR restore, and verified Stream Info audio telemetry.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.168",
+   "package": "1.5.0.169",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -107,7 +107,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "b69a030348bece5b347808a5bfe681da550ac0f2e8f65d71acb741e8c94de6e2",
+  "js/player.js": "de5e5f6250cbad6b4c2d9c03adcb7b13be8a78f9b80d1ec11cd75c87a72bcb1f",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "49ba7e8e7738c043574892dcf6d2c119b41a99aa6cdf2408f5ef51d42bf13f53",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -128,11 +128,11 @@
   "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
-  "js/settings.js": "350dbf2fc3324028ab10fa2cfe759ff0cf54bf320aa8a5363ea21ca67c8fe56d",
+  "js/settings.js": "7c3f44bbe1676973a60356d8ff6197be4b55a9be140ce5f09f90b00686c5db67",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "02f86aff06d4e16e74364cff85a80fc924b68405bca0c1591542a8b414b0bebd",
+  "js/osd.js": "acc9bace84043c8344c5ea70b1fcf177f6b3d4033a39b13b308ae7ee0a6eaef8",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

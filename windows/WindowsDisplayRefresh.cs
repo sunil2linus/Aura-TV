@@ -6,8 +6,9 @@ namespace AuraTV;
 /// <summary>
 /// Safe Win32 display refresh-rate switcher for fullscreen Windows AFR ("always" mode).
 /// Matches the monitor hosting Aura TV to film/TV frame rates (23.976/24/25/50/60 Hz)
-/// while preserving current resolution and color depth, and always restores the original
-/// desktop refresh rate on Stop, Close, exiting fullscreen, or app shutdown.
+/// while preserving current resolution and color depth. Checks Win32 return codes and
+/// retains saved state until restoration succeeds, with a registry-default fallback and
+/// ProcessExit safety hook so the desktop is never stranded at 23/24 Hz.
 /// </summary>
 internal sealed class WindowsDisplayRefresh : IDisposable
 {
@@ -59,13 +60,28 @@ internal sealed class WindowsDisplayRefresh : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int ChangeDisplaySettingsEx(string? lpszDeviceName, ref DevMode lpDevMode, IntPtr hwnd, uint dwFlags, IntPtr lParam);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")]
+    private static extern int ResetDisplaySettingsEx(string? lpszDeviceName, IntPtr lpDevModeNull, IntPtr hwnd, uint dwFlags, IntPtr lParam);
+
     private readonly object _lock = new();
     private bool _switched;
     private string? _switchedDevice;
     private DevMode _savedMode;
     private uint _activeHz;
+    private bool _disposed;
 
     public uint ActiveSwitchedHz => _switched ? _activeHz : 0;
+    public bool IsSwitched => _switched;
+
+    public WindowsDisplayRefresh()
+    {
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e)
+    {
+        try { Restore(); } catch { }
+    }
 
     /// <summary>Returns ordered candidate Windows refresh frequencies (in integer Hz) for a video fps.</summary>
     internal static uint[] CandidateFrequencies(double fps)
@@ -86,23 +102,28 @@ internal sealed class WindowsDisplayRefresh : IDisposable
     public bool MatchFrameRate(IntPtr hwnd, double fps)
     {
         uint[] candidates = CandidateFrequencies(fps);
-        if (candidates.Length == 0) return false;
+        if (candidates.Length == 0 || hwnd == IntPtr.Zero) return false;
 
         lock (_lock)
         {
             try
             {
                 string deviceName = Screen.FromHandle(hwnd).DeviceName;
+                if (string.IsNullOrWhiteSpace(deviceName)) return false;
+
+                // If previously switched on a different monitor, restore the old monitor first.
+                if (_switched && !string.Equals(_switchedDevice, deviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!RestoreLocked()) return false;
+                }
+
                 DevMode cur = CreateDevMode();
                 if (!EnumDisplaySettingsEx(deviceName, EnumCurrentSettings, ref cur, 0))
                     return false;
 
-                if (_switched && string.Equals(_switchedDevice, deviceName, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (cur.dmDisplayFrequency == candidates[0]) return true;
-                }
+                if (_switched && cur.dmDisplayFrequency == candidates[0])
+                    return true;
 
-                // Collect supported frequencies at the exact current resolution & bit depth.
                 var supported = new HashSet<uint>();
                 DevMode probe = CreateDevMode();
                 for (int i = 0; EnumDisplaySettingsEx(deviceName, i, ref probe, 0); i++)
@@ -145,28 +166,53 @@ internal sealed class WindowsDisplayRefresh : IDisposable
         }
     }
 
-    public void Restore()
+    /// <summary>
+    /// Restores the saved display refresh rate. Only clears saved state when Win32 reports success,
+    /// so any transient failure can be retried on subsequent Stop/Close/Exit calls.
+    /// </summary>
+    public bool Restore()
     {
-        lock (_lock)
+        lock (_lock) return RestoreLocked();
+    }
+
+    private bool RestoreLocked()
+    {
+        if (!_switched || string.IsNullOrEmpty(_switchedDevice))
         {
-            if (!_switched || string.IsNullOrEmpty(_switchedDevice)) return;
-            try
+            _switched = false;
+            _switchedDevice = null;
+            _activeHz = 0;
+            return true;
+        }
+        try
+        {
+            DevMode restore = _savedMode;
+            restore.dmFields = DmDisplayFrequency;
+            int rc = ChangeDisplaySettingsEx(_switchedDevice, ref restore, IntPtr.Zero, 0, IntPtr.Zero);
+            if (rc != DispChangeSuccessful)
             {
-                DevMode restore = _savedMode;
-                restore.dmFields = DmDisplayFrequency;
-                ChangeDisplaySettingsEx(_switchedDevice, ref restore, IntPtr.Zero, 0, IntPtr.Zero);
+                // Fallback: ask Windows to restore the device's registry-default display mode.
+                rc = ResetDisplaySettingsEx(_switchedDevice, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
             }
-            catch { }
-            finally
+            if (rc == DispChangeSuccessful)
             {
                 _switched = false;
                 _switchedDevice = null;
                 _activeHz = 0;
+                return true;
             }
         }
+        catch { }
+        return false;
     }
 
     private static DevMode CreateDevMode() => new() { dmSize = (ushort)Marshal.SizeOf<DevMode>() };
 
-    public void Dispose() => Restore();
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        Restore();
+    }
 }

@@ -32,7 +32,11 @@ internal sealed class MpvPlayer : IDisposable
     private volatile string _pendingUrl = "";
     private readonly Dictionary<string, string> _pendingHeaders = new(StringComparer.OrdinalIgnoreCase);
 
+    private const string DefaultToneString = "auto,75,0,22,0,0";
+
     private volatile int _toneSessionId;
+    private volatile bool _isLive;
+    private volatile bool _sessionHasTone;
     private volatile bool _isHdrSource;
     private volatile string _hdrKind = "";
     private volatile string _activeMethod = "fit";
@@ -40,9 +44,14 @@ internal sealed class MpvPlayer : IDisposable
     private volatile string _audioDevice = "auto";
     private volatile string _sdrGamut = "bt709";
     private volatile string _afrMode = "seamless";
-    private volatile string _pendingTone = "auto,75,0,22,0,0";
+    private volatile string _pendingTone = DefaultToneString;
     private volatile int _activeTargetPeak = 135;
     private volatile bool _activeAdaptive = true;
+    private volatile int _activeSdrTier;
+    private volatile bool _activeSdrEnhance;
+    private volatile string _confirmedSwapchainFormat = "";
+    private volatile string _confirmedSwapchainColorspace = "";
+    private volatile string _lastShaderError = "";
     private double _lastVideoFps;
     private int _shaderSlot;
 
@@ -50,6 +59,7 @@ internal sealed class MpvPlayer : IDisposable
 
     public bool IsAvailable => _available;
     public string UnavailableReason => _unavailableReason;
+    internal string LastShaderError => _lastShaderError;
 
     public MpvPlayer(
         IntPtr videoHwnd,
@@ -143,6 +153,8 @@ internal sealed class MpvPlayer : IDisposable
             MpvNative.mpv_observe_property(_mpv, 5, "video-params/primaries", MpvNative.FormatString);
             MpvNative.mpv_observe_property(_mpv, 6, "video-params/gamma", MpvNative.FormatString);
             MpvNative.mpv_observe_property(_mpv, 7, "video-params/colormatrix", MpvNative.FormatString);
+            MpvNative.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
+            MpvNative.mpv_request_log_messages(_mpv, "v");
 
             _available = true;
             _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "aura-mpv-events" };
@@ -171,8 +183,15 @@ internal sealed class MpvPlayer : IDisposable
             _pendingSeekId = 0;
             _pendingUrl = url ?? "";
             _pendingHeaders.Clear();
+            _isLive = false;
+            _sessionHasTone = false;
+            _pendingTone = DefaultToneString;
             _isHdrSource = false;
             _hdrKind = "";
+            _activeTargetPeak = 135;
+            _activeAdaptive = true;
+            _activeSdrTier = 0;
+            _activeSdrEnhance = false;
             Volatile.Write(ref _lastVideoFps, 0);
         }
     }
@@ -193,10 +212,18 @@ internal sealed class MpvPlayer : IDisposable
                 string hv = value[(idx + 1)..].Trim();
                 if (!string.IsNullOrEmpty(hk)) _pendingHeaders[hk] = hv;
             }
+            else if (key.Equals("AURA_IS_LIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                _isLive = value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
             else if (key.Equals("AURA_SDR_TONE", StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.IsNullOrWhiteSpace(value)) _pendingTone = value;
-                if (_prepared) ApplyToneString(_pendingTone);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    _pendingTone = value;
+                    _sessionHasTone = true;
+                }
+                if (_prepared && !_isLive) ApplyToneString(_pendingTone);
             }
             else if (key.Equals("AURA_SDR_GAMUT", StringComparison.OrdinalIgnoreCase))
             {
@@ -222,6 +249,7 @@ internal sealed class MpvPlayer : IDisposable
         string g = (gamut ?? "").Trim().ToLowerInvariant();
         return g switch
         {
+            "bt2020_signaled" or "bt2020-signaled" => "bt2020_signaled",
             "bt2020" or "bt.2020" or "2020" => "bt2020",
             "p3" or "display-p3" or "display_p3" or "dci-p3" => "p3",
             _ => "bt709"
@@ -230,16 +258,19 @@ internal sealed class MpvPlayer : IDisposable
 
     internal static string MpvTargetPrimForGamut(string gamut) => NormalizeSdrGamut(gamut) switch
     {
-        "bt2020" => "bt.2020",
+        "bt2020" or "bt2020_signaled" => "bt.2020",
         "p3" => "display-p3",
         _ => "bt.709"
     };
 
+    internal static bool UsesSignaledColorspaceHint(string gamut) => NormalizeSdrGamut(gamut) is "p3" or "bt2020_signaled";
+
     internal static string GamutDisplayLabel(string gamut) => NormalizeSdrGamut(gamut) switch
     {
-        "bt2020" => "BT.2020 G2.2 (10-bit)",
-        "p3" => "Display-P3 G2.2 (10-bit)",
-        _ => "Rec.709 G2.2 (10-bit)"
+        "bt2020_signaled" => "BT.2020 G2.2 (Signaled)",
+        "bt2020" => "BT.2020 G2.2 (Manual Untagged)",
+        "p3" => "Display-P3 G2.2 (Signaled)",
+        _ => "Rec.709 G2.2"
     };
 
     internal static string NormalizeAfrMode(string? mode)
@@ -284,14 +315,46 @@ internal sealed class MpvPlayer : IDisposable
             _displayRefresh.MatchFrameRate(_hwnd, fps);
     }
 
+    /// <summary>Resets all per-session picture properties so HDR, SDR, and Live TV sessions never leak state.</summary>
+    private void ResetPicturePropertiesInternal()
+    {
+        if (!_available || _mpv == IntPtr.Zero) return;
+        try
+        {
+            double zero = 0.0;
+            MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+            MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", "yes");
+            MpvNative.mpv_set_property_string(_mpv, "target-peak", "135");
+            MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0.3");
+            MpvNative.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
+            MpvNative.mpv_set_property_string(_mpv, "target-prim", "bt.709");
+            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", "no");
+            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
+            _activeTargetPeak = 135;
+            _activeAdaptive = true;
+            _activeSdrTier = 0;
+            _activeSdrEnhance = false;
+        }
+        catch { }
+    }
+
     private void ApplyVideoPipelineInternal()
     {
         if (!_available || _mpv == IntPtr.Zero) return;
         try
         {
-            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", "no");
+            string gamut = _isLive ? "bt709" : _sdrGamut;
+            bool signaled = UsesSignaledColorspaceHint(gamut);
             MpvNative.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
-            MpvNative.mpv_set_property_string(_mpv, "target-prim", MpvTargetPrimForGamut(_sdrGamut));
+            MpvNative.mpv_set_property_string(_mpv, "target-prim", MpvTargetPrimForGamut(gamut));
+            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
+            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", signaled ? "yes" : "no");
             MpvNative.mpv_set_property_string(_mpv, "tone-mapping", "spline");
             MpvNative.mpv_set_property_string(_mpv, "gamut-mapping-mode", "perceptual");
         }
@@ -512,6 +575,7 @@ internal sealed class MpvPlayer : IDisposable
             MpvNative.mpv_set_property_string(_mpv, "sid", "no");
             MpvNative.mpv_set_property_string(_mpv, "sub-visibility", "no");
             _subsEnabled = false;
+            ResetPicturePropertiesInternal();
             ApplyVideoPipelineInternal();
             ApplyAfrInternal();
             ApplyAudioSettingsInternal(reloadNow: false);
@@ -546,6 +610,7 @@ internal sealed class MpvPlayer : IDisposable
         _durationSec = 0;
         _positionSec = 0;
         Volatile.Write(ref _lastVideoFps, 0);
+        ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
         if (_available && _mpv != IntPtr.Zero)
             MpvNative.Command(_mpv, "stop");
@@ -562,8 +627,12 @@ internal sealed class MpvPlayer : IDisposable
             _positionSec = 0;
             _pendingUrl = "";
             _toneSessionId = 0;
+            _isLive = false;
+            _sessionHasTone = false;
+            _pendingTone = DefaultToneString;
             Volatile.Write(ref _lastVideoFps, 0);
         }
+        ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
         if (_available && _mpv != IntPtr.Zero)
             MpvNative.Command(_mpv, "stop");
@@ -693,10 +762,17 @@ internal sealed class MpvPlayer : IDisposable
                 string lang = tr.TryGetProperty("lang", out var lp) ? (lp.GetString() ?? "") : "";
                 string title = tr.TryGetProperty("title", out var tlp) ? (tlp.GetString() ?? "") : "";
                 string codec = tr.TryGetProperty("codec", out var cp) ? (cp.GetString() ?? "") : "";
+                string codecProfile = tr.TryGetProperty("codec-profile", out var cpp) ? (cpp.GetString() ?? "") : "";
+                string codecDesc = tr.TryGetProperty("codec-desc", out var cdp) ? (cdp.GetString() ?? "") : "";
                 int ch = tr.TryGetProperty("demux-channel-count", out var chp) ? chp.GetInt32() : 0;
                 long br = tr.TryGetProperty("demux-bitrate", out var brp) && brp.ValueKind == JsonValueKind.Number ? brp.GetInt64() : 0;
+                bool commentary = tr.TryGetProperty("commentary", out var cmp) && cmp.ValueKind == JsonValueKind.True;
+                bool visualImpaired = tr.TryGetProperty("visual-impaired", out var vip) && vip.ValueKind == JsonValueKind.True;
+                bool hearingImpaired = tr.TryGetProperty("hearing-impaired", out var hip) && hip.ValueKind == JsonValueKind.True;
                 bool isAtmos = title.Contains("atmos", StringComparison.OrdinalIgnoreCase)
-                            || title.Contains("joc", StringComparison.OrdinalIgnoreCase);
+                            || title.Contains("joc", StringComparison.OrdinalIgnoreCase)
+                            || codecProfile.Contains("atmos", StringComparison.OrdinalIgnoreCase)
+                            || codecDesc.Contains("atmos", StringComparison.OrdinalIgnoreCase);
                 var extra = new Dictionary<string, object>
                 {
                     ["language"] = lang,
@@ -705,9 +781,13 @@ internal sealed class MpvPlayer : IDisposable
                     ["fourCC"] = codec,
                     ["codec"] = codec
                 };
+                if (!string.IsNullOrEmpty(codecProfile)) extra["codec_profile"] = codecProfile;
                 if (ch > 0) extra["channels"] = ch;
                 if (br > 0) extra["bitrate"] = br;
                 if (isAtmos) extra["atmos"] = true;
+                if (commentary) extra["commentary"] = true;
+                if (visualImpaired) extra["visual_impaired"] = true;
+                if (hearingImpaired) extra["hearing_impaired"] = true;
                 list.Add(new
                 {
                     type = avType,
@@ -744,72 +824,25 @@ internal sealed class MpvPlayer : IDisposable
         catch { return "[]"; }
     }
 
-    public int ToneSession() => _prepared && _available ? _toneSessionId : 0;
-    public string ToneMode() => _prepared && _available ? (_isHdrSource ? "hdr" : "sdr") : "";
+    public int ToneSession() => _prepared && _available && !_isLive ? _toneSessionId : 0;
+    public string ToneMode() => _prepared && _available && !_isLive ? (_isHdrSource ? "hdr" : "sdr") : "";
 
     public bool AdjustTone(int session, string values)
     {
-        if (!_available || _mpv == IntPtr.Zero || session <= 0 || session != _toneSessionId) return false;
-        if (!string.IsNullOrWhiteSpace(values)) _pendingTone = values;
+        if (!_available || _mpv == IntPtr.Zero || _isLive || session <= 0 || session != _toneSessionId) return false;
+        if (!string.IsNullOrWhiteSpace(values))
+        {
+            _pendingTone = values;
+            _sessionHasTone = true;
+        }
         ApplyToneString(values);
         return true;
     }
 
-    /// <summary>
-    /// Generates a lightweight libplacebo OUTPUT hook implementing the exact true-black-preserving
-    /// shadow recovery toe, midtone bell, and relative gamma trim from Android's RgbToneMap.java.
-    /// </summary>
-    internal static string BuildHdrTrimGlsl(int shadows, int mid, int gamma10)
-    {
-        double uShadows = Math.Clamp(shadows, 0, 3) * 0.85;
-        double uMid = Math.Clamp(mid, -3, 3) * 0.40;
-        double uGamma = Math.Clamp(gamma10, 18, 25) / 22.0;
-        return string.Format(
-            CultureInfo.InvariantCulture,
-            """
-            //!HOOK OUTPUT
-            //!BIND HOOKED
-            //!DESC Aura TV Shadow Recovery, Midtone & Gamma Trim
-
-            vec4 hook() {{
-                vec4 color = HOOKED_texOff(0);
-                vec3 c = clamp(color.rgb, 0.0, 1.0);
-                vec3 lin = pow(max(c, vec3(1e-6)), vec3(2.2));
-                float gray = dot(lin, vec3(0.2627, 0.6780, 0.0593));
-                if (gray > 1e-5) {{
-                    float scale = 1.0;
-                    float uShadows = {0:0.####};
-                    if (uShadows > 0.001) {{
-                        float toe = 1.0 + 36.0 * gray;
-                        float lift = 1.0 + uShadows * (1.0 - gray) / (toe * toe);
-                        gray *= lift;
-                        scale *= lift;
-                    }}
-                    float uMid = {1:0.####};
-                    if (abs(uMid) > 0.001) {{
-                        float m = 1.0 + uMid * gray * (1.0 - gray) * (1.0 - gray);
-                        gray *= m;
-                        scale *= m;
-                    }}
-                    float uGamma = {2:0.####};
-                    if (abs(uGamma - 1.0) > 0.001) {{
-                        float trim = pow(max(1e-5, gray), uGamma - 1.0);
-                        scale *= trim;
-                    }}
-                    lin = clamp(lin * scale, 0.0, 1.0);
-                    c = pow(max(lin, vec3(1e-6)), vec3(1.0 / 2.2));
-                    c = mix(vec3(0.0), c, step(vec3(1e-6), lin));
-                }}
-                return vec4(c, color.a);
-            }}
-            """,
-            uShadows, uMid, uGamma);
-    }
-
-    private void ApplyHdrTrimShader(int shadows, int mid, int gamma10)
+    private void ApplyUserShader(string prefix, string? glslContent)
     {
         if (!_available || _mpv == IntPtr.Zero) return;
-        if (shadows == 0 && mid == 0 && gamma10 == 22)
+        if (string.IsNullOrEmpty(glslContent))
         {
             MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
             return;
@@ -820,8 +853,8 @@ internal sealed class MpvPlayer : IDisposable
             Directory.CreateDirectory(dir);
             // Alternate between two filenames so libmpv immediately recompiles on live slider changes.
             int slot = Interlocked.Increment(ref _shaderSlot) & 1;
-            string path = Path.Combine(dir, slot == 0 ? "aura-hdr-trim-a.glsl" : "aura-hdr-trim-b.glsl");
-            File.WriteAllText(path, BuildHdrTrimGlsl(shadows, mid, gamma10));
+            string path = Path.Combine(dir, slot == 0 ? $"{prefix}-a.glsl" : $"{prefix}-b.glsl");
+            File.WriteAllText(path, glslContent);
             MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", path);
         }
         catch { }
@@ -829,19 +862,29 @@ internal sealed class MpvPlayer : IDisposable
 
     private void ApplyToneString(string values)
     {
-        if (!_available || _mpv == IntPtr.Zero || string.IsNullOrWhiteSpace(values)) return;
+        if (!_available || _mpv == IntPtr.Zero) return;
+        if (_isLive)
+        {
+            ResetPicturePropertiesInternal();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(values)) values = DefaultToneString;
         try
         {
+            // Always clear global mpv filters first so no setting bleeds across HDR <-> SDR transitions.
+            double zero = 0.0;
+            MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
+            MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+
             string[] v = values.Split(',');
             if (_isHdrSource)
             {
-                // Keep SDR enhancement properties neutral during HDR/DV tone-mapping.
-                double zero = 0.0;
-                MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
-                MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
-                MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
-                MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
-                MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+                _activeSdrEnhance = false;
+                _activeSdrTier = 0;
 
                 bool adaptive = v.Length < 1 || !v[0].Equals("fixed", StringComparison.OrdinalIgnoreCase);
                 int white = v.Length >= 2 && int.TryParse(v[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int wp) ? Math.Clamp(wp, 55, 90) : 75;
@@ -856,37 +899,34 @@ internal sealed class MpvPlayer : IDisposable
                 MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", adaptive ? "yes" : "no");
                 MpvNative.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
                 MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", adaptive ? "0.3" : "0.15");
-                ApplyHdrTrimShader(shadows, mid, gamma10);
+                string? hdrGlsl = (shadows == 0 && mid == 0 && gamma10 == 22)
+                    ? null
+                    : WindowsSdrShader.BuildHdrTrimGlsl(shadows, mid, gamma10);
+                ApplyUserShader("aura-hdr-trim", hdrGlsl);
             }
             else
             {
-                // SDR source: remove any HDR trim shader and apply SDR Cinema Enhancement controls.
-                MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+                // Restore HDR tone-mapping defaults cleanly so previous HDR sessions cannot leak.
+                _activeTargetPeak = 135;
+                _activeAdaptive = true;
+                MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", "yes");
+                MpvNative.mpv_set_property_string(_mpv, "target-peak", "135");
+                MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0.3");
+
                 int detail = v.Length >= 10 && int.TryParse(v[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dp) ? Math.Clamp(dp, 0, 100) : 0;
                 int contrast = v.Length >= 10 && int.TryParse(v[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cp) ? Math.Clamp(cp, 0, 100) : 0;
                 int vibrance = v.Length >= 10 && int.TryParse(v[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int vp) ? Math.Clamp(vp, 0, 100) : 0;
                 int deband = v.Length >= 10 && int.TryParse(v[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dbp) ? Math.Clamp(dbp, 0, 100) : 0;
-                double sharp = detail * 0.012;
-                double cont = contrast * 0.12;
-                double sat = vibrance * 0.18;
-                double zero = 0.0;
-                MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref sharp);
-                MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref cont);
-                MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref sat);
-                MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
-                if (deband > 0)
-                {
-                    int thresh = 24 + (int)Math.Round(deband * 0.40);
-                    MpvNative.mpv_set_property_string(_mpv, "deband", "yes");
-                    MpvNative.mpv_set_property_string(_mpv, "deband-iterations", "2");
-                    MpvNative.mpv_set_property_string(_mpv, "deband-threshold", thresh.ToString(CultureInfo.InvariantCulture));
-                    MpvNative.mpv_set_property_string(_mpv, "deband-range", "16");
-                    MpvNative.mpv_set_property_string(_mpv, "deband-grain", "16");
-                }
-                else
-                {
-                    MpvNative.mpv_set_property_string(_mpv, "deband", "no");
-                }
+                string qual = v.Length >= 11 ? v[10] : "auto";
+                int tier = WindowsSdrShader.ResolveTier(qual);
+
+                bool active = detail > 0 || contrast > 0 || vibrance > 0 || deband > 0;
+                _activeSdrEnhance = active;
+                _activeSdrTier = active ? tier : 0;
+                string? sdrGlsl = active
+                    ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier)
+                    : null;
+                ApplyUserShader("aura-sdr-enhance", sdrGlsl);
             }
         }
         catch { }
@@ -921,12 +961,21 @@ internal sealed class MpvPlayer : IDisposable
             double buffered = MpvNative.GetDouble(_mpv, "demuxer-cache-duration");
 
             string hdr = DetectHdrKind(gamma, matrix, sigPeak);
-            string gamutShort = _sdrGamut == "bt2020" ? "BT.2020" : _sdrGamut == "p3" ? "Display-P3" : "Rec.709";
+            string activeGamut = _isLive ? "bt709" : _sdrGamut;
+            string gamutShort = activeGamut switch
+            {
+                "bt2020_signaled" => "BT.2020 Signaled",
+                "bt2020" => "BT.2020 Manual",
+                "p3" => "Display-P3 Signaled",
+                _ => "Rec.709"
+            };
             uint swHz = _displayRefresh.ActiveSwitchedHz;
             string afrTag = swHz > 0 ? $" · {swHz} Hz" : (_afrMode == "seamless" ? " · Smooth 24p" : "");
             string sdrOutput = string.IsNullOrEmpty(hdr)
-                ? $"libmpv 10-bit D3D11 ({gamutShort} SDR{afrTag})"
-                : $"libmpv 10-bit libplacebo spline ({hdr} -> {gamutShort} SDR, {_activeTargetPeak} nit{(_activeAdaptive ? ", Adaptive" : "")}{afrTag})";
+                ? $"libmpv D3D11 ({gamutShort} SDR{afrTag})"
+                : $"libmpv libplacebo spline ({hdr} -> {gamutShort} SDR, {_activeTargetPeak} nit{(_activeAdaptive ? ", Adaptive" : "")}{afrTag})";
+
+            string confirmedSwap = FormatConfirmedSwapchain(_confirmedSwapchainFormat, _confirmedSwapchainColorspace);
 
             string mode = _audioMode;
             string dev = _audioDevice;
@@ -950,16 +999,62 @@ internal sealed class MpvPlayer : IDisposable
                 ["dropped"] = dropped,
                 ["buffered"] = Math.Round(buffered, 1),
                 ["sdrOutput"] = sdrOutput,
-                ["sdrColor"] = GamutDisplayLabel(_sdrGamut),
+                ["sdrColor"] = $"Requested: {GamutDisplayLabel(activeGamut)}",
+                ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
                 ["audioSpatial"] = probe.SpatialActive
             };
-            if (trackAtmos) o["audioAtmos"] = true;
             if (!string.IsNullOrEmpty(hdr)) o["hdr"] = hdr;
+            else if (!_isLive) o["sdrQuality"] = _activeSdrEnhance ? $"libplacebo GPU · {WindowsSdrShader.TierLabel(_activeSdrTier)}" : "Off";
+            if (trackAtmos) o["audioAtmos"] = true;
             if (!string.IsNullOrEmpty(primaries)) o["sdrDetection"] = $"{primaries} / {(string.IsNullOrEmpty(gamma) ? "sdr" : gamma)}";
             return JsonSerializer.Serialize(o);
         }
         catch { return "{}"; }
+    }
+
+    internal static string FormatConfirmedSwapchain(string? format, string? colorspace)
+    {
+        if (string.IsNullOrEmpty(format) && string.IsNullOrEmpty(colorspace))
+            return "Swapchain unverified";
+        if (string.IsNullOrEmpty(colorspace)) return format!;
+        if (string.IsNullOrEmpty(format)) return colorspace!;
+        return $"{format} · {colorspace}";
+    }
+
+    internal static void ParseSwapchainLogLine(string prefix, string text, ref string format, ref string colorspace)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        // Example from libplacebo:
+        // "Initial swap chain configuration: format: R10G10B10A2_UNORM, color space: RGB_FULL_G22_NONE_P709."
+        // "New swap chain configuration received from hint: format: R10G10B10A2_UNORM, color space: RGB_FULL_G22_NONE_P2020."
+        int fmtIdx = text.IndexOf("format:", StringComparison.OrdinalIgnoreCase);
+        int cspIdx = text.IndexOf("color space:", StringComparison.OrdinalIgnoreCase);
+        if (fmtIdx >= 0 && cspIdx > fmtIdx)
+        {
+            string f = text[(fmtIdx + 7)..cspIdx].Trim().TrimEnd(',');
+            string c = text[(cspIdx + 12)..].Trim().TrimEnd('.', '!', ' ');
+            if (!string.IsNullOrEmpty(f)) format = f;
+            if (!string.IsNullOrEmpty(c)) colorspace = c;
+            return;
+        }
+        // Fallback from vo/gpu-next/d3d11:
+        // "Selected swapchain format R10G10B10A2_UNORM (24), attempting to utilize it."
+        // "Swapchain successfully configured to color space RGB_FULL_G22_NONE_P709 (0)!"
+        int selFmt = text.IndexOf("Selected swapchain format ", StringComparison.OrdinalIgnoreCase);
+        if (selFmt >= 0)
+        {
+            string rest = text[(selFmt + 26)..].Trim();
+            int sp = rest.IndexOf(' ');
+            if (sp > 0) format = rest[..sp].Trim();
+        }
+        int cfgCsp = text.IndexOf("configured to color space ", StringComparison.OrdinalIgnoreCase);
+        if (cfgCsp >= 0)
+        {
+            string rest = text[(cfgCsp + 26)..].Trim();
+            int sp = rest.IndexOf(' ');
+            if (sp > 0) colorspace = rest[..sp].Trim().TrimEnd('!', '.');
+        }
     }
 
     internal static string DetectHdrKind(string? gamma, string? colormatrix, double sigPeak)
@@ -987,8 +1082,12 @@ internal sealed class MpvPlayer : IDisposable
                 string kind = tr.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
                 if (kind != "audio") continue;
                 string title = tr.TryGetProperty("title", out var tlp) ? (tlp.GetString() ?? "") : "";
+                string prof = tr.TryGetProperty("codec-profile", out var pp) ? (pp.GetString() ?? "") : "";
+                string desc = tr.TryGetProperty("codec-desc", out var dp) ? (dp.GetString() ?? "") : "";
                 if (title.Contains("atmos", StringComparison.OrdinalIgnoreCase)
-                    || title.Contains("joc", StringComparison.OrdinalIgnoreCase))
+                    || title.Contains("joc", StringComparison.OrdinalIgnoreCase)
+                    || prof.Contains("atmos", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("atmos", StringComparison.OrdinalIgnoreCase))
                     return true;
             }
         }
@@ -996,6 +1095,10 @@ internal sealed class MpvPlayer : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Formats verified live audio backend telemetry without assuming unverified channel counts,
+    /// HRTF activation, or specific Windows Spatial Audio encoder brands.
+    /// </summary>
     internal static string FormatAudioOutputSummary(
         string mode,
         string currentAo,
@@ -1006,6 +1109,7 @@ internal sealed class MpvPlayer : IDisposable
     {
         string ep = string.IsNullOrWhiteSpace(probe.FriendlyName) ? "Windows Default" : probe.FriendlyName;
         string khz = outRate >= 1000 ? $"{Math.Round(outRate / 100.0) / 10.0:0.#} kHz" : "";
+        string ao = currentAo ?? "";
 
         if (outFormat.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase))
         {
@@ -1013,13 +1117,6 @@ internal sealed class MpvPlayer : IDisposable
             return $"WASAPI Exclusive · Bitstream ({bsCodec}) · {ep}";
         }
 
-        if (currentAo.Equals("openal", StringComparison.OrdinalIgnoreCase) || mode == "hrtf")
-        {
-            string ch = string.IsNullOrEmpty(outChannels) ? "7.1" : outChannels;
-            return $"OpenAL Soft · {ch} -> 3D Binaural HRTF · {ep}";
-        }
-
-        string chLabel = string.IsNullOrEmpty(outChannels) ? (mode == "stereo" ? "Stereo" : "7.1") : outChannels;
         string fmtLabel = outFormat switch
         {
             "float" => "32-bit float",
@@ -1028,18 +1125,34 @@ internal sealed class MpvPlayer : IDisposable
             "s16" => "16-bit",
             _ => outFormat
         };
-        string chain = string.Join(" ", new[] { chLabel, fmtLabel, khz }.Where(s => !string.IsNullOrEmpty(s)));
+        string chain = string.Join(" ", new[] { outChannels, fmtLabel, khz }.Where(s => !string.IsNullOrEmpty(s)));
+        if (string.IsNullOrEmpty(chain)) chain = "Format pending";
 
-        if (mode == "passthrough")
-            return $"WASAPI Exclusive · {chain} · {ep}";
+        // Only report OpenAL HRTF when current-ao is actually openal (never when it fell back to wasapi).
+        if (ao.Equals("openal", StringComparison.OrdinalIgnoreCase))
+        {
+            string inCh = string.IsNullOrEmpty(outChannels) ? "PCM" : outChannels;
+            return $"OpenAL Soft · {inCh} -> 3D Binaural HRTF · {ep}";
+        }
 
-        if (mode == "stereo")
-            return $"WASAPI Shared · {chain} · {ep}";
+        string backend = string.IsNullOrEmpty(ao)
+            ? "Audio output pending"
+            : ao.Equals("wasapi", StringComparison.OrdinalIgnoreCase)
+                ? (mode == "passthrough" ? "WASAPI Exclusive" : "WASAPI Shared")
+                : ao.ToUpperInvariant();
+
+        if (mode == "hrtf")
+            return $"{backend} (HRTF fallback) · {chain} · {ep}";
+
+        if (mode == "passthrough" || mode == "stereo")
+            return $"{backend} · {chain} · {ep}";
 
         string spatialTag = probe.SpatialActive
-            ? "Windows Spatial Audio Active"
-            : "Spatial Off in Windows Sound";
-        return $"WASAPI Shared · {chain} · {spatialTag} ({ep})";
+            ? (probe.MaxDynamicObjects > 0
+                ? $"Windows Spatial Audio Active ({probe.MaxDynamicObjects} obj)"
+                : "Windows Spatial Audio Active")
+            : "Windows Spatial Audio Off";
+        return $"{backend} · {chain} · {spatialTag} · {ep}";
     }
 
     private void EventLoop()
@@ -1055,6 +1168,33 @@ internal sealed class MpvPlayer : IDisposable
             int sess = _session;
             switch (ev.EventId)
             {
+                case MpvNative.EventLogMessage:
+                    if (ev.Data != IntPtr.Zero)
+                    {
+                        var lm = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(ev.Data);
+                        string pfx = lm.Prefix != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Prefix) ?? "") : "";
+                        if (pfx.Contains("d3d11", StringComparison.OrdinalIgnoreCase)
+                            || pfx.Contains("libplacebo", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string txt = lm.Text != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Text) ?? "") : "";
+                            string lvl = lm.Level != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Level) ?? "") : "";
+                            if (lvl.Equals("error", StringComparison.OrdinalIgnoreCase)
+                                && (txt.Contains("shader", StringComparison.OrdinalIgnoreCase)
+                                    || txt.Contains("glsl", StringComparison.OrdinalIgnoreCase)
+                                    || txt.Contains("compile", StringComparison.OrdinalIgnoreCase)
+                                    || txt.Contains("hook", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                _lastShaderError = txt.Trim();
+                            }
+                            string fmt = _confirmedSwapchainFormat;
+                            string csp = _confirmedSwapchainColorspace;
+                            ParseSwapchainLogLine(pfx, txt, ref fmt, ref csp);
+                            _confirmedSwapchainFormat = fmt;
+                            _confirmedSwapchainColorspace = csp;
+                        }
+                    }
+                    break;
+
                 case MpvNative.EventFileLoaded:
                     _durationSec = MpvNative.GetDouble(_mpv, "duration");
                     string gamma = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
@@ -1065,10 +1205,10 @@ internal sealed class MpvPlayer : IDisposable
                     double fps = MpvNative.GetDouble(_mpv, "container-fps");
                     if (fps <= 0) fps = MpvNative.GetDouble(_mpv, "estimated-vf-fps");
                     Volatile.Write(ref _lastVideoFps, fps);
-                    _toneSessionId = sess;
+                    _toneSessionId = _isLive ? 0 : sess;
                     _prepared = true;
                     ApplyVideoPipelineInternal();
-                    ApplyToneString(_pendingTone);
+                    ApplyToneString(_isLive ? "" : (_sessionHasTone ? _pendingTone : DefaultToneString));
                     ApplyAfrInternal();
                     _emit("prepared", "null", sess);
                     if (_wantPlay) MpvNative.mpv_set_property_string(_mpv, "pause", "no");
@@ -1133,7 +1273,7 @@ internal sealed class MpvPlayer : IDisposable
                         string txt = sp != IntPtr.Zero ? (Marshal.PtrToStringUTF8(sp) ?? "") : "";
                         _emit("subtitle", JsonSerializer.Serialize(txt), sess);
                     }
-                    else if ((name == "video-params/gamma" || name == "video-params/colormatrix") && _prepared)
+                    else if ((name == "video-params/gamma" || name == "video-params/colormatrix") && _prepared && !_isLive)
                     {
                         string g = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
                         string m = MpvNative.GetString(_mpv, "video-params/colormatrix") ?? "";
@@ -1144,7 +1284,17 @@ internal sealed class MpvPlayer : IDisposable
                         {
                             _hdrKind = kind;
                             _isHdrSource = nextHdr;
-                            ApplyToneString(_pendingTone);
+                            ApplyToneString(_sessionHasTone ? _pendingTone : DefaultToneString);
+                        }
+                    }
+                    else if (name == "container-fps" && prop.Format == MpvNative.FormatDouble && prop.Data != IntPtr.Zero)
+                    {
+                        double lateFps = Marshal.PtrToStructure<double>(prop.Data);
+                        if (lateFps > 0 && Math.Abs(lateFps - Volatile.Read(ref _lastVideoFps)) > 0.05)
+                        {
+                            Volatile.Write(ref _lastVideoFps, lateFps);
+                            if (_prepared && _afrMode == "always" && _isFullscreen())
+                                _displayRefresh.MatchFrameRate(_hwnd, lateFps);
                         }
                     }
                     break;

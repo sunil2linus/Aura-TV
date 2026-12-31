@@ -1794,7 +1794,16 @@ final class Player {
                     else { kind = "VIDEO"; index = 0; }
                     extra.put("language", f.language != null ? f.language : "");
                     extra.put("fourCC", f.codecs != null ? f.codecs : (f.sampleMimeType != null ? f.sampleMimeType : ""));
-                    if (type == C.TRACK_TYPE_AUDIO) extra.put("channels", f.channelCount > 0 ? String.valueOf(f.channelCount) : "");
+                    if (type == C.TRACK_TYPE_AUDIO) {
+                        extra.put("channels", f.channelCount > 0 ? String.valueOf(f.channelCount) : "");
+                        if (f.bitrate > 0) extra.put("bitrate", f.bitrate);
+                        if ((f.roleFlags & C.ROLE_FLAG_COMMENTARY) != 0) extra.put("commentary", true);
+                        if ((f.roleFlags & C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) extra.put("visual_impaired", true);
+                        if (MimeTypes.AUDIO_E_AC3_JOC.equals(f.sampleMimeType)
+                                || (f.label != null && f.label.toLowerCase(java.util.Locale.ROOT).contains("atmos"))) {
+                            extra.put("atmos", true);
+                        }
+                    }
                     if (type == C.TRACK_TYPE_VIDEO) {
                         extra.put("Width", f.width); extra.put("Height", f.height);
                         extra.put("FrameRate", f.frameRate > 0 ? String.valueOf(Math.round(f.frameRate)) : "");

@@ -2,6 +2,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
+using System.Windows.Forms;
 
 namespace AuraTV;
 
@@ -33,6 +34,7 @@ internal static class SelfTests
             TestHelperPing();
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
+            TestMpvRuntimeBehavior();
             Console.WriteLine($"AuraTV Windows self-tests passed ({_passed} assertions)");
             return 0;
         }
@@ -215,28 +217,46 @@ internal static class SelfTests
         Assert(!string.IsNullOrWhiteSpace(probe.FriendlyName), "WindowsAudioProbe returns non-empty endpoint name");
         Console.WriteLine($"AudioProbe: endpoint=\"{probe.FriendlyName}\" spatial={probe.SpatialActive} dynObj={probe.MaxDynamicObjects} mask=0x{probe.StaticChannelMask:X}");
 
-        // Audio output telemetry formatting
+        // Audio output telemetry formatting (must report actual backend & never fabricate unverified channels/HRTF)
         var spatialOn = new WindowsAudioProbe.AudioEndpointInfo("id", "RIG 900 MAX", true, 116, 0x3FFF, true);
         var spatialOff = new WindowsAudioProbe.AudioEndpointInfo("id", "AKG N700NC", false, 0, 0x3, false);
         string s1 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOn);
-        Assert(s1.Contains("7.1 32-bit float 48 kHz") && s1.Contains("Windows Spatial Audio Active") && s1.Contains("RIG 900 MAX"), "Spatial active summary formatted");
+        Assert(s1.Contains("7.1 32-bit float 48 kHz") && s1.Contains("Windows Spatial Audio Active (116 obj)") && s1.Contains("RIG 900 MAX"), "Spatial active summary formatted");
         string s2 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOff);
-        Assert(s2.Contains("Spatial Off in Windows Sound") && s2.Contains("AKG N700NC"), "Spatial inactive summary formatted");
+        Assert(s2.Contains("Windows Spatial Audio Off") && s2.Contains("AKG N700NC"), "Spatial inactive summary formatted");
         string s3 = MpvPlayer.FormatAudioOutputSummary("passthrough", "wasapi", "7.1", "spdif-truehd", 48000, spatialOff);
         Assert(s3.Contains("WASAPI Exclusive") && s3.Contains("Bitstream (TRUEHD)"), "TrueHD bitstream summary formatted");
         string s4 = MpvPlayer.FormatAudioOutputSummary("hrtf", "openal", "7.1", "s16", 48000, spatialOff);
-        Assert(s4.Contains("OpenAL Soft") && s4.Contains("3D Binaural HRTF"), "HRTF summary formatted");
+        Assert(s4.Contains("OpenAL Soft") && s4.Contains("3D Binaural HRTF"), "OpenAL HRTF reported when current-ao is openal");
+        string s5 = MpvPlayer.FormatAudioOutputSummary("hrtf", "wasapi", "stereo", "float", 48000, spatialOff);
+        Assert(s5.Contains("HRTF fallback") && !s5.Contains("OpenAL Soft"), "HRTF fallback to WASAPI is reported honestly");
+        string s6 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "", "", 0, spatialOff);
+        Assert(!s6.Contains("7.1") && s6.Contains("Format pending"), "Unavailable audio channel layout is never fabricated as 7.1");
     }
 
     private static void TestWindowsVideoPipeline()
     {
-        // SDR gamut mapping (Rec.709 / Display-P3 / BT.2020)
+        // SDR gamut mapping & explicit signaling vs manual projector override
         Assert(MpvPlayer.NormalizeSdrGamut(null) == "bt709", "Null gamut defaults to bt709");
-        Assert(MpvPlayer.NormalizeSdrGamut("bt2020") == "bt2020", "bt2020 gamut normalized");
+        Assert(MpvPlayer.NormalizeSdrGamut("bt2020") == "bt2020", "bt2020 manual override normalized");
+        Assert(MpvPlayer.NormalizeSdrGamut("bt2020_signaled") == "bt2020_signaled", "bt2020_signaled normalized");
         Assert(MpvPlayer.NormalizeSdrGamut("P3") == "p3", "p3 gamut normalized");
         Assert(MpvPlayer.MpvTargetPrimForGamut("bt2020") == "bt.2020", "bt2020 maps to target-prim=bt.2020");
+        Assert(MpvPlayer.MpvTargetPrimForGamut("bt2020_signaled") == "bt.2020", "bt2020_signaled maps to target-prim=bt.2020");
         Assert(MpvPlayer.MpvTargetPrimForGamut("p3") == "display-p3", "p3 maps to target-prim=display-p3");
         Assert(MpvPlayer.MpvTargetPrimForGamut("bt709") == "bt.709", "bt709 maps to target-prim=bt.709");
+        Assert(MpvPlayer.UsesSignaledColorspaceHint("p3"), "Display-P3 enables target-colorspace-hint signaling");
+        Assert(MpvPlayer.UsesSignaledColorspaceHint("bt2020_signaled"), "BT.2020 signaled enables target-colorspace-hint");
+        Assert(!MpvPlayer.UsesSignaledColorspaceHint("bt2020"), "BT.2020 manual projector override keeps untagged SDR");
+        Assert(!MpvPlayer.UsesSignaledColorspaceHint("bt709"), "Rec.709 keeps standard SDR");
+
+        // Confirmed DXGI swapchain log parsing
+        string scFmt = "", scCsp = "";
+        MpvPlayer.ParseSwapchainLogLine("vo/gpu-next/libplacebo",
+            "New swap chain configuration received from hint: format: R10G10B10A2_UNORM, color space: RGB_FULL_G22_NONE_P2020.",
+            ref scFmt, ref scCsp);
+        Assert(scFmt == "R10G10B10A2_UNORM" && scCsp == "RGB_FULL_G22_NONE_P2020", "Swapchain hint format & colorspace parsed");
+        Assert(MpvPlayer.FormatConfirmedSwapchain("", "") == "Swapchain unverified", "Unverified swapchain reported honestly");
 
         // Paper White -> libplacebo target-peak curve (brighter SDR for 0.6-gain screens)
         Assert(MpvPlayer.TargetPeakForPaperWhite(60) == 203, "60% paper white maps to 203 nits");
@@ -250,13 +270,25 @@ internal static class SelfTests
         Assert(MpvPlayer.DetectHdrKind("hlg", "bt.2020-ncl", 1.0) == "HLG", "HLG detected");
         Assert(MpvPlayer.DetectHdrKind("bt.1886", "bt.709", 1.0) == "", "SDR returns empty hdr kind");
 
-        // Exact RgbToneMap shadow/midtone/gamma GLSL hook generation
-        string glsl = MpvPlayer.BuildHdrTrimGlsl(2, 1, 20);
-        Assert(glsl.Contains("//!HOOK OUTPUT") && glsl.Contains("float uShadows = 1.7;"), "GLSL encodes shadow lift 2*0.85");
-        Assert(glsl.Contains("float uMid = 0.4;"), "GLSL encodes midtone trim +1*0.40");
-        Assert(glsl.Contains("float uGamma = 0.9091;"), "GLSL encodes gamma trim 20/22");
+        // Exact RgbToneMap HDR trim GLSL + 3-tier SDR Cinema Enhancement GLSL generation
+        string glsl = WindowsSdrShader.BuildHdrTrimGlsl(2, 1, 20);
+        Assert(glsl.Contains("//!HOOK OUTPUT") && glsl.Contains("float uShadows = 1.7;"), "HDR GLSL encodes shadow lift 2*0.85");
+        Assert(glsl.Contains("float uMid = 0.4;"), "HDR GLSL encodes midtone trim +1*0.40");
+        Assert(glsl.Contains("float uGamma = 0.9091;"), "HDR GLSL encodes gamma trim 20/22");
 
-        // AFR mode normalization & Windows refresh-rate candidate table
+        Assert(WindowsSdrShader.ResolveTier("perf") == WindowsSdrShader.TierPerformance, "perf tier resolves to 1");
+        Assert(WindowsSdrShader.ResolveTier("high") == WindowsSdrShader.TierHigh, "high tier resolves to 2");
+        Assert(WindowsSdrShader.ResolveTier("pro") == WindowsSdrShader.TierCinemaPro, "pro tier resolves to 3");
+        Assert(WindowsSdrShader.ResolveTier("auto") == WindowsSdrShader.TierCinemaPro, "auto tier resolves to Cinema Pro on desktop");
+        string sdrT1 = WindowsSdrShader.BuildSdrEnhanceGlsl(50, 50, 40, 60, WindowsSdrShader.TierPerformance);
+        string sdrT2 = WindowsSdrShader.BuildSdrEnhanceGlsl(50, 50, 40, 60, WindowsSdrShader.TierHigh);
+        string sdrT3 = WindowsSdrShader.BuildSdrEnhanceGlsl(50, 50, 40, 60, WindowsSdrShader.TierCinemaPro);
+        Assert(sdrT1.Contains("Performance (Tier 1)") && sdrT1.Contains("halfStep"), "Tier 1 SDR shader uses 2-tap diagonal CAS");
+        Assert(sdrT2.Contains("High (Tier 2)") && sdrT2.Contains("smoothSkin"), "Tier 2 SDR shader uses 5-tap skin-protected CAS");
+        Assert(sdrT3.Contains("Cinema Pro (Tier 3)") && sdrT3.Contains("coherence") && sdrT3.Contains("structure"), "Tier 3 SDR shader uses 9-tap isotropic CAS + structure");
+        Assert(sdrT1 != sdrT2 && sdrT2 != sdrT3, "All 3 SDR enhancement quality tiers generate distinct shaders");
+
+        // AFR mode normalization & Windows refresh-rate candidate table + safe no-op restore
         Assert(MpvPlayer.NormalizeAfrMode(null) == "seamless", "Windows AFR defaults to seamless");
         Assert(MpvPlayer.NormalizeAfrMode("always") == "always", "AFR always normalized");
         Assert(MpvPlayer.NormalizeAfrMode("off") == "off", "AFR off normalized");
@@ -266,5 +298,118 @@ internal static class SelfTests
         Assert(c24.Length >= 2 && c24[0] == 24 && c24[1] == 23, "24.0fps prefers 24 Hz then 23 Hz");
         var c50 = WindowsDisplayRefresh.CandidateFrequencies(50.0);
         Assert(c50.Length >= 1 && c50[0] == 50, "50fps prefers 50 Hz");
+        using var afr = new WindowsDisplayRefresh();
+        Assert(!afr.IsSwitched && afr.Restore(), "Unswitched WindowsDisplayRefresh Restore returns true");
+    }
+
+    private static void TestMpvRuntimeBehavior()
+    {
+        string mpvDll = Path.Combine(AppContext.BaseDirectory, "mpv-2.dll");
+        if (!File.Exists(mpvDll)) return;
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), "aura-mpv-selftest-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmpDir);
+        string y4m = Path.Combine(tmpDir, "test.y4m");
+        try
+        {
+            // Minimal 32x32 24fps 48-frame Y4M clip for real libmpv D3D11 + libplacebo runtime tests
+            const int w = 32, h = 32;
+            using (var fs = File.Create(y4m))
+            {
+                byte[] hdr = System.Text.Encoding.ASCII.GetBytes($"YUV4MPEG2 W{w} H{h} F24:1 Ip A1:1 C420jpeg\n");
+                fs.Write(hdr);
+                byte[] frameHdr = System.Text.Encoding.ASCII.GetBytes("FRAME\n");
+                byte[] yPlane = new byte[w * h];
+                byte[] uvPlane = new byte[w * h / 2];
+                Array.Fill(yPlane, (byte)128);
+                Array.Fill(uvPlane, (byte)128);
+                for (int i = 0; i < 48; i++)
+                {
+                    fs.Write(frameHdr);
+                    fs.Write(yPlane);
+                    fs.Write(uvPlane);
+                }
+            }
+
+            using var form = new Form
+            {
+                ShowInTaskbar = false,
+                FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.Manual,
+                Location = new System.Drawing.Point(-32000, -32000),
+                ClientSize = new System.Drawing.Size(64, 64),
+                Opacity = 0.0
+            };
+            form.CreateControl();
+            IntPtr hwnd = form.Handle;
+
+            using var preparedEv = new ManualResetEventSlim(false);
+            using var player = new MpvPlayer(hwnd, (ev, _, _) =>
+            {
+                if (ev == "prepared") preparedEv.Set();
+            }, (_, _, _, _) => { }, () => false);
+
+            Assert(player.IsAvailable, "Real libmpv runtime initializes cleanly");
+            player.SetVolume(0.0);
+
+            // 1. VOD SDR with signaled Display-P3 + Cinema Pro (Tier 3) shader -> live switch to Tier 2 & Tier 1
+            preparedEv.Reset();
+            player.OpenSession(y4m, 1);
+            player.SetProperty("AURA_IS_LIVE", "0");
+            player.SetProperty("AURA_SDR_GAMUT", "p3");
+            player.SetProperty("AURA_SDR_TONE", "auto,75,0,22,0,0,50,50,40,60,pro");
+            player.SetProperty("AURA_AUDIO_MODE", "spatial");
+            player.Prepare();
+            Assert(preparedEv.Wait(8000), "Real libmpv VOD session prepares within 8s");
+            player.Play();
+            Thread.Sleep(350);
+
+            int sess = player.ToneSession();
+            Assert(sess == 1 && player.ToneMode() == "sdr", "VOD SDR session exposes tone controls");
+            using (var st = JsonDocument.Parse(player.StatsJson()))
+            {
+                string qual = st.RootElement.TryGetProperty("sdrQuality", out var qp) ? (qp.GetString() ?? "") : "";
+                string color = st.RootElement.TryGetProperty("sdrColor", out var cp) ? (cp.GetString() ?? "") : "";
+                string buf = st.RootElement.TryGetProperty("sdrBuffer", out var bp) ? (bp.GetString() ?? "") : "";
+                Assert(qual.Contains("Cinema Pro (Tier 3)"), "Stats report active Cinema Pro (Tier 3) GPU shader");
+                Assert(color.Contains("Display-P3 G2.2 (Signaled)"), "Stats report requested Display-P3 Signaled gamut");
+                Console.WriteLine($"MpvRuntime VOD: color=\"{color}\" swapchain=\"{buf}\" qual=\"{qual}\"");
+            }
+
+            Assert(player.AdjustTone(sess, "auto,75,0,22,0,0,50,50,40,60,high"), "Live switch to High (Tier 2) shader");
+            Thread.Sleep(200);
+            Assert(player.StatsJson().Contains("High (Tier 2)"), "Stats reflect High (Tier 2) shader");
+
+            Assert(player.AdjustTone(sess, "auto,75,0,22,0,0,50,50,40,60,perf"), "Live switch to Performance (Tier 1) shader");
+            Thread.Sleep(200);
+            Assert(player.StatsJson().Contains("Performance (Tier 1)"), "Stats reflect Performance (Tier 1) shader");
+            Assert(string.IsNullOrEmpty(player.LastShaderError), "All 3 SDR Cinema shaders compiled with zero libplacebo errors: " + player.LastShaderError);
+
+            // 2. Session isolation: open Live TV without setting AURA_SDR_TONE or AURA_SDR_GAMUT
+            preparedEv.Reset();
+            player.OpenSession(y4m, 2);
+            player.SetProperty("AURA_IS_LIVE", "1");
+            player.Prepare();
+            Assert(preparedEv.Wait(8000), "Real libmpv Live TV session prepares within 8s");
+            player.Play();
+            Thread.Sleep(250);
+
+            Assert(player.ToneSession() == 0, "Live TV session does not expose VOD tone controls");
+            string liveStats = player.StatsJson();
+            Assert(liveStats.Contains("Rec.709 G2.2") && !liveStats.Contains("Display-P3"), "Live TV does not inherit VOD wide gamut");
+            Assert(!liveStats.Contains("Tier 1") && !liveStats.Contains("Tier 2") && !liveStats.Contains("Tier 3"), "Live TV does not inherit VOD SDR Cinema shaders");
+
+            // 3. Audio devices & status JSON are valid during live runtime
+            using (var devs = JsonDocument.Parse(player.AudioDevicesJson()))
+                Assert(devs.RootElement.ValueKind == JsonValueKind.Array && devs.RootElement.GetArrayLength() >= 1, "AudioDevicesJson returns at least Auto");
+            using (var astat = JsonDocument.Parse(player.AudioStatusJson()))
+                Assert(astat.RootElement.TryGetProperty("spatialActive", out _), "AudioStatusJson reports Windows spatialActive");
+
+            player.Close();
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
     }
 }

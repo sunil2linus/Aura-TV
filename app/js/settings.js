@@ -486,7 +486,7 @@
         var engine = "media3";
         if (TV.WINDOWS && global.APLAndroid && TV.tone) {
             var rawWinGamut = TV.pref("sdrColorMode");
-            var winGamut = (rawWinGamut === "p3" || rawWinGamut === "bt2020") ? rawWinGamut : "bt709";
+            var winGamut = (rawWinGamut === "p3" || rawWinGamut === "bt2020" || rawWinGamut === "bt2020_signaled") ? rawWinGamut : "bt709";
             var winAfr = TV.pref("matchFrameRate") || "seamless";
             var syncWinTone = function () {
                 try {
@@ -498,7 +498,8 @@
                             : (TV.tone.sdrFields && TV.tone.sdrFields.length >= 5
                                 ? [TV.tone.read(TV.tone.sdrFields[1]), TV.tone.read(TV.tone.sdrFields[2]), TV.tone.read(TV.tone.sdrFields[3]), TV.tone.read(TV.tone.sdrFields[4])]
                                 : ["0", "0", "0", "0"]);
-                        global.APLAndroid.property("AURA_SDR_TONE", hdrVals.concat(sdrSliders).join(","));
+                        var sdrQual = (TV.tone.sdrFields && TV.tone.sdrFields.length >= 6) ? TV.tone.read(TV.tone.sdrFields[5]) : "auto";
+                        global.APLAndroid.property("AURA_SDR_TONE", hdrVals.concat(sdrSliders, sdrQual).join(","));
                     }
                 } catch (e) {}
             };
@@ -507,19 +508,26 @@
                 global.APLAndroid.property("AURA_AFR", winAfr);
                 syncWinTone();
             } catch (e) {}
+            var winGamutLabel = {
+                bt709: "Rec.709 (Default)",
+                p3: "Display-P3 Wide SDR (Signaled)",
+                bt2020_signaled: "BT.2020 Wide SDR (Signaled)",
+                bt2020: "BT.2020 SDR (Manual Projector Override)"
+            }[winGamut] || "Rec.709 (Default)";
             playbackRows.push({
                 label: "SDR Output Color Gamut",
-                value: winGamut === "p3" ? "Display-P3 Wide SDR" : (winGamut === "bt2020" ? "BT.2020 SDR (Manual Projector)" : "Rec.709 (Default)"),
+                value: winGamutLabel,
                 acc: "chevron",
-                desc: "10-bit Direct3D11 Gamma 2.2 SDR output via libplacebo (decodes full Dolby Vision Profiles 5/7/8 & HDR10). Use BT.2020 SDR for a TriChroma projector set to Rec.2020 (such as Hisense 100L9G), Display-P3 for P3 displays, or Rec.709 for standard SDR screens.",
+                desc: "Rec.709 works on all displays. Signaled Display-P3 / BT.2020 enable mpv target color-space hinting (DXGI RGB_FULL_G22_NONE_P2020) so Windows and wide-gamut displays interpret colors accurately. Manual Projector Override outputs untagged 10-bit BT.2020 G2.2 pixels—use ONLY when your projector (e.g. Hisense 100L9G) is manually locked to Rec.2020 SDR. Check Stream Info -> SDR Buffer to verify the active swapchain.",
                 run: function () {
                     choose("SDR Output Color Gamut", "sdrColorMode", [
                         ["bt709", "Rec.709 (Default)"],
-                        ["p3", "Display-P3 Wide SDR"],
-                        ["bt2020", "BT.2020 SDR (Manual Projector)"]
+                        ["p3", "Display-P3 Wide SDR (Signaled)"],
+                        ["bt2020_signaled", "BT.2020 Wide SDR (Signaled)"],
+                        ["bt2020", "BT.2020 SDR (Manual Projector Override)"]
                     ], function () {
                         try { global.APLAndroid.property("AURA_SDR_GAMUT", TV.pref("sdrColorMode") || "bt709"); } catch (e) {}
-                    });
+                    }, winGamut);
                 }
             });
             TV.tone.fields.forEach(function (field) {
@@ -531,8 +539,9 @@
             if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
                 var winSdrPreset = TV.tone.read(TV.tone.sdrFields[0]);
                 TV.tone.sdrFields.forEach(function (field, idx) {
-                    if (field.key === "sdrQuality") return;
-                    if (idx > 0 && winSdrPreset !== "custom") return;
+                    var isQuality = field.key === "sdrQuality";
+                    if (idx > 0 && !isQuality && winSdrPreset !== "custom") return;
+                    if (isQuality && winSdrPreset === "off") return;
                     var v = TV.tone.read(field), text = "";
                     field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
                     playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
@@ -543,7 +552,7 @@
                 label: "Match Content Frame Rate",
                 value: { off: T("Off"), seamless: "Seamless (Smooth 24p Resample)", always: "Always (Switch Fullscreen Hz)" }[winAfr] || "Seamless (Smooth 24p Resample)",
                 acc: "chevron",
-                desc: "Seamless eliminates 24fps-on-60Hz pulldown judder via libmpv display-resample with zero HDMI blackout. Always switches your display to exact 23.976/24/50/60 Hz while fullscreen and restores desktop Hz when you stop.",
+                desc: "Seamless eliminates 24fps-on-60Hz pulldown judder via libmpv display-resample with zero HDMI blackout (recommended default). Always switches your display to exact 23.976/24/50/60 Hz while fullscreen and restores desktop Hz when you stop.",
                 run: function () {
                     choose("Match Content Frame Rate", "matchFrameRate", [
                         ["seamless", "Seamless · Smooth 24p Resample (Recommended)"],
