@@ -1348,6 +1348,11 @@
             if (s.audioEndpoint) row("Audio device", s.audioEndpoint);
             row("Windows spatial sound", s.audioSpatialFormat);
         }
+        if (TV.WINDOWS && s.objectStatus) {
+            row("Headphone rendering", s.objectStatus);
+            if (+s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
+                row("Headphone tip", "Turn off Windows spatial sound");
+        }
         if (TV.WINDOWS && s.audioDelivery)
             row("Audio delivery", s.audioDelivery);
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");

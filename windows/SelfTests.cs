@@ -46,6 +46,50 @@ internal static class SelfTests
         }
     }
 
+    internal static int TestAtmos(string path)
+    {
+        try
+        {
+            Assert(File.Exists(path), "Supply a local TrueHD Atmos or DD+ JOC file");
+            Assert(WindowsObjectAudio.State == "ready", "Install the headphone pack in Windows Audio settings first");
+            using var form = new Form { ShowInTaskbar = false, ClientSize = new(320,180) };
+            using var ready = new ManualResetEventSlim();
+            using var player = new MpvPlayer(form.Handle, (ev, _, _) =>
+                { if (ev == "prepared") ready.Set(); }, (_, _, _, _) => { });
+            player.SetVolume(0);
+            int id = 0;
+            foreach (string mode in new[] { "objects", "spatial", "objects" })
+            {
+                ready.Reset();
+                player.OpenSession(Path.GetFullPath(path), ++id);
+                player.SetAudioMode(mode, false);
+                player.Prepare();
+                Assert(ready.Wait(8000), "Sample opened");
+                player.Play();
+                bool readyAudio = false;
+                for (int i = 0; i < 50; ++i)
+                {
+                    Thread.Sleep(100);
+                    using var info = JsonDocument.Parse(player.StatsJson());
+                    var stats = info.RootElement;
+                    if (!stats.TryGetProperty("audioObjects", out var count)) continue;
+                    string output = stats.GetProperty("audioOutput").GetString() ?? "";
+                    if (!output.StartsWith("WASAPI Shared") || output.Contains("pending") ||
+                        player.PositionMs() < 250) continue;
+                    if (mode == "objects" && (count.GetInt32() == 0 || !output.Contains("stereo"))) continue;
+                    Assert(mode == "objects" || count.GetInt32() == 0, "No stale objects after changing engine");
+                    Console.WriteLine($"{mode} · {count.GetInt32()} objects · {output}");
+                    readyAudio = true;
+                    break;
+                }
+                Assert(readyAudio, "Expected " + mode + " output on the default track");
+                player.Stop();
+            }
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+    }
+
     private static void TestMovieBoundaries()
     {
         // Single-word titles (e.g. King, Alcohol) require exact year + exact title prefix (no English/anime leaks)
@@ -198,6 +242,25 @@ internal static class SelfTests
 
     private static void TestWindowsAudioPipeline()
     {
+        Assert(MpvPlayer.NormalizeAudioMode("OBJECTS") == "objects", "Object mode is opt-in");
+        const string profile = "Dolby TrueHD + Dolby Atmos · LFE+15 objects · DialNorm -31 dB";
+        Assert(MpvPlayer.RenderedObjectCount("truehd", "orender", profile, 2) == 15, "TrueHD binaural object count");
+        Assert(MpvPlayer.RenderedObjectCount("eac3", "orender", "Dolby Digital Plus · LFE+11 objects", 2) == 11, "DD+ JOC binaural object count");
+        Assert(MpvPlayer.RenderedObjectCount("truehd", "truehd", profile, 2) == 0, "Native PCM does not imply rendering");
+        Assert(MpvPlayer.RenderedObjectCount("truehd", "orender", profile, 12) == 0, "A speaker layout is not headphone output");
+        Assert(MpvPlayer.RenderedObjectCount("truehd", "orender", "Dolby Atmos", 2) == 0, "An Atmos label does not prove object decode");
+        Assert(MpvPlayer.RenderedObjectCount("ac3", "orender", profile, 2) == 0, "Ignore non-Atmos codecs");
+        Assert(MpvPlayer.RenderedObjectCount("eac3", "orender", null, 2) == 0, "Wait for a decoded profile");
+        string untrusted = Path.GetTempFileName();
+        try
+        {
+            bool rejected = false;
+            try { WindowsObjectAudio.Extract(untrusted, untrusted, untrusted); }
+            catch (InvalidDataException) { rejected = true; }
+            Assert(rejected, "Reject unverified object packs before extraction");
+        }
+        finally { File.Delete(untrusted); }
+
         // Audio mode normalization
         Assert(MpvPlayer.NormalizeAudioMode(null) == "spatial", "Null audio mode defaults to spatial");
         Assert(MpvPlayer.NormalizeAudioMode("INVALID") == "spatial", "Unknown audio mode defaults to spatial");

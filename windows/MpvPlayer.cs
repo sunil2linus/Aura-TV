@@ -16,6 +16,9 @@ internal sealed partial class MpvPlayer : IDisposable
     private readonly WindowsGpuProbe.GpuInfo _gpuInfo = WindowsGpuProbe.ProbePrimary();
     private readonly object _lock = new();
 
+    private MpvNative _api = null!;
+    private volatile bool _objectEngine;
+    private volatile bool _stopReader;
     private IntPtr _mpv;
     private Thread? _eventThread;
     private volatile bool _disposed;
@@ -116,12 +119,15 @@ internal sealed partial class MpvPlayer : IDisposable
         catch { return -1; }
     }
 
-    private void InitMpv()
+    private void InitMpv(MpvNative? objects = null)
     {
         try
         {
+            _stopReader = false;
+            _objectEngine = objects != null;
+            _api = objects ?? MpvNative.Default.Value;
             WindowsAudioProbe.EnsureOpenAlHrtfConfig();
-            _mpv = MpvNative.mpv_create();
+            _mpv = _api.mpv_create();
             if (_mpv == IntPtr.Zero)
             {
                 _unavailableReason = "mpv_create failed";
@@ -134,86 +140,89 @@ internal sealed partial class MpvPlayer : IDisposable
             try { Directory.CreateDirectory(shaderCacheDir); } catch { }
 
             long wid = _hwnd.ToInt64();
-            MpvNative.mpv_set_option(_mpv, "wid", MpvNative.FormatInt64, ref wid);
-            MpvNative.mpv_set_option_string(_mpv, "vo", "gpu-next,gpu");
-            MpvNative.mpv_set_option_string(_mpv, "hwdec", "d3d11va,auto-safe");
-            MpvNative.mpv_set_option_string(_mpv, "vd-lavc-dr", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "gpu-context", "d3d11");
-            MpvNative.mpv_set_option_string(_mpv, "d3d11-flip", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "swapchain-depth", "3");
-            MpvNative.mpv_set_option_string(_mpv, "gpu-shader-cache", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "gpu-shader-cache-dir", shaderCacheDir);
+            _api.mpv_set_option(_mpv, "wid", MpvNative.FormatInt64, ref wid);
+            _api.mpv_set_option_string(_mpv, "vo", "gpu-next,gpu");
+            _api.mpv_set_option_string(_mpv, "hwdec", "d3d11va,auto-safe");
+            _api.mpv_set_option_string(_mpv, "vd-lavc-dr", "yes");
+            _api.mpv_set_option_string(_mpv, "gpu-context", "d3d11");
+            _api.mpv_set_option_string(_mpv, "d3d11-flip", "yes");
+            _api.mpv_set_option_string(_mpv, "swapchain-depth", "3");
+            _api.mpv_set_option_string(_mpv, "gpu-shader-cache", "yes");
+            _api.mpv_set_option_string(_mpv, "gpu-shader-cache-dir", shaderCacheDir);
             // Fast 4K pipeline: hardware bilinear chroma upscaling eliminates 2 full-4K Lanczos passes (~24% GPU savings)
             // and hdr-contrast-recovery=0 eliminates 3 full-4K blur-pyramid passes (~20% GPU savings).
-            MpvNative.mpv_set_option_string(_mpv, "cscale", "bilinear");
-            MpvNative.mpv_set_option_string(_mpv, "dscale", "bilinear");
-            MpvNative.mpv_set_option_string(_mpv, "scale", lowGpu ? "bilinear" : "spline36");
-            if (lowGpu) MpvNative.mpv_set_option_string(_mpv, "fbo-format", "rgb10_a2");
-            MpvNative.mpv_set_option_string(_mpv, "target-colorspace-hint", "no");
-            MpvNative.mpv_set_option_string(_mpv, "d3d11-output-format", "rgb10_a2");
-            MpvNative.mpv_set_option_string(_mpv, "target-trc", "gamma2.2");
-            MpvNative.mpv_set_option_string(_mpv, "target-prim", "bt.709");
-            MpvNative.mpv_set_option_string(_mpv, "tone-mapping", "spline");
-            MpvNative.mpv_set_option_string(_mpv, "gamut-mapping-mode", "perceptual");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-compute-peak", lowGpu ? "no" : "yes");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-peak-percentile", "99.8");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-peak-decay-rate", "20");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-scene-threshold-low", "1");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-scene-threshold-high", "3");
-            MpvNative.mpv_set_option_string(_mpv, "hdr-contrast-recovery", "0");
-            MpvNative.mpv_set_option_string(_mpv, "target-peak", "135");
-            MpvNative.mpv_set_option_string(_mpv, "dither-depth", "auto");
-            MpvNative.mpv_set_option_string(_mpv, "dither", lowGpu ? "ordered" : "fruit");
-            MpvNative.mpv_set_option_string(_mpv, "video-sync", lowGpu ? "audio" : "display-resample");
-            MpvNative.mpv_set_option_string(_mpv, "interpolation", lowGpu ? "no" : "yes");
-            MpvNative.mpv_set_option_string(_mpv, "tscale", "oversample");
-            MpvNative.mpv_set_option_string(_mpv, "idle", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "keep-open", "no");
-            MpvNative.mpv_set_option_string(_mpv, "osc", "no");
-            MpvNative.mpv_set_option_string(_mpv, "osd-level", "0");
-            MpvNative.mpv_set_option_string(_mpv, "input-default-bindings", "no");
-            MpvNative.mpv_set_option_string(_mpv, "input-vo-keyboard", "no");
-            MpvNative.mpv_set_option_string(_mpv, "ytdl", "no");
-            MpvNative.mpv_set_option_string(_mpv, "sub-auto", "no");
-            MpvNative.mpv_set_option_string(_mpv, "sid", "no");
-            MpvNative.mpv_set_option_string(_mpv, "sub-visibility", "no");
-            MpvNative.mpv_set_option_string(_mpv, "audio-client-name", "Aura TV");
-            MpvNative.mpv_set_option_string(_mpv, "ao", "wasapi");
-            MpvNative.mpv_set_option_string(_mpv, "audio-exclusive", "no");
-            MpvNative.mpv_set_option_string(_mpv, "audio-spdif", "");
-            MpvNative.mpv_set_option_string(_mpv, "audio-channels", "7.1,5.1,stereo");
-            MpvNative.mpv_set_option_string(_mpv, "ad-lavc-ac3drc", "0");
-            MpvNative.mpv_set_option_string(_mpv, "ad-lavc-downmix", "no");
-            MpvNative.mpv_set_option_string(_mpv, "audio-swresample-o", "resampler=soxr,precision=20");
-            MpvNative.mpv_set_option_string(_mpv, "audio-normalize-downmix", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "audio-pitch-correction", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "audio-stream-silence", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "gapless-audio", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "openal-direct-channels", "no");
-            MpvNative.mpv_set_option_string(_mpv, "network-timeout", "20");
-            MpvNative.mpv_set_option_string(_mpv, "cache", "yes");
-            MpvNative.mpv_set_option_string(_mpv, "demuxer-max-bytes", "192MiB");
-            MpvNative.mpv_set_option_string(_mpv, "demuxer-max-back-bytes", "48MiB");
+            _api.mpv_set_option_string(_mpv, "cscale", "bilinear");
+            _api.mpv_set_option_string(_mpv, "dscale", "bilinear");
+            _api.mpv_set_option_string(_mpv, "scale", lowGpu ? "bilinear" : "spline36");
+            if (lowGpu) _api.mpv_set_option_string(_mpv, "fbo-format", "rgb10_a2");
+            _api.mpv_set_option_string(_mpv, "target-colorspace-hint", "no");
+            _api.mpv_set_option_string(_mpv, "d3d11-output-format", "rgb10_a2");
+            _api.mpv_set_option_string(_mpv, "target-trc", "gamma2.2");
+            _api.mpv_set_option_string(_mpv, "target-prim", "bt.709");
+            _api.mpv_set_option_string(_mpv, "tone-mapping", "spline");
+            _api.mpv_set_option_string(_mpv, "gamut-mapping-mode", "perceptual");
+            _api.mpv_set_option_string(_mpv, "hdr-compute-peak", lowGpu ? "no" : "yes");
+            _api.mpv_set_option_string(_mpv, "hdr-peak-percentile", "99.8");
+            _api.mpv_set_option_string(_mpv, "hdr-peak-decay-rate", "20");
+            _api.mpv_set_option_string(_mpv, "hdr-scene-threshold-low", "1");
+            _api.mpv_set_option_string(_mpv, "hdr-scene-threshold-high", "3");
+            _api.mpv_set_option_string(_mpv, "hdr-contrast-recovery", "0");
+            _api.mpv_set_option_string(_mpv, "target-peak", "135");
+            _api.mpv_set_option_string(_mpv, "dither-depth", "auto");
+            _api.mpv_set_option_string(_mpv, "dither", lowGpu ? "ordered" : "fruit");
+            _api.mpv_set_option_string(_mpv, "video-sync", lowGpu ? "audio" : "display-resample");
+            _api.mpv_set_option_string(_mpv, "interpolation", lowGpu ? "no" : "yes");
+            _api.mpv_set_option_string(_mpv, "tscale", "oversample");
+            _api.mpv_set_option_string(_mpv, "idle", "yes");
+            _api.mpv_set_option_string(_mpv, "keep-open", "no");
+            _api.mpv_set_option_string(_mpv, "osc", "no");
+            _api.mpv_set_option_string(_mpv, "osd-level", "0");
+            _api.mpv_set_option_string(_mpv, "input-default-bindings", "no");
+            _api.mpv_set_option_string(_mpv, "input-vo-keyboard", "no");
+            _api.mpv_set_option_string(_mpv, "ytdl", "no");
+            _api.mpv_set_option_string(_mpv, "sub-auto", "no");
+            _api.mpv_set_option_string(_mpv, "sid", "no");
+            _api.mpv_set_option_string(_mpv, "sub-visibility", "no");
+            _api.mpv_set_option_string(_mpv, "audio-client-name", "Aura TV");
+            _api.mpv_set_option_string(_mpv, "ao", "wasapi");
+            _api.mpv_set_option_string(_mpv, "audio-exclusive", "no");
+            _api.mpv_set_option_string(_mpv, "audio-spdif", "");
+            _api.mpv_set_option_string(_mpv, "audio-channels", "7.1,5.1,stereo");
+            _api.mpv_set_option_string(_mpv, "ad-lavc-ac3drc", "0");
+            _api.mpv_set_option_string(_mpv, "ad-lavc-downmix", "no");
+            // The optional engine's FFmpeg is built without libsoxr.
+            if (!_objectEngine) _api.mpv_set_option_string(_mpv, "audio-swresample-o", "resampler=soxr,precision=20");
+            _api.mpv_set_option_string(_mpv, "audio-normalize-downmix", "yes");
+            _api.mpv_set_option_string(_mpv, "audio-pitch-correction", "yes");
+            _api.mpv_set_option_string(_mpv, "audio-stream-silence", "yes");
+            _api.mpv_set_option_string(_mpv, "gapless-audio", _objectEngine ? "weak" : "yes");
+            _api.mpv_set_option_string(_mpv, "openal-direct-channels", "no");
+            _api.mpv_set_option_string(_mpv, "network-timeout", "20");
+            _api.mpv_set_option_string(_mpv, "cache", "yes");
+            _api.mpv_set_option_string(_mpv, "demuxer-max-bytes", "192MiB");
+            _api.mpv_set_option_string(_mpv, "demuxer-max-back-bytes", "48MiB");
 
-            int err = MpvNative.mpv_initialize(_mpv);
+            if (_objectEngine) WindowsObjectAudio.Configure(_api, _mpv);
+            int err = _api.mpv_initialize(_mpv);
             if (err < 0)
             {
-                _unavailableReason = MpvNative.ErrorString(err);
-                MpvNative.mpv_terminate_destroy(_mpv);
+                _unavailableReason = _api.ErrorString(err);
+                _api.mpv_terminate_destroy(_mpv);
                 _mpv = IntPtr.Zero;
                 return;
             }
 
-            MpvNative.mpv_observe_property(_mpv, 1, "time-pos", MpvNative.FormatDouble);
-            MpvNative.mpv_observe_property(_mpv, 2, "duration", MpvNative.FormatDouble);
-            MpvNative.mpv_observe_property(_mpv, 3, "paused-for-cache", MpvNative.FormatFlag);
-            MpvNative.mpv_observe_property(_mpv, 4, "sub-text", MpvNative.FormatString);
-            MpvNative.mpv_observe_property(_mpv, 5, "video-params/primaries", MpvNative.FormatString);
-            MpvNative.mpv_observe_property(_mpv, 6, "video-params/gamma", MpvNative.FormatString);
-            MpvNative.mpv_observe_property(_mpv, 7, "video-params/colormatrix", MpvNative.FormatString);
-            MpvNative.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
-            MpvNative.mpv_request_log_messages(_mpv, "v");
+            _api.mpv_observe_property(_mpv, 1, "time-pos", MpvNative.FormatDouble);
+            _api.mpv_observe_property(_mpv, 2, "duration", MpvNative.FormatDouble);
+            _api.mpv_observe_property(_mpv, 3, "paused-for-cache", MpvNative.FormatFlag);
+            _api.mpv_observe_property(_mpv, 4, "sub-text", MpvNative.FormatString);
+            _api.mpv_observe_property(_mpv, 5, "video-params/primaries", MpvNative.FormatString);
+            _api.mpv_observe_property(_mpv, 6, "video-params/gamma", MpvNative.FormatString);
+            _api.mpv_observe_property(_mpv, 7, "video-params/colormatrix", MpvNative.FormatString);
+            _api.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
+            _api.mpv_request_log_messages(_mpv, "v");
 
+            _unavailableReason = "";
             _available = true;
             _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "aura-mpv-events" };
             _eventThread.Start();
@@ -302,6 +311,10 @@ internal sealed partial class MpvPlayer : IDisposable
             else if (key.Equals("AURA_AFR", StringComparison.OrdinalIgnoreCase))
             {
                 SetAfrMode(value);
+            }
+            else if (key.Equals("AURA_INSTALL_OBJECT_AUDIO", StringComparison.OrdinalIgnoreCase))
+            {
+                if (value == "install") WindowsObjectAudio.Install();
             }
             else if (key.Equals("AURA_AUDIO_MODE", StringComparison.OrdinalIgnoreCase))
             {
@@ -394,23 +407,23 @@ internal sealed partial class MpvPlayer : IDisposable
         try
         {
             double zero = 0.0;
-            MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+            _api.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property_string(_mpv, "deband", "no");
             _guard.Reset();
             ClearLut();
-            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+            _api.mpv_set_property_string(_mpv, "glsl-shaders", "");
             bool defaultPeak = ShouldUseHdrComputePeak(true, "", _gpuInfo.IsLowPowerIntegrated);
-            MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
-            MpvNative.mpv_set_property_string(_mpv, "target-peak", "135");
-            MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
-            MpvNative.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
-            MpvNative.mpv_set_property_string(_mpv, "target-prim", "bt.709");
-            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", "no");
-            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
+            _api.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
+            _api.mpv_set_property_string(_mpv, "target-peak", "135");
+            _api.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
+            _api.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
+            _api.mpv_set_property_string(_mpv, "target-prim", "bt.709");
+            _api.mpv_set_property_string(_mpv, "target-colorspace-hint", "no");
+            _api.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
             _activeTargetPeak = 135;
             _activeAdaptive = true;
             _activeComputePeak = defaultPeak;
@@ -427,12 +440,12 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             string gamut = EffectiveGamut;
             bool signaled = UsesSignaledColorspaceHint(gamut);
-            MpvNative.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
-            MpvNative.mpv_set_property_string(_mpv, "target-prim", MpvTargetPrimForGamut(gamut));
-            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
-            MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", signaled ? "yes" : "no");
-            MpvNative.mpv_set_property_string(_mpv, "tone-mapping", "spline");
-            MpvNative.mpv_set_property_string(_mpv, "gamut-mapping-mode", _guard.Efficient ? "relative" : "perceptual");
+            _api.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
+            _api.mpv_set_property_string(_mpv, "target-prim", MpvTargetPrimForGamut(gamut));
+            _api.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
+            _api.mpv_set_property_string(_mpv, "target-colorspace-hint", signaled ? "yes" : "no");
+            _api.mpv_set_property_string(_mpv, "tone-mapping", "spline");
+            _api.mpv_set_property_string(_mpv, "gamut-mapping-mode", _guard.Efficient ? "relative" : "perceptual");
         }
         catch { }
     }
@@ -446,13 +459,13 @@ internal sealed partial class MpvPlayer : IDisposable
             if (m == "off")
             {
                 _displayRefresh.Restore();
-                MpvNative.mpv_set_property_string(_mpv, "video-sync", "audio");
-                MpvNative.mpv_set_property_string(_mpv, "interpolation", "no");
+                _api.mpv_set_property_string(_mpv, "video-sync", "audio");
+                _api.mpv_set_property_string(_mpv, "interpolation", "no");
             }
             else if (m == "always")
             {
-                MpvNative.mpv_set_property_string(_mpv, "video-sync", "display-resample");
-                MpvNative.mpv_set_property_string(_mpv, "interpolation", "no");
+                _api.mpv_set_property_string(_mpv, "video-sync", "display-resample");
+                _api.mpv_set_property_string(_mpv, "interpolation", "no");
                 double fps = Volatile.Read(ref _lastVideoFps);
                 if (_prepared && _isFullscreen() && fps > 0)
                     _displayRefresh.MatchFrameRate(_hwnd, fps);
@@ -463,9 +476,9 @@ internal sealed partial class MpvPlayer : IDisposable
             {
                 _displayRefresh.Restore();
                 bool interp = ShouldUseInterpolation(m, _gpuInfo.IsLowPowerIntegrated);
-                MpvNative.mpv_set_property_string(_mpv, "video-sync", "display-resample");
-                MpvNative.mpv_set_property_string(_mpv, "interpolation", interp ? "yes" : "no");
-                if (interp) MpvNative.mpv_set_property_string(_mpv, "tscale", "oversample");
+                _api.mpv_set_property_string(_mpv, "video-sync", "display-resample");
+                _api.mpv_set_property_string(_mpv, "interpolation", interp ? "yes" : "no");
+                if (interp) _api.mpv_set_property_string(_mpv, "tscale", "oversample");
             }
         }
         catch { }
@@ -474,7 +487,7 @@ internal sealed partial class MpvPlayer : IDisposable
     internal static string NormalizeAudioMode(string? mode)
     {
         string m = (mode ?? "").Trim().ToLowerInvariant();
-        return m is "spatial" or "passthrough" or "hrtf" or "stereo" ? m : "spatial";
+        return m is "objects" or "spatial" or "passthrough" or "hrtf" or "stereo" ? m : "spatial";
     }
 
     public string GetAudioMode() => _audioMode;
@@ -499,47 +512,50 @@ internal sealed partial class MpvPlayer : IDisposable
     private void ApplyAudioSettingsInternal(bool reloadNow)
     {
         if (!_available || _mpv == IntPtr.Zero) return;
-        string mode = _audioMode;
+        // A decoder change takes effect at the next loadfile boundary.
+        string mode = _objectEngine ? "objects" : _audioMode;
         string dev = _audioDevice;
         try
         {
             if (mode == "hrtf")
             {
                 WindowsAudioProbe.EnsureOpenAlHrtfConfig();
-                MpvNative.mpv_set_property_string(_mpv, "ao", "openal,wasapi");
-                MpvNative.mpv_set_property_string(_mpv, "audio-exclusive", "no");
-                MpvNative.mpv_set_property_string(_mpv, "audio-spdif", "");
-                MpvNative.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
-                MpvNative.mpv_set_property_string(_mpv, "openal-direct-channels", "no");
-                MpvNative.mpv_set_property_string(_mpv, "audio-device", "openal");
+                _api.mpv_set_property_string(_mpv, "ao", "openal,wasapi");
+                _api.mpv_set_property_string(_mpv, "audio-exclusive", "no");
+                _api.mpv_set_property_string(_mpv, "audio-spdif", "");
+                _api.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
+                _api.mpv_set_property_string(_mpv, "openal-direct-channels", "no");
+                _api.mpv_set_property_string(_mpv, "audio-device", "openal");
             }
             else if (mode == "passthrough")
             {
-                MpvNative.mpv_set_property_string(_mpv, "ao", "wasapi");
-                MpvNative.mpv_set_property_string(_mpv, "audio-exclusive", "yes");
-                MpvNative.mpv_set_property_string(_mpv, "audio-spdif", "ac3,eac3,dts,dts-hd,truehd");
-                MpvNative.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
-                MpvNative.mpv_set_property_string(_mpv, "audio-device", dev);
+                _api.mpv_set_property_string(_mpv, "ao", "wasapi");
+                _api.mpv_set_property_string(_mpv, "audio-exclusive", "yes");
+                _api.mpv_set_property_string(_mpv, "audio-spdif", "ac3,eac3,dts,dts-hd,truehd");
+                _api.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
+                _api.mpv_set_property_string(_mpv, "audio-device", dev);
             }
             else if (mode == "stereo")
             {
-                MpvNative.mpv_set_property_string(_mpv, "ao", "wasapi");
-                MpvNative.mpv_set_property_string(_mpv, "audio-exclusive", "no");
-                MpvNative.mpv_set_property_string(_mpv, "audio-spdif", "");
-                MpvNative.mpv_set_property_string(_mpv, "audio-channels", "stereo");
-                MpvNative.mpv_set_property_string(_mpv, "audio-device", dev);
+                _api.mpv_set_property_string(_mpv, "ao", "wasapi");
+                _api.mpv_set_property_string(_mpv, "audio-exclusive", "no");
+                _api.mpv_set_property_string(_mpv, "audio-spdif", "");
+                _api.mpv_set_property_string(_mpv, "audio-channels", "stereo");
+                _api.mpv_set_property_string(_mpv, "audio-device", dev);
             }
-            else // "spatial" — WASAPI shared channel PCM for Windows Spatial Sound (Dolby Atmos for Headphones / DTS:X / Sonic)
+            // Object tracks arrive as a binaural pair. Ordinary tracks retain
+            // their channel layout through the standard shared PCM path.
+            else
             {
-                MpvNative.mpv_set_property_string(_mpv, "ao", "wasapi");
-                MpvNative.mpv_set_property_string(_mpv, "audio-exclusive", "no");
-                MpvNative.mpv_set_property_string(_mpv, "audio-spdif", "");
-                MpvNative.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
-                MpvNative.mpv_set_property_string(_mpv, "audio-device", dev);
+                _api.mpv_set_property_string(_mpv, "ao", "wasapi");
+                _api.mpv_set_property_string(_mpv, "audio-exclusive", "no");
+                _api.mpv_set_property_string(_mpv, "audio-spdif", "");
+                _api.mpv_set_property_string(_mpv, "audio-channels", "7.1,5.1,stereo");
+                _api.mpv_set_property_string(_mpv, "audio-device", dev);
             }
 
             if (reloadNow)
-                MpvNative.Command(_mpv, "ao-reload");
+                _api.Command(_mpv, "ao-reload");
         }
         catch { }
     }
@@ -554,7 +570,7 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             try
             {
-                string? raw = MpvNative.GetString(_mpv, "audio-device-list");
+                string? raw = _api.GetString(_mpv, "audio-device-list");
                 if (!string.IsNullOrEmpty(raw))
                 {
                     using var doc = JsonDocument.Parse(raw);
@@ -586,10 +602,10 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             try
             {
-                currentAo = MpvNative.GetString(_mpv, "current-ao") ?? "";
-                outCh = MpvNative.GetString(_mpv, "audio-out-params/channels") ?? "";
-                outFmt = MpvNative.GetString(_mpv, "audio-out-params/format") ?? "";
-                outRate = (int)MpvNative.GetInt64(_mpv, "audio-out-params/samplerate");
+                currentAo = _api.GetString(_mpv, "current-ao") ?? "";
+                outCh = _api.GetString(_mpv, "audio-out-params/channels") ?? "";
+                outFmt = _api.GetString(_mpv, "audio-out-params/format") ?? "";
+                outRate = (int)_api.GetInt64(_mpv, "audio-out-params/samplerate");
             }
             catch { }
         }
@@ -601,6 +617,7 @@ internal sealed partial class MpvPlayer : IDisposable
             endpointName = probe.FriendlyName,
             spatialActive = probe.SpatialActive,
             spatialFormat = probe.SpatialFormat,
+            objectPack = WindowsObjectAudio.State,
             maxDynamicObjects = probe.MaxDynamicObjects,
             hasHeightChannels = probe.HasHeightChannels,
             currentAo,
@@ -611,8 +628,40 @@ internal sealed partial class MpvPlayer : IDisposable
         });
     }
 
+    private void ReleaseEngine()
+    {
+        _available = false;
+        _stopReader = true;
+        IntPtr handle = _mpv;
+        if (handle == IntPtr.Zero) return;
+        // Finish reading handle-owned events before switching the function table.
+        if (_eventThread != null) _api.mpv_wakeup(handle);
+        _eventThread?.Join();
+        _eventThread = null;
+        _mpv = IntPtr.Zero;
+        _api.mpv_terminate_destroy(handle);
+    }
+
+    private void SelectEngine()
+    {
+        MpvNative? requested = !_isLive && _audioMode == "objects" ? WindowsObjectAudio.TryLoad() : null;
+        if (_available && _objectEngine == (requested != null)) return;
+        ReleaseEngine();
+        if (_disposed) return;
+        InitMpv(requested);
+        if (!_available && requested != null)
+        {
+            _log?.Invoke("MPV", "Object engine unavailable, restoring standard mpv");
+            ReleaseEngine();
+            InitMpv();
+        }
+        SetVolume(GetVolume());
+    }
+
     public void Prepare()
     {
+        if (_disposed) return;
+        SelectEngine();
         int sess;
         string url;
         Dictionary<string, string> headers;
@@ -638,28 +687,28 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             if (headers.TryGetValue("User-Agent", out string? ua) && !string.IsNullOrEmpty(ua))
             {
-                MpvNative.mpv_set_property_string(_mpv, "user-agent", ua);
+                _api.mpv_set_property_string(_mpv, "user-agent", ua);
             }
             else
             {
-                MpvNative.mpv_set_property_string(_mpv, "user-agent", "AuraTV/1.5 (Windows)");
+                _api.mpv_set_property_string(_mpv, "user-agent", "AuraTV/1.5 (Windows)");
             }
 
             var extra = headers.Where(kv => !kv.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
                                .Select(kv => $"{kv.Key}: {kv.Value}")
                                .ToList();
-            MpvNative.mpv_set_property_string(_mpv, "http-header-fields", extra.Count > 0 ? string.Join(",", extra) : "");
-            MpvNative.mpv_set_property_string(_mpv, "pause", "yes");
-            MpvNative.mpv_set_property_string(_mpv, "sid", "no");
-            MpvNative.mpv_set_property_string(_mpv, "sub-visibility", "no");
+            _api.mpv_set_property_string(_mpv, "http-header-fields", extra.Count > 0 ? string.Join(",", extra) : "");
+            _api.mpv_set_property_string(_mpv, "pause", "yes");
+            _api.mpv_set_property_string(_mpv, "sid", "no");
+            _api.mpv_set_property_string(_mpv, "sub-visibility", "no");
             _subsEnabled = false;
             ResetPicturePropertiesInternal();
             ApplyVideoPipelineInternal();
             ApplyAfrInternal();
             ApplyAudioSettingsInternal(reloadNow: false);
             ApplyMethodInternal(_activeMethod);
-            int result = MpvNative.Command(_mpv, "loadfile", url, "replace");
-            if (result < 0) _emit("error", JsonSerializer.Serialize(MpvNative.ErrorString(result)), sess);
+            int result = _api.Command(_mpv, "loadfile", url, "replace");
+            if (result < 0) _emit("error", JsonSerializer.Serialize(_api.ErrorString(result)), sess);
         }
         catch (Exception ex)
         {
@@ -671,7 +720,7 @@ internal sealed partial class MpvPlayer : IDisposable
     {
         _wantPlay = true;
         if (_available && _mpv != IntPtr.Zero)
-            MpvNative.mpv_set_property_string(_mpv, "pause", "no");
+            _api.mpv_set_property_string(_mpv, "pause", "no");
     }
 
     public void Pause()
@@ -679,7 +728,7 @@ internal sealed partial class MpvPlayer : IDisposable
         _wantPlay = false;
         lock (_lock) _guard.RestartSampling();
         if (_available && _mpv != IntPtr.Zero)
-            MpvNative.mpv_set_property_string(_mpv, "pause", "yes");
+            _api.mpv_set_property_string(_mpv, "pause", "yes");
     }
 
     public void Stop()
@@ -688,14 +737,14 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             try
             {
-                long voDrop = MpvNative.GetInt64(_mpv, "frame-drop-count");
-                long decDrop = MpvNative.GetInt64(_mpv, "decoder-frame-drop-count");
-                long delayed = MpvNative.GetInt64(_mpv, "vo-delayed-frame-count");
-                string? passes = MpvNative.GetString(_mpv, "vo-passes");
+                long voDrop = _api.GetInt64(_mpv, "frame-drop-count");
+                long decDrop = _api.GetInt64(_mpv, "decoder-frame-drop-count");
+                long delayed = _api.GetInt64(_mpv, "vo-delayed-frame-count");
+                string? passes = _api.GetString(_mpv, "vo-passes");
                 double fresh = ParseVoPassesMs(passes);
                 double redraw = ParseVoPassesMs(passes, "redraw");
                 LogRenderStats(Environment.TickCount64, voDrop);
-                string? sync = MpvNative.GetString(_mpv, "video-sync");
+                string? sync = _api.GetString(_mpv, "video-sync");
                 _log?.Invoke("MPV", $"stop voDrop={voDrop} decDrop={decDrop} delayed={delayed} voMs={fresh:0.##} redrawMs={redraw:0.##} sync={sync} hdr={_hdrKind} gamut={EffectiveGamut} lut={_lutActive}");
             }
             catch { }
@@ -711,7 +760,7 @@ internal sealed partial class MpvPlayer : IDisposable
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
         if (_available && _mpv != IntPtr.Zero)
-            MpvNative.Command(_mpv, "stop");
+            _api.Command(_mpv, "stop");
     }
 
     public void Close()
@@ -733,7 +782,7 @@ internal sealed partial class MpvPlayer : IDisposable
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
         if (_available && _mpv != IntPtr.Zero)
-            MpvNative.Command(_mpv, "stop");
+            _api.Command(_mpv, "stop");
     }
 
     public void Seek(long ms, int id)
@@ -744,7 +793,7 @@ internal sealed partial class MpvPlayer : IDisposable
         _positionSec = sec;
         if (_available && _mpv != IntPtr.Zero)
         {
-            MpvNative.Command(_mpv, "seek", sec.ToString("0.###", CultureInfo.InvariantCulture), "absolute");
+            _api.Command(_mpv, "seek", sec.ToString("0.###", CultureInfo.InvariantCulture), "absolute");
         }
     }
 
@@ -765,18 +814,18 @@ internal sealed partial class MpvPlayer : IDisposable
         string m = method.ToLowerInvariant();
         if (m.Contains("full") || m == "fill")
         {
-            MpvNative.mpv_set_property_string(_mpv, "keepaspect", "yes");
-            MpvNative.mpv_set_property_string(_mpv, "panscan", "1.0");
+            _api.mpv_set_property_string(_mpv, "keepaspect", "yes");
+            _api.mpv_set_property_string(_mpv, "panscan", "1.0");
         }
         else if (m.Contains("auto") || m == "auto")
         {
-            MpvNative.mpv_set_property_string(_mpv, "keepaspect", "yes");
-            MpvNative.mpv_set_property_string(_mpv, "panscan", "0.0");
+            _api.mpv_set_property_string(_mpv, "keepaspect", "yes");
+            _api.mpv_set_property_string(_mpv, "panscan", "0.0");
         }
         else
         {
-            MpvNative.mpv_set_property_string(_mpv, "keepaspect", "yes");
-            MpvNative.mpv_set_property_string(_mpv, "panscan", "0.0");
+            _api.mpv_set_property_string(_mpv, "keepaspect", "yes");
+            _api.mpv_set_property_string(_mpv, "panscan", "0.0");
         }
     }
 
@@ -787,7 +836,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             double mpvVol = v * 100.0;
-            MpvNative.mpv_set_property(_mpv, "volume", MpvNative.FormatDouble, ref mpvVol);
+            _api.mpv_set_property(_mpv, "volume", MpvNative.FormatDouble, ref mpvVol);
         }
     }
 
@@ -797,7 +846,7 @@ internal sealed partial class MpvPlayer : IDisposable
     {
         _subsEnabled = on;
         if (_available && _mpv != IntPtr.Zero)
-            MpvNative.mpv_set_property_string(_mpv, "sub-visibility", on ? "yes" : "no");
+            _api.mpv_set_property_string(_mpv, "sub-visibility", on ? "yes" : "no");
     }
 
     public void SetSubtitleDelay(long ms)
@@ -805,7 +854,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             double sec = ms / 1000.0;
-            MpvNative.mpv_set_property(_mpv, "sub-delay", MpvNative.FormatDouble, ref sec);
+            _api.mpv_set_property(_mpv, "sub-delay", MpvNative.FormatDouble, ref sec);
         }
     }
 
@@ -814,7 +863,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             double sec = ms / 1000.0;
-            MpvNative.mpv_set_property(_mpv, "audio-delay", MpvNative.FormatDouble, ref sec);
+            _api.mpv_set_property(_mpv, "audio-delay", MpvNative.FormatDouble, ref sec);
         }
     }
 
@@ -823,24 +872,24 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return;
         string t = (type ?? "").ToUpperInvariant();
         if (t == "AUDIO")
-            MpvNative.mpv_set_property_string(_mpv, "aid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
+            _api.mpv_set_property_string(_mpv, "aid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
         else if (t == "TEXT")
         {
             if (index > 0)
             {
-                MpvNative.mpv_set_property_string(_mpv, "sid", index.ToString(CultureInfo.InvariantCulture));
-                MpvNative.mpv_set_property_string(_mpv, "sub-visibility", "yes");
+                _api.mpv_set_property_string(_mpv, "sid", index.ToString(CultureInfo.InvariantCulture));
+                _api.mpv_set_property_string(_mpv, "sub-visibility", "yes");
                 _subsEnabled = true;
             }
             else
             {
-                MpvNative.mpv_set_property_string(_mpv, "sid", "no");
-                MpvNative.mpv_set_property_string(_mpv, "sub-visibility", "no");
+                _api.mpv_set_property_string(_mpv, "sid", "no");
+                _api.mpv_set_property_string(_mpv, "sub-visibility", "no");
                 _subsEnabled = false;
             }
         }
         else if (t == "VIDEO")
-            MpvNative.mpv_set_property_string(_mpv, "vid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
+            _api.mpv_set_property_string(_mpv, "vid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
     }
 
     public string TracksJson()
@@ -848,7 +897,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return "[]";
         try
         {
-            string? raw = MpvNative.GetString(_mpv, "track-list");
+            string? raw = _api.GetString(_mpv, "track-list");
             if (string.IsNullOrEmpty(raw)) return "[]";
             using var doc = JsonDocument.Parse(raw);
             var list = new List<object>();
@@ -904,7 +953,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return "[]";
         try
         {
-            string? raw = MpvNative.GetString(_mpv, "track-list");
+            string? raw = _api.GetString(_mpv, "track-list");
             if (string.IsNullOrEmpty(raw)) return "[]";
             using var doc = JsonDocument.Parse(raw);
             var list = new List<object>();
@@ -948,7 +997,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return;
         if (string.IsNullOrEmpty(glslContent))
         {
-            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+            _api.mpv_set_property_string(_mpv, "glsl-shaders", "");
             return;
         }
         try
@@ -959,7 +1008,7 @@ internal sealed partial class MpvPlayer : IDisposable
             int slot = Interlocked.Increment(ref _shaderSlot) & 1;
             string path = Path.Combine(dir, slot == 0 ? $"{prefix}-a.glsl" : $"{prefix}-b.glsl");
             File.WriteAllText(path, glslContent);
-            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", path);
+            _api.mpv_set_property_string(_mpv, "glsl-shaders", path);
         }
         catch { }
     }
@@ -977,12 +1026,12 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             // Always clear global mpv filters first so no setting bleeds across HDR <-> SDR transitions.
             double zero = 0.0;
-            MpvNative.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
-            MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+            _api.mpv_set_property(_mpv, "sharpen", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "contrast", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "saturation", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
+            _api.mpv_set_property_string(_mpv, "deband", "no");
 
             string[] v = values.Split(',');
             if (_isHdrSource)
@@ -1003,9 +1052,9 @@ internal sealed partial class MpvPlayer : IDisposable
                 _activeComputePeak = computePeak;
                 _activeTargetPeak = peak;
 
-                MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", computePeak ? "yes" : "no");
-                MpvNative.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
-                MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
+                _api.mpv_set_property_string(_mpv, "hdr-compute-peak", computePeak ? "yes" : "no");
+                _api.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
+                _api.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
                 _hasTrim = shadows != 0 || mid != 0 || gamma10 != 22;
                 if (_trimLutActive && (_guard.Current == WindowsDropGuard.Stage.WideLut ||
                     _guard.Current == WindowsDropGuard.Stage.Neutral || !_hasTrim)) ClearLut();
@@ -1026,9 +1075,9 @@ internal sealed partial class MpvPlayer : IDisposable
                 _activeTargetPeak = 135;
                 _activeAdaptive = true;
                 _activeComputePeak = defaultPeak;
-                MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
-                MpvNative.mpv_set_property_string(_mpv, "target-peak", "135");
-                MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
+                _api.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
+                _api.mpv_set_property_string(_mpv, "target-peak", "135");
+                _api.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
 
                 int detail = v.Length >= 10 && int.TryParse(v[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dp) ? Math.Clamp(dp, 0, 100) : 0;
                 int contrast = v.Length >= 10 && int.TryParse(v[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cp) ? Math.Clamp(cp, 0, 100) : 0;
@@ -1048,33 +1097,33 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return "{}";
         try
         {
-            int w = (int)MpvNative.GetInt64(_mpv, "video-params/w");
-            int h = (int)MpvNative.GetInt64(_mpv, "video-params/h");
-            double fps = MpvNative.GetDouble(_mpv, "container-fps");
-            if (fps <= 0) fps = MpvNative.GetDouble(_mpv, "estimated-vf-fps");
-            string vcodec = MpvNative.GetString(_mpv, "video-codec") ?? "";
-            string acodec = MpvNative.GetString(_mpv, "audio-codec-name") ?? "";
-            string acodecDesc = MpvNative.GetString(_mpv, "audio-codec") ?? "";
-            string hwdec = MpvNative.GetString(_mpv, "hwdec-current") ?? "software";
-            string primaries = MpvNative.GetString(_mpv, "video-params/primaries") ?? "";
-            string gamma = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
-            string matrix = MpvNative.GetString(_mpv, "video-params/colormatrix") ?? "";
-            double sigPeak = MpvNative.GetDouble(_mpv, "video-params/sig-peak");
-            long vbr = MpvNative.GetInt64(_mpv, "video-bitrate");
-            long abr = MpvNative.GetInt64(_mpv, "audio-bitrate");
-            int ch = (int)MpvNative.GetInt64(_mpv, "audio-params/channel-count");
-            int rate = (int)MpvNative.GetInt64(_mpv, "audio-params/samplerate");
-            string currentAo = MpvNative.GetString(_mpv, "current-ao") ?? "";
-            string outCh = MpvNative.GetString(_mpv, "audio-out-params/channels") ?? "";
-            string outFmt = MpvNative.GetString(_mpv, "audio-out-params/format") ?? "";
-            int outRate = (int)MpvNative.GetInt64(_mpv, "audio-out-params/samplerate");
-            long dropped = MpvNative.GetInt64(_mpv, "frame-drop-count");
-            long decDropped = MpvNative.GetInt64(_mpv, "decoder-frame-drop-count");
-            long voDelayed = MpvNative.GetInt64(_mpv, "vo-delayed-frame-count");
-            string? passes = MpvNative.GetString(_mpv, "vo-passes");
+            int w = (int)_api.GetInt64(_mpv, "video-params/w");
+            int h = (int)_api.GetInt64(_mpv, "video-params/h");
+            double fps = _api.GetDouble(_mpv, "container-fps");
+            if (fps <= 0) fps = _api.GetDouble(_mpv, "estimated-vf-fps");
+            string vcodec = _api.GetString(_mpv, "video-codec") ?? "";
+            string acodec = _api.GetString(_mpv, "audio-codec-name") ?? "";
+            string acodecDesc = _api.GetString(_mpv, "audio-codec") ?? "";
+            string hwdec = _api.GetString(_mpv, "hwdec-current") ?? "software";
+            string primaries = _api.GetString(_mpv, "video-params/primaries") ?? "";
+            string gamma = _api.GetString(_mpv, "video-params/gamma") ?? "";
+            string matrix = _api.GetString(_mpv, "video-params/colormatrix") ?? "";
+            double sigPeak = _api.GetDouble(_mpv, "video-params/sig-peak");
+            long vbr = _api.GetInt64(_mpv, "video-bitrate");
+            long abr = _api.GetInt64(_mpv, "audio-bitrate");
+            int ch = (int)_api.GetInt64(_mpv, "audio-params/channel-count");
+            int rate = (int)_api.GetInt64(_mpv, "audio-params/samplerate");
+            string currentAo = _api.GetString(_mpv, "current-ao") ?? "";
+            string outCh = _api.GetString(_mpv, "audio-out-params/channels") ?? "";
+            string outFmt = _api.GetString(_mpv, "audio-out-params/format") ?? "";
+            int outRate = (int)_api.GetInt64(_mpv, "audio-out-params/samplerate");
+            long dropped = _api.GetInt64(_mpv, "frame-drop-count");
+            long decDropped = _api.GetInt64(_mpv, "decoder-frame-drop-count");
+            long voDelayed = _api.GetInt64(_mpv, "vo-delayed-frame-count");
+            string? passes = _api.GetString(_mpv, "vo-passes");
             double voMs = ParseVoPassesMs(passes);
             double redrawMs = ParseVoPassesMs(passes, "redraw");
-            double buffered = MpvNative.GetDouble(_mpv, "demuxer-cache-duration");
+            double buffered = _api.GetDouble(_mpv, "demuxer-cache-duration");
 
             string hdr = DetectHdrKind(gamma, matrix, sigPeak);
             string activeGamut = EffectiveGamut;
@@ -1100,13 +1149,25 @@ internal sealed partial class MpvPlayer : IDisposable
 
             string confirmedSwap = FormatConfirmedSwapchain(_confirmedSwapchainFormat, _confirmedSwapchainColorspace);
 
-            string mode = _audioMode;
+            string mode = _objectEngine ? "objects" : _audioMode;
             string dev = _audioDevice;
             var probe = WindowsAudioProbe.Probe(mode == "hrtf" || dev == "auto" ? null : dev);
             string audioOutput = FormatAudioOutputSummary(mode, currentAo, outCh, outFmt, outRate, probe);
             bool trackAtmos = acodecDesc.Contains("atmos", StringComparison.OrdinalIgnoreCase)
                            || SelectedAudioTrackHasAtmos();
 
+            int objects = 0;
+            if (_objectEngine)
+            {
+                objects = RenderedObjectCount(acodec, _api.GetString(_mpv, "current-tracks/audio/decoder"),
+                    _api.GetString(_mpv, "current-tracks/audio/codec-profile"), ch);
+                if (objects > 0)
+                {
+                    trackAtmos = true;
+                    // Report the source layout independently of the headphone pair.
+                    ch = (int)_api.GetInt64(_mpv, "current-tracks/audio/demux-channel-count", 0);
+                }
+            }
             var o = new Dictionary<string, object>
             {
                 ["w"] = w,
@@ -1127,7 +1188,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["sdrOutput"] = sdrOutput,
                 ["sdrColor"] = _guard.Temporary709
                     ? "Rec.709 · temporary" : $"Requested: {GamutDisplayLabel(activeGamut)}",
-                ["videoSync"] = MpvNative.GetString(_mpv, "video-sync") ?? "",
+                ["videoSync"] = _api.GetString(_mpv, "video-sync") ?? "",
                 ["hdrGuard"] = _lutActive ? "Wide gamut · 3D LUT" :
                     _guard.Current == WindowsDropGuard.Stage.Neutral ? "Efficient · trims paused" :
                     _guard.Efficient ? "Efficient gamut mapping" :
@@ -1138,9 +1199,13 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["audioOutput"] = audioOutput,
                 ["audioSpatial"] = probe.SpatialActive,
                 ["audioEndpoint"] = probe.FriendlyName,
-                ["audioSpatialFormat"] = mode == "spatial" && currentAo == "wasapi" &&
+                ["audioSpatialFormat"] = (mode is "spatial" or "objects") && currentAo == "wasapi" &&
                     !outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? probe.SpatialFormat : "",
-                ["audioDelivery"] = AudioDelivery(outFmt, trackAtmos, ch, (int)MpvNative.GetInt64(_mpv, "audio-out-params/channel-count"))
+                ["audioObjects"] = objects,
+                ["objectStatus"] = mode != "objects" ? "" : objects > 0 ? "Binaural · " + objects + " objects" :
+                    _isLive ? "Live TV · Standard audio" : !_objectEngine ? "Pack unavailable · Standard audio" :
+                    "Standard audio · No objects detected",
+                ["audioDelivery"] = objects > 0 ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);
             if (surface.Length > 0) o["videoSurface"] = surface;
@@ -1225,7 +1290,7 @@ internal sealed partial class MpvPlayer : IDisposable
     {
         try
         {
-            string? raw = MpvNative.GetString(_mpv, "track-list");
+            string? raw = _api.GetString(_mpv, "track-list");
             if (string.IsNullOrEmpty(raw)) return false;
             using var doc = JsonDocument.Parse(raw);
             foreach (var tr in doc.RootElement.EnumerateArray())
@@ -1302,6 +1367,16 @@ internal sealed partial class MpvPlayer : IDisposable
         return $"{backend} · {chain}";
     }
 
+    internal static int RenderedObjectCount(string codec, string? decoder, string? profile, int decodedChannels)
+    {
+        if (decoder != "orender" || codec is not ("truehd" or "eac3") || decodedChannels != 2 ||
+            string.IsNullOrEmpty(profile)) return 0;
+        // Only the renderer publishes a measured count. A filename or track
+        // title saying Atmos cannot establish that objects were decoded.
+        var match = System.Text.RegularExpressions.Regex.Match(profile, @"\b([1-9][0-9]*) objects?\b");
+        return match.Success && int.TryParse(match.Groups[1].Value, out int count) ? count : 0;
+    }
+
     internal static string AudioDelivery(string format, bool atmos, int decoded, int output)
     {
         if (string.IsNullOrEmpty(format)) return "";
@@ -1313,10 +1388,10 @@ internal sealed partial class MpvPlayer : IDisposable
 
     private void EventLoop()
     {
-        while (!_disposed && _mpv != IntPtr.Zero)
+        while (!_disposed && !_stopReader && _mpv != IntPtr.Zero)
         {
-            IntPtr evPtr = MpvNative.mpv_wait_event(_mpv, 0.25);
-            if (evPtr == IntPtr.Zero) continue;
+            IntPtr evPtr = _api.mpv_wait_event(_mpv, 0.25);
+            if (_stopReader || _disposed || evPtr == IntPtr.Zero) continue;
             var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(evPtr);
             if (ev.EventId == MpvNative.EventNone) continue;
             if (ev.EventId == MpvNative.EventShutdown) break;
@@ -1352,14 +1427,14 @@ internal sealed partial class MpvPlayer : IDisposable
                     break;
 
                 case MpvNative.EventFileLoaded:
-                    _durationSec = MpvNative.GetDouble(_mpv, "duration");
-                    string gamma = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
-                    string matrix = MpvNative.GetString(_mpv, "video-params/colormatrix") ?? "";
-                    double sigPeak = MpvNative.GetDouble(_mpv, "video-params/sig-peak");
+                    _durationSec = _api.GetDouble(_mpv, "duration");
+                    string gamma = _api.GetString(_mpv, "video-params/gamma") ?? "";
+                    string matrix = _api.GetString(_mpv, "video-params/colormatrix") ?? "";
+                    double sigPeak = _api.GetDouble(_mpv, "video-params/sig-peak");
                     _hdrKind = DetectHdrKind(gamma, matrix, sigPeak);
                     _isHdrSource = !string.IsNullOrEmpty(_hdrKind);
-                    double fps = MpvNative.GetDouble(_mpv, "container-fps");
-                    if (fps <= 0) fps = MpvNative.GetDouble(_mpv, "estimated-vf-fps");
+                    double fps = _api.GetDouble(_mpv, "container-fps");
+                    if (fps <= 0) fps = _api.GetDouble(_mpv, "estimated-vf-fps");
                     Volatile.Write(ref _lastVideoFps, fps);
                     _toneSessionId = _isLive ? 0 : sess;
                     _prepared = true;
@@ -1368,16 +1443,16 @@ internal sealed partial class MpvPlayer : IDisposable
                     ApplyAfrInternal();
                     try
                     {
-                        int vw = (int)MpvNative.GetInt64(_mpv, "video-params/w");
-                        int vh = (int)MpvNative.GetInt64(_mpv, "video-params/h");
-                        string hw = MpvNative.GetString(_mpv, "hwdec-current") ?? "none";
-                        string voCur = MpvNative.GetString(_mpv, "current-vo") ?? "";
+                        int vw = (int)_api.GetInt64(_mpv, "video-params/w");
+                        int vh = (int)_api.GetInt64(_mpv, "video-params/h");
+                        string hw = _api.GetString(_mpv, "hwdec-current") ?? "none";
+                        string voCur = _api.GetString(_mpv, "current-vo") ?? "";
                         _log?.Invoke("MPV", $"loaded {vw}x{vh}@{fps:0.##} hdr={(_isHdrSource ? _hdrKind : string.IsNullOrEmpty(gamma) ? "pending" : "sdr")} afr={_afrMode} vo={voCur} hwdec={hw} gpu=\"{_gpuInfo.AdapterName}\" vram={_gpuInfo.DedicatedVramMb}MB lowGpu={_gpuInfo.IsLowPowerIntegrated} computePeak={_activeComputePeak}");
                     }
                     catch { }
                     lock (_lock) { _guard.RestartSampling(); }
                     _emit("prepared", "null", sess);
-                    if (_wantPlay) MpvNative.mpv_set_property_string(_mpv, "pause", "no");
+                    if (_wantPlay) _api.mpv_set_property_string(_mpv, "pause", "no");
                     break;
 
                 case MpvNative.EventPlaybackRestart:
@@ -1402,7 +1477,7 @@ internal sealed partial class MpvPlayer : IDisposable
                         if (ef.Reason == MpvNative.EndFileReasonEof)
                             _emit("ended", "null", sess);
                         else if (ef.Reason == MpvNative.EndFileReasonError)
-                            _emit("error", JsonSerializer.Serialize(MpvNative.ErrorString(ef.Error)), sess);
+                            _emit("error", JsonSerializer.Serialize(_api.ErrorString(ef.Error)), sess);
                     }
                     break;
 
@@ -1445,9 +1520,9 @@ internal sealed partial class MpvPlayer : IDisposable
                     else if ((name == "video-params/gamma" || name == "video-params/colormatrix" ||
                         name == "video-params/primaries") && _prepared && !_isLive)
                     {
-                        string g = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
-                        string m = MpvNative.GetString(_mpv, "video-params/colormatrix") ?? "";
-                        double pk = MpvNative.GetDouble(_mpv, "video-params/sig-peak");
+                        string g = _api.GetString(_mpv, "video-params/gamma") ?? "";
+                        string m = _api.GetString(_mpv, "video-params/colormatrix") ?? "";
+                        double pk = _api.GetDouble(_mpv, "video-params/sig-peak");
                         string kind = DetectHdrKind(g, m, pk);
                         bool nextHdr = !string.IsNullOrEmpty(kind);
                         if (nextHdr != _isHdrSource || !string.Equals(kind, _hdrKind, StringComparison.Ordinal)
@@ -1494,17 +1569,8 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_disposed) return;
         _disposed = true;
         _available = false;
+        ReleaseEngine();
         _displayRefresh.Dispose();
-        IntPtr m = _mpv;
-        if (m != IntPtr.Zero)
-        {
-            // mpv_wait_event returns a pointer owned by the handle. Let the reader
-            // finish consuming it before the UI thread releases native memory.
-            try { MpvNative.mpv_wakeup(m); } catch { }
-            _eventThread?.Join();
-            _mpv = IntPtr.Zero;
-            try { MpvNative.mpv_terminate_destroy(m); } catch { }
-            _hdrLut.Dispose();
-        }
+        _hdrLut.Dispose();
     }
 }

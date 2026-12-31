@@ -26,7 +26,7 @@ internal sealed partial class MpvPlayer
     }
 
     private string ReadSurface(int w, int h) =>
-        DescribeSurface(MpvNative.GetString(_mpv, "osd-dimensions"), w, h);
+        DescribeSurface(_api.GetString(_mpv, "osd-dimensions"), w, h);
 
     // A GPU pass may combine several operations. Report its measured time
     // once and keep the full pass description for diagnostics.
@@ -56,11 +56,11 @@ internal sealed partial class MpvPlayer
     {
         _lastDropReport = drops;
         _lastReportTicks = now;
-        int w = (int)MpvNative.GetInt64(_mpv, "video-params/w");
-        int h = (int)MpvNative.GetInt64(_mpv, "video-params/h");
-        string? passes = MpvNative.GetString(_mpv, "vo-passes");
-        double hz = MpvNative.GetDouble(_mpv, "display-fps");
-        long profile = MpvNative.GetInt64(_mpv, "current-tracks/video/dolby-vision-profile");
+        int w = (int)_api.GetInt64(_mpv, "video-params/w");
+        int h = (int)_api.GetInt64(_mpv, "video-params/h");
+        string? passes = _api.GetString(_mpv, "vo-passes");
+        double hz = _api.GetDouble(_mpv, "display-fps");
+        long profile = _api.GetInt64(_mpv, "current-tracks/video/dolby-vision-profile");
         _log?.Invoke("MPV", $"render {w}x{h} surface={ReadSurface(w, h)} hz={hz:0.##} hdr={_hdrKind} dvProfile={profile} " +
             $"stage={_guard.Current} gamut={EffectiveGamut} voDrop={drops} trimLut={_trimLutActive} sdr={SdrStatus} sdrGuard={_guard.Sdr} passes={string.Join(" | ", FormatGpuPasses(passes))}");
     }

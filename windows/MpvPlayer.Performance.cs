@@ -17,7 +17,7 @@ internal sealed partial class MpvPlayer
     private bool CanUseFastSdr(string? matrix) =>
         _activeSdrTier == WindowsSdrShader.TierPerformance && _gpuInfo.IsLowPowerIntegrated &&
         (!_sdrSpatial || matrix is "bt.709" or "bt.601") &&
-        MpvNative.GetString(_mpv, "current-vo") == "gpu-next";
+        _api.GetString(_mpv, "current-vo") == "gpu-next";
 
     private void ApplySdr(int detail, int contrast, int vibrance, int deband, int tier)
     {
@@ -30,7 +30,7 @@ internal sealed partial class MpvPlayer
         _activeSdrEnhance = _sdrSpatial || _sdrColor;
         _activeSdrTier = _activeSdrEnhance ? tier : 0;
         _sdrLuma = false;
-        _fastSdrEligible = CanUseFastSdr(MpvNative.GetString(_mpv, "video-params/colormatrix"));
+        _fastSdrEligible = CanUseFastSdr(_api.GetString(_mpv, "video-params/colormatrix"));
         if (_fastSdrEligible)
         {
             if (_sdrColor)
@@ -38,7 +38,7 @@ internal sealed partial class MpvPlayer
                 try
                 {
                     string path = _hdrLut.GetPath(new(0, false, 0, 0, 22, true, contrast, vibrance));
-                    _sdrLut = MpvNative.mpv_set_property_string(_mpv, "target-lut", path) >= 0;
+                    _sdrLut = _api.mpv_set_property_string(_mpv, "target-lut", path) >= 0;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -86,8 +86,8 @@ internal sealed partial class MpvPlayer
     private void ClearLut()
     {
         if (!_available || _mpv == IntPtr.Zero) return;
-        if (_lutActive) MpvNative.mpv_set_property_string(_mpv, "lut", "");
-        if (_trimLutActive || _sdrLut) MpvNative.mpv_set_property_string(_mpv, "target-lut", "");
+        if (_lutActive) _api.mpv_set_property_string(_mpv, "lut", "");
+        if (_trimLutActive || _sdrLut) _api.mpv_set_property_string(_mpv, "target-lut", "");
         _lutActive = _trimLutActive = _sdrLut = false;
     }
 
@@ -96,13 +96,13 @@ internal sealed partial class MpvPlayer
     private bool TryApplyOutputTrim(int shadows, int mid, int gamma)
     {
         if (!_hasTrim || !_gpuInfo.IsLowPowerIntegrated ||
-            MpvNative.GetString(_mpv, "current-vo") != "gpu-next") return false;
+            _api.GetString(_mpv, "current-vo") != "gpu-next") return false;
         try
         {
             string path = _hdrLut.GetPath(new(0, false, shadows, mid, gamma, OutputTrim: true));
-            if (MpvNative.mpv_set_property_string(_mpv, "target-lut", path) < 0) return false;
+            if (_api.mpv_set_property_string(_mpv, "target-lut", path) < 0) return false;
             _trimLutActive = true;
-            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+            _api.mpv_set_property_string(_mpv, "glsl-shaders", "");
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -116,11 +116,11 @@ internal sealed partial class MpvPlayer
     {
         // A conversion LUT replaces normal tone mapping. Never feed it HLG,
         // Dolby Vision, unverified color spaces or a different GPU backend.
-        if (_hdrKind != "HDR10" || MpvNative.GetString(_mpv, "current-vo") != "gpu-next" ||
-            MpvNative.GetString(_mpv, "video-params/gamma") != "pq" ||
-            MpvNative.GetString(_mpv, "video-params/primaries") != "bt.2020" ||
-            MpvNative.GetString(_mpv, "video-params/colormatrix") != "bt.2020-ncl" ||
-            MpvNative.GetInt64(_mpv, "current-tracks/video/dolby-vision-profile") > 0) return false;
+        if (_hdrKind != "HDR10" || _api.GetString(_mpv, "current-vo") != "gpu-next" ||
+            _api.GetString(_mpv, "video-params/gamma") != "pq" ||
+            _api.GetString(_mpv, "video-params/primaries") != "bt.2020" ||
+            _api.GetString(_mpv, "video-params/colormatrix") != "bt.2020-ncl" ||
+            _api.GetInt64(_mpv, "current-tracks/video/dolby-vision-profile") > 0) return false;
         return _sdrGamut == "bt2020" || (UsesSignaledColorspaceHint(_sdrGamut) &&
             _confirmedSwapchainColorspace == "RGB_FULL_G22_NONE_P2020");
     }
@@ -131,10 +131,10 @@ internal sealed partial class MpvPlayer
         try
         {
             string path = _hdrLut.GetPath(new(peak, _sdrGamut == "p3", shadows, mid, gamma));
-            if (MpvNative.mpv_set_property_string(_mpv, "lut-type", "conversion") < 0 ||
-                MpvNative.mpv_set_property_string(_mpv, "lut", path) < 0) return false;
+            if (_api.mpv_set_property_string(_mpv, "lut-type", "conversion") < 0 ||
+                _api.mpv_set_property_string(_mpv, "lut", path) < 0) return false;
             _lutActive = true;
-            MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
+            _api.mpv_set_property_string(_mpv, "glsl-shaders", "");
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -156,7 +156,7 @@ internal sealed partial class MpvPlayer
                 _guard.RestartSampling();
                 return;
             }
-            long drops = MpvNative.GetInt64(_mpv, "frame-drop-count", -1);
+            long drops = _api.GetInt64(_mpv, "frame-drop-count", -1);
             if (drops < 0) return;
             if (now - _lastReportTicks >= 15000 && drops > _lastDropReport)
                 LogRenderStats(now, drops);

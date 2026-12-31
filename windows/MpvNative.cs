@@ -3,10 +3,17 @@ using System.Text;
 
 namespace AuraTV;
 
-/// <summary>Minimal P/Invoke bindings for libmpv (mpv-2.dll).</summary>
-internal static class MpvNative
+/// <summary>Per-engine bindings for the libmpv client API.</summary>
+internal sealed class MpvNative
 {
-    private const string Dll = "mpv-2.dll";
+    // Keep each player bound to the same module for the entire lifetime of
+    // its handle, including event consumption and freeing native strings.
+    internal static readonly Lazy<MpvNative> Default = new(() =>
+        new MpvNative(Path.Combine(AppContext.BaseDirectory, "mpv-2.dll")));
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+
 
     public const int FormatNone = 0;
     public const int FormatString = 1;
@@ -63,64 +70,86 @@ internal static class MpvNative
         public int LogLevel;
     }
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr mpv_create();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate IntPtr mpv_create_fn();
+    internal readonly mpv_create_fn mpv_create;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_initialize_fn(IntPtr ctx);
+    internal readonly mpv_initialize_fn mpv_initialize;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void mpv_terminate_destroy_fn(IntPtr ctx);
+    internal readonly mpv_terminate_destroy_fn mpv_terminate_destroy;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_set_option_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref long data);
+    internal readonly mpv_set_option_fn mpv_set_option;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_set_option_string_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
+    internal readonly mpv_set_option_string_fn mpv_set_option_string;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_set_property_string_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
+    internal readonly mpv_set_property_string_fn mpv_set_property_string;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_set_property_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref double data);
+    internal readonly mpv_set_property_fn mpv_set_property;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate IntPtr mpv_get_property_string_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    internal readonly mpv_get_property_string_fn mpv_get_property_string;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int getDouble_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out double data);
+    internal readonly getDouble_fn getDouble;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int getInt64_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out long data);
+    internal readonly getInt64_fn getInt64;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_observe_property_fn(IntPtr ctx, ulong replyUserdata, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format);
+    internal readonly mpv_observe_property_fn mpv_observe_property;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_request_log_messages_fn(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string minLevel);
+    internal readonly mpv_request_log_messages_fn mpv_request_log_messages;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int mpv_command_fn(IntPtr ctx, IntPtr[] args);
+    internal readonly mpv_command_fn mpv_command;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate IntPtr mpv_wait_event_fn(IntPtr ctx, double timeout);
+    internal readonly mpv_wait_event_fn mpv_wait_event;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void mpv_wakeup_fn(IntPtr ctx);
+    internal readonly mpv_wakeup_fn mpv_wakeup;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void mpv_free_fn(IntPtr data);
+    internal readonly mpv_free_fn mpv_free;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate IntPtr mpv_error_string_fn(int error);
+    internal readonly mpv_error_string_fn mpv_error_string;
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_initialize(IntPtr ctx);
+    internal MpvNative(string path)
+    {
+        // Windows x64. Resolve only adjacent dependencies and System32.
+        const uint dllLoadDir = 0x100, system32 = 0x800;
+        IntPtr module = LoadLibraryExW(path, IntPtr.Zero, dllLoadDir | system32);
+        if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        T Bind<T>(string symbol) where T : Delegate =>
+            Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(module, symbol));
+        mpv_create = Bind<mpv_create_fn>("mpv_create");
+        mpv_initialize = Bind<mpv_initialize_fn>("mpv_initialize");
+        mpv_terminate_destroy = Bind<mpv_terminate_destroy_fn>("mpv_terminate_destroy");
+        mpv_set_option = Bind<mpv_set_option_fn>("mpv_set_option");
+        mpv_set_option_string = Bind<mpv_set_option_string_fn>("mpv_set_option_string");
+        mpv_set_property_string = Bind<mpv_set_property_string_fn>("mpv_set_property_string");
+        mpv_set_property = Bind<mpv_set_property_fn>("mpv_set_property");
+        mpv_get_property_string = Bind<mpv_get_property_string_fn>("mpv_get_property_string");
+        getDouble = Bind<getDouble_fn>("mpv_get_property");
+        getInt64 = Bind<getInt64_fn>("mpv_get_property");
+        mpv_observe_property = Bind<mpv_observe_property_fn>("mpv_observe_property");
+        mpv_request_log_messages = Bind<mpv_request_log_messages_fn>("mpv_request_log_messages");
+        mpv_command = Bind<mpv_command_fn>("mpv_command");
+        mpv_wait_event = Bind<mpv_wait_event_fn>("mpv_wait_event");
+        mpv_wakeup = Bind<mpv_wakeup_fn>("mpv_wakeup");
+        mpv_free = Bind<mpv_free_fn>("mpv_free");
+        mpv_error_string = Bind<mpv_error_string_fn>("mpv_error_string");
+    }
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mpv_terminate_destroy(IntPtr ctx);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_set_option(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref long data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_set_option_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_set_property_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_set_property(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref double data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_set_property(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref long data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr mpv_get_property_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_get_property(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out double data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_get_property(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out long data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_observe_property(IntPtr ctx, ulong replyUserdata, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_request_log_messages(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string minLevel);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_command(IntPtr ctx, IntPtr[] args);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int mpv_command_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string args);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr mpv_wait_event(IntPtr ctx, double timeout);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mpv_wakeup(IntPtr ctx);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mpv_free(IntPtr data);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr mpv_error_string(int error);
-
-    public static string? GetString(IntPtr ctx, string prop)
+    public string? GetString(IntPtr ctx, string prop)
     {
         IntPtr ptr = mpv_get_property_string(ctx, prop);
         if (ptr == IntPtr.Zero) return null;
@@ -128,17 +157,17 @@ internal static class MpvNative
         finally { mpv_free(ptr); }
     }
 
-    public static double GetDouble(IntPtr ctx, string prop, double fallback = 0)
+    public double GetDouble(IntPtr ctx, string prop, double fallback = 0)
     {
-        return mpv_get_property(ctx, prop, FormatDouble, out double val) >= 0 ? val : fallback;
+        return getDouble(ctx, prop, FormatDouble, out double val) >= 0 ? val : fallback;
     }
 
-    public static long GetInt64(IntPtr ctx, string prop, long fallback = 0)
+    public long GetInt64(IntPtr ctx, string prop, long fallback = 0)
     {
-        return mpv_get_property(ctx, prop, FormatInt64, out long val) >= 0 ? val : fallback;
+        return getInt64(ctx, prop, FormatInt64, out long val) >= 0 ? val : fallback;
     }
 
-    public static int Command(IntPtr ctx, params string[] args)
+    public int Command(IntPtr ctx, params string[] args)
     {
         var ptrs = new IntPtr[args.Length + 1];
         try
@@ -161,7 +190,7 @@ internal static class MpvNative
         }
     }
 
-    public static string ErrorString(int err)
+    public string ErrorString(int err)
     {
         IntPtr p = mpv_error_string(err);
         return p == IntPtr.Zero ? $"mpv error {err}" : (Marshal.PtrToStringUTF8(p) ?? $"mpv error {err}");

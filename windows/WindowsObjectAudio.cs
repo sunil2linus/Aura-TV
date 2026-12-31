@@ -1,0 +1,146 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace AuraTV;
+
+// Optional per-user renderer. Only the two pinned upstream archives can be
+// installed. Neither the network nor the web UI supplies an executable path.
+internal static class WindowsObjectAudio
+{
+    private const string EngineUrl = "https://github.com/mgth/Omniphony/releases/download/mpv-v0.8.0/libmpv-omniphony-v0.8.0-windows-x86_64.zip";
+    private const string EngineSha = "A35DB5B3381B779F05CCC68D2B2D4767824C1F16596EE00B0385D555BEB442F7";
+    private const string BridgeUrl = "https://github.com/harletty/harletty-bridge/releases/download/v0.10.0/harletty-bridge-v0.10.0-windows-x86_64.zip";
+    private const string BridgeSha = "81F6A40FC6338C8ADC3BC11436FF151396775B3F290F4847B378D9F3017D2903";
+    private const string ManifestSha = "02496CD1C9AD1BE0E531FD8559FB79238FBF60C2627AB686B6A82B523046B2B2";
+    private const string Config = "render:\n  binaural:\n    output_mode: binaural\n";
+    private const string Decoder = "harletty_dolby_bridge.dll";
+    private static readonly string Root = Path.Combine(Environment.GetFolderPath(
+        Environment.SpecialFolder.LocalApplicationData), "AuraTV", "ObjectAudio");
+    private static readonly string Folder = Path.Combine(Root, "0.8.0-0.10.0");
+    private static readonly object Gate = new();
+    private static int _busy;
+    private static volatile string? _failure;
+    private static MpvNative? _engine;
+
+    internal static string State => Volatile.Read(ref _busy) != 0 ? "installing" :
+        _failure ?? (File.Exists(Path.Combine(Folder, Decoder)) ? "ready" : "available");
+
+    internal static MpvNative? TryLoad()
+    {
+        if (_engine != null) return _engine;
+        if (State != "ready") return null;
+        lock (Gate)
+        {
+            if (_engine != null) return _engine;
+            try
+            {
+                Verify(Folder);
+                return _engine = new MpvNative(Path.Combine(Folder, "libmpv-2.dll"));
+            }
+            catch (Exception) { _failure = "unavailable"; return null; }
+        }
+    }
+
+    internal static void Configure(MpvNative api, IntPtr ctx)
+    {
+        void Option(string name, string value)
+        {
+            if (api.mpv_set_option_string(ctx, name, value) < 0)
+                throw new InvalidOperationException("Unsupported object renderer option " + name);
+        }
+        Option("ad-orender-library", Path.Combine(Folder, "orender.dll"));
+        Option("ad-orender-config", Path.Combine(Folder, "headphones.yaml"));
+        Option("ad-orender-bridge-path", Path.Combine(Folder, Decoder));
+        Option("ad-orender-osc", "no");
+        Option("ad-orender-channel-mode", "host"); // Non-object tracks use mpv's native decoder.
+        Option("ad", "orender");
+    }
+
+    private static string Hash(string path)
+    {
+        using var file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
+    }
+
+    internal static void Verify(string directory)
+    {
+        var manifest = new StringBuilder();
+        foreach (string file in Directory.GetFiles(directory, "*.dll").OrderBy(p => Path.GetFileName(p), StringComparer.Ordinal))
+            manifest.Append(Path.GetFileName(file)).Append(' ').Append(Hash(file)).Append('\n');
+        if (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToString()))) != ManifestSha ||
+            File.ReadAllText(Path.Combine(directory, "headphones.yaml")) != Config)
+            throw new InvalidDataException("Unexpected object audio files");
+    }
+
+    private static async Task Download(HttpClient client, string url, string dest, long limit)
+    {
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        if (response.RequestMessage?.RequestUri?.Scheme != "https") throw new InvalidDataException();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
+        await using var file = File.Open(dest, FileMode.CreateNew);
+        byte[] buffer = new byte[81920];
+        int count;
+        while ((count = await input.ReadAsync(buffer, deadline.Token)) > 0)
+        {
+            if (file.Length + count > limit) throw new InvalidDataException();
+            await file.WriteAsync(buffer.AsMemory(0, count), deadline.Token);
+        }
+    }
+
+    internal static void Extract(string engineZip, string bridgeZip, string target)
+    {
+        if (Hash(engineZip) != EngineSha || Hash(bridgeZip) != BridgeSha)
+            throw new InvalidDataException("Audio archive checksum failed");
+        Directory.CreateDirectory(target);
+        foreach (string file in new[] { engineZip, bridgeZip })
+        {
+            using var archive = ZipFile.OpenRead(file);
+            foreach (var entry in archive.Entries)
+            {
+                string name = entry.Name;
+                bool library = file == engineZip ? name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) : name == Decoder;
+                if (name != entry.FullName || (!library && !name.StartsWith("LICENSE", StringComparison.Ordinal)
+                    && !name.StartsWith("NOTICE", StringComparison.Ordinal) && name != "README.md")) continue;
+                entry.ExtractToFile(Path.Combine(target, name));
+            }
+        }
+        File.WriteAllText(Path.Combine(target, "headphones.yaml"), Config);
+        Verify(target);
+    }
+
+    internal static void Install()
+    {
+        if (_engine != null || State == "ready" || Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            string temp = Path.Combine(Root, Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(temp);
+                using var client = new HttpClient();
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("AuraTV-Windows");
+                string engine = Path.Combine(temp, "engine.zip"), bridge = Path.Combine(temp, "bridge.zip");
+                await Download(client, EngineUrl, engine, 65000000);
+                await Download(client, BridgeUrl, bridge, 2300000);
+                string stage = Path.Combine(temp, "pack");
+                Extract(engine, bridge, stage);
+                lock (Gate)
+                {
+                    if (Directory.Exists(Folder)) Directory.Move(Folder, Folder + ".backup-" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(stage, Folder);
+                    _failure = null;
+                }
+            }
+            catch (InvalidDataException) { _failure = "verification failed"; }
+            catch (Exception) { _failure = "download failed"; }
+            finally
+            {
+                try { Directory.Delete(temp, true); } catch { }
+                Volatile.Write(ref _busy, 0);
+            }
+        });
+    }
+}

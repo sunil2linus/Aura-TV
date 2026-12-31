@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.175",
+ "version": "1.5.0.176",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.175 speeds up Windows SDR Cinema Enhancement on integrated graphics, adapts to repeated output drops, and shows the Windows spatial sound format and PCM or bitstream delivery.",
+ "notes": "Aura TV 1.5.0.176 adds an optional Windows headphone renderer for TrueHD Atmos and Dolby Digital Plus JOC, with decoded object counts in Stream Info.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.175",
+   "package": "1.5.0.176",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -128,11 +128,11 @@
   "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
-  "js/settings.js": "c1275727d937acf99293963fd64f99bf79a53c1a6dd4ea7727622bbf057c9bb6",
+  "js/settings.js": "3f74434fffa7a11e70eb2f5f0942acd3b0981014af71288db51cb08537750b7d",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "2884580815713352a5e5f8cf9c357d7d9ffe6ce93fad654163035efbb959f79d",
+  "js/osd.js": "2aa1c04f65a404694ada5adbe2ce45abe9773c92be508f077782717d73dbabbc",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

@@ -12,6 +12,8 @@ internal static class Program
             return SelfTests.Run();
         }
 
+        if (args.Length == 2 && args[0] == "--self-test-atmos") return SelfTests.TestAtmos(args[1]);
+
         ApplicationConfiguration.Initialize();
         using var shell = new AuraShell();
         Application.Run(shell.MainForm);

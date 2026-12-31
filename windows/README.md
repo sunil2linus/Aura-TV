@@ -35,3 +35,21 @@ windows\bin\Release\net8.0-windows\AuraTV.exe
 - Mouse wheel — Move vertically in the active view or scroll the Settings pane under the pointer. Shift+wheel or horizontal trackpad scroll moves through the row under the pointer.
 - `Right-click` — Open quick menu (picture tuning, subtitles, audio, versions, stream info)
 - `Arrow keys` / `Enter` / `Esc` / Mouse click & wheel — Navigate UI & player controls
+
+
+## Atmos objects on headphones (Windows, experimental)
+
+1. In **Settings → Audio & Subtitles**, select **Atmos headphone pack** to download about 66 MB from the upstream GitHub releases.
+2. Choose **Windows Audio Output → Atmos objects · Headphones (Experimental)**, then choose the headset under **Audio Output Device**.
+3. Turn Windows Spatial sound off for that device while using this mode. The renderer applies headphone processing itself. Restart playback after switching modes.
+4. Select a TrueHD Atmos or Dolby Digital Plus JOC track. In **Stream Info**, look for **Headphone rendering** and a measured object count. WASAPI receives the rendered stereo pair. The Sound row retains the original channel layout when available.
+
+The optional engine renders the decoded audio objects to headphones using Omniphony. It does not send the original metadata to Dolby Access. To return to Windows virtualization, select Windows Spatial Sound in Aura and re-enable the desired spatial format in Windows. Live TV uses the standard player.
+
+The pack installs in `%LOCALAPPDATA%\AuraTV\ObjectAudio`. Its sources and release assets are [Omniphony libmpv v0.8.0](https://github.com/mgth/Omniphony/releases/tag/mpv-v0.8.0), [mpv-omniphony](https://github.com/mgth/mpv-omniphony) and [Harletty Bridge v0.10.0](https://github.com/harletty/harletty-bridge/releases/tag/v0.10.0). These optional GPL-3.0-or-later components are fetched separately from their publishers. The installer verifies the two archive hashes and the extracted DLL set. It never changes the Windows sound settings.
+
+After installing the pack, run a muted integration check against a local file with an Atmos default audio track. The check switches from object rendering to standard shared PCM and back, verifies the renderer's object count and checks the WASAPI channel layout.
+
+```powershell
+dotnet AuraTV.dll --self-test-atmos "C:\Media\Atmos-test.mkv"
+```

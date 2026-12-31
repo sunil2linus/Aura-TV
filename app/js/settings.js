@@ -10,6 +10,23 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
+    var objectAudioTimer = null;
+    function watchObjectPack() {
+        if (objectAudioTimer) return;
+        objectAudioTimer = setTimeout(function checkPack() {
+            objectAudioTimer = null;
+            var status = {};
+            try { status = JSON.parse(global.APLAndroid.audioStatus()); } catch (e) {}
+            if (status.objectPack === "installing") {
+                objectAudioTimer = setTimeout(checkPack, 1500);
+                return;
+            }
+            TV.toast(status.objectPack === "ready"
+                ? "Headphone pack installed. Select Atmos objects in Windows Audio Output."
+                : "Headphone pack unavailable. Retry in Audio settings.");
+            if (visible && pages.length) redraw();
+        }, 1500);
+    }
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
     var pane = "left", catIdx = 0, catEls = [], catIds = [], catDescEl = null, rightHeadEl = null, mobileDrill = false;
     /* Opened from the first-run setup (js/firstrun.js): the page at this depth is the bottom one, and Back from it
@@ -726,6 +743,7 @@
                 if (Array.isArray(parsedDevs) && parsedDevs.length) aDevs = parsedDevs;
             } catch (e) {}
             var modeLabels = {
+                objects: "Atmos objects · Headphones (Experimental)",
                 spatial: "Windows Spatial Sound (up to 7.1 PCM)",
                 passthrough: "HDMI Bitstream (TrueHD Atmos / DTS:X)",
                 hrtf: "Headphones 3D Binaural (Built-in HRTF)",
@@ -738,23 +756,52 @@
                     ? "Spatial sound is off for " + epName + ". Enable Dolby Atmos for Headphones in Windows to use it."
                     : "Windows has selected " + aStatus.spatialFormat + " for " + epName + ".";
             }
+            var objectReady = aStatus.objectPack === "ready";
+            var objectHint = "Renders TrueHD Atmos and DD+ JOC objects directly to headphones on the next video. Other tracks use normal decoding. Turn off Windows Spatial sound for this device to avoid processing twice.";
+            if (winMode === "objects") {
+                spatialHint = aStatus.spatialFormat && aStatus.spatialFormat !== "Unknown"
+                    ? "Windows Spatial sound on " + epName + " is " + aStatus.spatialFormat + "." : "Check Windows Spatial sound on " + epName + ".";
+            }
             audioRows.push({
                 label: "Windows Audio Output",
                 acc: "chevron",
                 value: modeLabels[winMode] || modeLabels.spatial,
-                desc: "Windows Spatial Sound receives up to 7.1 PCM channels without the original Atmos objects. HDMI Bitstream passes supported encoded tracks to a compatible receiver. Built-in HRTF creates headphone surround independently. " + spatialHint,
+                desc: winMode === "objects" ? (objectReady ? objectHint + " " + spatialHint : "Install the headphone pack below. Standard audio is active until installation completes.") :
+                    "Windows Spatial Sound receives up to 7.1 PCM channels without the original Atmos objects. HDMI Bitstream passes supported encoded tracks to a compatible receiver. Built-in HRTF creates headphone surround independently. " + spatialHint,
                 run: function () {
-                    choose("Windows Audio Output", "winAudioMode", [
+                    var choices = [
                         ["spatial", "Windows Spatial Sound · Up to 7.1 PCM (Recommended)"],
                         ["passthrough", "HDMI Bitstream (TrueHD Atmos / DTS:X)"],
                         ["hrtf", "Headphones 3D Binaural (Built-in HRTF)"],
                         ["stereo", "Hi-Fi Stereo (2.0 Direct)"]
-                    ], function () {
+                    ];
+                    if (objectReady) choices.splice(1, 0, ["objects", modeLabels.objects]);
+                    choose("Windows Audio Output", "winAudioMode", choices, function () {
                         var m = TV.pref("winAudioMode") || "spatial";
+                        if (m !== winMode && (m === "objects" || winMode === "objects"))
+                            TV.toast("Audio renderer changes on the next video. Restart playback to apply now.");
                         try { global.APLAndroid.property("AURA_AUDIO_MODE", m); } catch (e) {}
                     });
                 }
             });
+            if (aStatus.objectPack && !objectReady) {
+                var installing = aStatus.objectPack === "installing";
+                if (installing) watchObjectPack();
+                audioRows.push({
+                    label: "Atmos headphone pack",
+                    value: installing ? "Downloading…" : aStatus.objectPack === "available" ? "Install · 66 MB" : "Retry · " + aStatus.objectPack,
+                    acc: "chevron",
+                    desc: "Optional Omniphony and Harletty components from GitHub. Renders Atmos objects to binaural stereo independently of Dolby Access. After installation select Atmos objects in Windows Audio Output.",
+                    run: function () {
+                        if (installing) return;
+                        try {
+                            global.APLAndroid.property("AURA_INSTALL_OBJECT_AUDIO", "install");
+                            watchObjectPack();
+                            redraw();
+                        } catch (e) { TV.toast("Could not start the download."); }
+                    }
+                });
+            }
             var curDevObj = aDevs.filter(function (d) { return d.name === winDev; })[0];
             var curDevLabel = curDevObj ? curDevObj.description : (winDev === "auto" ? ("Auto · " + epName) : winDev);
             if (winDev === "auto" && epName) curDevLabel = "Auto · " + epName;
