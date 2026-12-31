@@ -304,6 +304,29 @@
     // a subtitle track marked forced: in the file (.mkv), or in its name ("Forced", "Forcés", "Forzados", "Wymuszone")
     function isForced(t) { return !!t.forced || /\bforc|\bforzad|\bforzat|\bwymusz/i.test(String(t.name || "")); }
 
+    function audioQualityScore(a) {
+        if (!a) return -1;
+        var name = String(a.name || ""), codec = String(a.codec || "").toLowerCase();
+        var ch = +a.channels || 0;
+        var score = 0;
+        // Penalize commentary / audio description tracks so main soundtrack always wins within a language.
+        if (/\b(commentary|director|audio\s*desc|descriptive|\bad\b|narration)\b/i.test(name)) score -= 500;
+        if (a.atmos || /\b(atmos|joc)\b/i.test(name)) score += 120;
+        if (/true-?hd|mlp/i.test(codec)) score += 100;
+        else if (/dts[-.]?(hd|ma|x)/i.test(codec) || /\b(dts-?hd|dts:x|dtsx)\b/i.test(name)) score += 92;
+        else if (/e-?ac-?3|eac3|ec-?3/i.test(codec)) score += 75;
+        else if (/flac|pcm|lpcm/i.test(codec)) score += 70;
+        else if (/dts/i.test(codec)) score += 65;
+        else if (/ac-?3|ac3/i.test(codec)) score += 50;
+        else if (/opus/i.test(codec)) score += 40;
+        else if (/aac|mp4a/i.test(codec)) score += 30;
+        if (ch >= 8) score += 35;
+        else if (ch >= 6) score += 20;
+        else if (ch === 2) score += 5;
+        if (+a.bitrate > 0) score += Math.min(15, Math.floor(+a.bitrate / 200000));
+        return score;
+    }
+
     /* Audio and subtitles of a new video: your language first, then the second choice (never OpenSubtitles) */
     function applyTrackPrefs() {
         if (tracksDone) return;
@@ -319,20 +342,33 @@
             var own = TV.teluguAudio && vod && TV.teluguAudio(vod.item);
             if (own) wants.unshift(own);   // fork: Telugu sound for a South Indian title (js/telugu.js), Korean / Indonesian for those (js/world.js)
             for (var i = 0; i < wants.length; i++) {
-                var w = wants[i], hit = null;
+                var w = wants[i], matches = [];
                 if (!w || w === "none") continue;
-                if (w === "orig") hit = audio[0];
-                else audio.forEach(function (a) {
-                    if (hit) return;
+                if (w === "orig") {
+                    var origLang = norm(audio[0] && audio[0].lang);
+                    matches = origLang && origLang !== "und"
+                        ? audio.filter(function (a) { return norm(a.lang) === origLang; })
+                        : [audio[0]];
+                } else audio.forEach(function (a) {
                     var wL = wantLang(w);
-                    if (norm(a.lang) === wL) { hit = a; return; }
+                    if (norm(a.lang) === wL) { matches.push(a); return; }
                     // fork: match language word anywhere in track name (e.g. "[Telugu] AAC 2.0", "Track 3 - Telugu") when lang tag is missing/und
                     if (!a.lang || norm(a.lang) === "und") {
                         var words = String(a.name || "").split(/[^A-Za-z]+/);
-                        for (var wi = 0; wi < words.length; wi++) if (words[wi] && norm(words[wi]) === wL) { hit = a; return; }
+                        for (var wi = 0; wi < words.length; wi++) if (words[wi] && norm(words[wi]) === wL) { matches.push(a); return; }
                     }
                 });
-                if (hit) { chosenAudio = hit; if (hit.index !== curA) TV.player.selectTrack("AUDIO", hit.index); break; }
+                if (matches.length) {
+                    // Within the matched language, prefer the highest-quality non-commentary track (Atmos / TrueHD / DTS-HD > DD+ > AC-3 > AAC).
+                    var hit = matches[0], bestSc = audioQualityScore(hit);
+                    for (var mi = 1; mi < matches.length; mi++) {
+                        var sc = audioQualityScore(matches[mi]);
+                        if (sc > bestSc) { bestSc = sc; hit = matches[mi]; }
+                    }
+                    chosenAudio = hit;
+                    if (hit.index !== curA) TV.player.selectTrack("AUDIO", hit.index);
+                    break;
+                }
             }
         }
         if (audio.length) setTimeout(function () { offerVersion(audio); }, 1500);
@@ -1076,7 +1112,8 @@
             var st = TV.player.stats() || {};
             items = [{ label: T("Sound of the Video"), sub: [codecName(st.acodec), chName(st.channels)].filter(Boolean).join(" · "), check: true, run: function () { closePop(); } }];
         } else items = audio.map(function (a, i) {
-            var cn = codecs[String(a.codec).toLowerCase()] || String(a.codec || "").replace(/^audio\/(x-)?/i, "").toUpperCase();
+            var cn = codecs[String(a.codec).toLowerCase()] || codecName(a.codec) || String(a.codec || "").replace(/^audio\/(x-)?/i, "").toUpperCase();
+            if (a.atmos && cn && !/atmos/i.test(cn) && !/atmos/i.test(String(a.name || ""))) cn += " Atmos";
             var extra = [a.channels ? (a.channels >= 8 ? "7.1" : a.channels >= 6 ? "5.1" : a.channels == 2 ? T("Stereo") : "") : "", cn].filter(Boolean).join(" · ");
             var tl = trackLabel(a, i);
             return { label: tl.label, sub: [tl.sub, extra].filter(Boolean).join(" · "), check: a.index === curA, run: function () {
@@ -1264,7 +1301,10 @@
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
-        row(T("Sound"), [codecName(s.acodec), chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
+        var acLabel = codecName(s.acodec);
+        if (s.audioAtmos && acLabel && !/atmos/i.test(acLabel)) acLabel += " Atmos";
+        row(T("Sound"), [acLabel, chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
+        if (s.audioOutput) row("Audio output", s.audioOutput);
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");
         row(T("Buffer"), s.buffered !== undefined && s.buffered >= 0 ? T("{n} s ahead", { n: Math.round(s.buffered) }) : "");
         row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");

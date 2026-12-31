@@ -114,7 +114,7 @@ internal sealed class AuraShell : IDisposable
         _ = _videoPanel.Handle;
         ApplyDarkTitleBar(_videoForm.Handle);
 
-        _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect);
+        _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect, () => _isFullscreen);
         Action<string, string>? bridgeLog = null;
         _debrid = new DebridClient(_secure, (t, m) => bridgeLog?.Invoke(t, m));
         _scraper = new TorrentScraper(_debrid, (t, m) => bridgeLog?.Invoke(t, m));
@@ -326,7 +326,7 @@ internal sealed class AuraShell : IDisposable
                 'supportsNativeMultiview','supportsCatalogScan','isCatalogScanRunning','catalogScan','request',
                 'memory','light','startHelper','helperToken','secureGet','secureSet',
                 'open','openSession','prepare','play','pause','stop','close','seek','duration','position','rect','method',
-                'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','suspend','restore',
+                'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','audioDevices','audioStatus','suspend','restore',
                 'toneSession','toneMode','adjustTone','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
                 'setFullscreen','toggleFullscreen','toggleMiniPlayer','setDisplayMode','setOrientation','setAutoPiPEnabled',
                 'viewportInfo','exit','background','openLink','openExternal','editing','leftEdge',
@@ -433,6 +433,7 @@ internal sealed class AuraShell : IDisposable
                 }
             }
             LayoutStage();
+            _player.OnFullscreenChanged(_isFullscreen);
             _webView.Focus();
             EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
         });

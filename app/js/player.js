@@ -324,7 +324,7 @@
     // Re-open the resolved URL, never the title URL, so A/B uses the same release.
     // The selection lives on this playback's options and survives a reconnect only.
     function comparisonEngine() {
-        if (!TV.ANDROID || !useAv || !cur || cur.opts.live || !started || shelved ||
+        if (!TV.ANDROID || TV.WINDOWS || !useAv || !cur || cur.opts.live || !started || shelved ||
                 typeof cur.sdr !== "boolean" || !global.APLAndroid || !global.APLAndroid.supportsExoSdr ||
                 !global.APLAndroid.supportsExoSdr()) return "";
         return cur.sdr ? "exo_sdr" : "media3";
@@ -354,8 +354,10 @@
         // A new decoder has no confirmed playback position, even on a same-URL switch.
         if (!opts.live) emit("onPositionPending", opts.start || 0);
         openAt = Date.now();
-        var wantSdr = !!(TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
-            && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+        var wantSdr = TV.WINDOWS
+            ? !opts.live && !opts.forceExo
+            : !!(TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
+                && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
         cur.sdr = wantSdr;
         var wantSdr4k = !!(wantSdr && TV.pref("sdr4kMode") === "4k");
         var rawSdrColor = wantSdr ? TV.pref("sdrColorMode") : null;
@@ -420,7 +422,7 @@
             av.open(url);
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
-                try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "seamless" : "off")); } catch (e) {}
                 if (wantSdr) {
                     try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_SDR_4K", wantSdr4k ? "1" : "0"); } catch (e) {}
@@ -432,6 +434,10 @@
                 }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
+                if (TV.WINDOWS) {
+                    try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "spatial"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
+                }
                 if (opts && opts.title) { try { av.setStreamingProperty("AURA_TITLE", String(opts.title)); } catch (e) {} }
             }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
@@ -692,7 +698,7 @@
             var out = list.map(function (t) {
                 var x = trackInfo(t.extra_info);
                 return { index: t.index, type: t.type, lang: x.language || x.track_lang || x.lang || x.Language || "", name: x.label || x.track_name || x.name || x.title || "",
-                         codec: x.fourCC || "", channels: x.channels || "" };
+                         codec: x.fourCC || "", channels: x.channels || "", atmos: !!x.atmos, bitrate: +x.bitrate || 0 };
             });
             // What the TV leaves empty, from the .mkv file itself (#34: no subtitle languages on a QE65S90C)
             return TV.mkv ? TV.mkv.fill(out, cur.url) : out;

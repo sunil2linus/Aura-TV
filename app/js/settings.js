@@ -484,7 +484,77 @@
                 T("Keep watching in a floating window when you go to your phone or tablet’s Home screen.")));
         }
         var engine = "media3";
-        if (TV.ANDROID && !TV.IOS) {
+        if (TV.WINDOWS && global.APLAndroid && TV.tone) {
+            var rawWinGamut = TV.pref("sdrColorMode");
+            var winGamut = (rawWinGamut === "p3" || rawWinGamut === "bt2020") ? rawWinGamut : "bt709";
+            var winAfr = TV.pref("matchFrameRate") || "seamless";
+            var syncWinTone = function () {
+                try {
+                    if (TV.tone && TV.tone.fields) {
+                        var hdrVals = TV.tone.fields.map(TV.tone.read).concat("0");
+                        var sdrP = TV.tone.sdrFields && TV.tone.sdrFields.length ? TV.tone.read(TV.tone.sdrFields[0]) : "off";
+                        var sdrSliders = (TV.tone.presets && TV.tone.presets[sdrP])
+                            ? TV.tone.presets[sdrP]
+                            : (TV.tone.sdrFields && TV.tone.sdrFields.length >= 5
+                                ? [TV.tone.read(TV.tone.sdrFields[1]), TV.tone.read(TV.tone.sdrFields[2]), TV.tone.read(TV.tone.sdrFields[3]), TV.tone.read(TV.tone.sdrFields[4])]
+                                : ["0", "0", "0", "0"]);
+                        global.APLAndroid.property("AURA_SDR_TONE", hdrVals.concat(sdrSliders).join(","));
+                    }
+                } catch (e) {}
+            };
+            try {
+                global.APLAndroid.property("AURA_SDR_GAMUT", winGamut);
+                global.APLAndroid.property("AURA_AFR", winAfr);
+                syncWinTone();
+            } catch (e) {}
+            playbackRows.push({
+                label: "SDR Output Color Gamut",
+                value: winGamut === "p3" ? "Display-P3 Wide SDR" : (winGamut === "bt2020" ? "BT.2020 SDR (Manual Projector)" : "Rec.709 (Default)"),
+                acc: "chevron",
+                desc: "10-bit Direct3D11 Gamma 2.2 SDR output via libplacebo (decodes full Dolby Vision Profiles 5/7/8 & HDR10). Use BT.2020 SDR for a TriChroma projector set to Rec.2020 (such as Hisense 100L9G), Display-P3 for P3 displays, or Rec.709 for standard SDR screens.",
+                run: function () {
+                    choose("SDR Output Color Gamut", "sdrColorMode", [
+                        ["bt709", "Rec.709 (Default)"],
+                        ["p3", "Display-P3 Wide SDR"],
+                        ["bt2020", "BT.2020 SDR (Manual Projector)"]
+                    ], function () {
+                        try { global.APLAndroid.property("AURA_SDR_GAMUT", TV.pref("sdrColorMode") || "bt709"); } catch (e) {}
+                    });
+                }
+            });
+            TV.tone.fields.forEach(function (field) {
+                var v = TV.tone.read(field), text = "";
+                field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
+                playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
+                    run: function () { choose(field.label, field.key, field.options, syncWinTone, v); } });
+            });
+            if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
+                var winSdrPreset = TV.tone.read(TV.tone.sdrFields[0]);
+                TV.tone.sdrFields.forEach(function (field, idx) {
+                    if (field.key === "sdrQuality") return;
+                    if (idx > 0 && winSdrPreset !== "custom") return;
+                    var v = TV.tone.read(field), text = "";
+                    field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
+                    playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
+                        run: function () { choose(field.label, field.key, field.options, syncWinTone, v); } });
+                });
+            }
+            playbackRows.push({
+                label: "Match Content Frame Rate",
+                value: { off: T("Off"), seamless: "Seamless (Smooth 24p Resample)", always: "Always (Switch Fullscreen Hz)" }[winAfr] || "Seamless (Smooth 24p Resample)",
+                acc: "chevron",
+                desc: "Seamless eliminates 24fps-on-60Hz pulldown judder via libmpv display-resample with zero HDMI blackout. Always switches your display to exact 23.976/24/50/60 Hz while fullscreen and restores desktop Hz when you stop.",
+                run: function () {
+                    choose("Match Content Frame Rate", "matchFrameRate", [
+                        ["seamless", "Seamless · Smooth 24p Resample (Recommended)"],
+                        ["always", "Always · Switch Fullscreen Display Hz"],
+                        ["off", T("Off")]
+                    ], function () {
+                        try { global.APLAndroid.property("AURA_AFR", TV.pref("matchFrameRate") || "seamless"); } catch (e) {}
+                    }, winAfr);
+                }
+            });
+        } else if (TV.ANDROID && !TV.IOS) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
             engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
             playbackRows.push({
@@ -617,6 +687,67 @@
         }
 
         var audioRows = [];
+        if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.property) {
+            var winMode = TV.pref("winAudioMode") || "spatial";
+            var winDev = TV.pref("winAudioDevice") || "auto";
+            try {
+                global.APLAndroid.property("AURA_AUDIO_MODE", winMode);
+                global.APLAndroid.property("AURA_AUDIO_DEVICE", winDev);
+            } catch (e) {}
+            var aStatus = {};
+            try { aStatus = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {}; } catch (e) {}
+            var aDevs = [{ name: "auto", description: "Auto (Windows Default)" }];
+            try {
+                var parsedDevs = JSON.parse((global.APLAndroid.audioDevices && global.APLAndroid.audioDevices()) || "[]");
+                if (Array.isArray(parsedDevs) && parsedDevs.length) aDevs = parsedDevs;
+            } catch (e) {}
+            var modeLabels = {
+                spatial: "Dolby Atmos for Headphones / Spatial 7.1",
+                passthrough: "HDMI Bitstream (TrueHD Atmos / DTS:X)",
+                hrtf: "Headphones 3D Binaural (Built-in HRTF)",
+                stereo: "Hi-Fi Stereo (2.0 Direct)"
+            };
+            var epName = aStatus.endpointName || "Windows Default";
+            var spatialHint = aStatus.spatialActive
+                ? ("Windows Spatial Audio is ACTIVE on " + epName + ".")
+                : ("Tip: Enable 'Dolby Atmos for Headphones' in Windows Sound Settings for " + epName + " to unlock spatial headphone rendering.");
+            audioRows.push({
+                label: "Windows Audio Output",
+                acc: "chevron",
+                value: modeLabels[winMode] || modeLabels.spatial,
+                desc: "Spatial 7.1 sends 32-bit float 7.1 PCM (DRC off, SoX 28-bit resampling) into Windows Dolby Atmos for Headphones / DTS:X. HDMI Bitstream sends untouched lossless TrueHD Atmos & DTS:X to an AVR, Sonos, or JVC processor. Built-in HRTF renders 7.1 binaurally on any headphones without Dolby Access. " + spatialHint,
+                run: function () {
+                    choose("Windows Audio Output", "winAudioMode", [
+                        ["spatial", "Dolby Atmos for Headphones / Spatial 7.1 (Recommended)"],
+                        ["passthrough", "HDMI Bitstream (TrueHD Atmos / DTS:X)"],
+                        ["hrtf", "Headphones 3D Binaural (Built-in HRTF)"],
+                        ["stereo", "Hi-Fi Stereo (2.0 Direct)"]
+                    ], function () {
+                        var m = TV.pref("winAudioMode") || "spatial";
+                        try { global.APLAndroid.property("AURA_AUDIO_MODE", m); } catch (e) {}
+                    });
+                }
+            });
+            var curDevObj = aDevs.filter(function (d) { return d.name === winDev; })[0];
+            var curDevLabel = curDevObj ? curDevObj.description : (winDev === "auto" ? ("Auto · " + epName) : winDev);
+            if (winDev === "auto" && epName) curDevLabel = "Auto · " + epName;
+            audioRows.push({
+                label: "Audio Output Device",
+                acc: "chevron",
+                value: curDevLabel,
+                desc: winMode === "hrtf"
+                    ? "Built-in HRTF (OpenAL Soft) always uses your Windows Default playback device. Switch to Spatial 7.1 or HDMI Bitstream to target a specific endpoint here."
+                    : "Choose which Windows audio endpoint Aura TV outputs to (wireless headset dongle, Bluetooth headphones, or HDMI). Applies immediately.",
+                run: function () {
+                    choose("Audio Output Device", "winAudioDevice", aDevs.map(function (d) {
+                        return [d.name, d.description];
+                    }), function () {
+                        var d = TV.pref("winAudioDevice") || "auto";
+                        try { global.APLAndroid.property("AURA_AUDIO_DEVICE", d); } catch (e) {}
+                    });
+                }
+            });
+        }
         audioRows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),
             run: function () { choose(T("Audio Language"), "audioLang", [["auto", T("Screen Language")], ["orig", T("Original Version")]].concat(langChoices())); } });
         audioRows.push({ label: T("Second Audio Language"), value: langLabel(TV.pref("audioLang2")), acc: "chevron", desc: T("Used when the first language is not in the video."),

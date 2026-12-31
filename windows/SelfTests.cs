@@ -31,6 +31,8 @@ internal static class SelfTests
             TestSecureStoreAndDebridStatus();
             TestUpdaterValidation();
             TestHelperPing();
+            TestWindowsAudioPipeline();
+            TestWindowsVideoPipeline();
             Console.WriteLine($"AuraTV Windows self-tests passed ({_passed} assertions)");
             return 0;
         }
@@ -189,5 +191,80 @@ internal static class SelfTests
         Assert(subRes.IsSuccessStatusCode, "QR phone page POST /submit succeeds");
         string pendBody = http.GetStringAsync($"{baseUrl}/pending?k={tok}").GetAwaiter().GetResult();
         Assert(pendBody.Contains("http://iptv.test:8080") && pendBody.Contains("\"user\":\"u1\""), "QR pending returns submitted IPTV details");
+    }
+
+    private static void TestWindowsAudioPipeline()
+    {
+        // Audio mode normalization
+        Assert(MpvPlayer.NormalizeAudioMode(null) == "spatial", "Null audio mode defaults to spatial");
+        Assert(MpvPlayer.NormalizeAudioMode("INVALID") == "spatial", "Unknown audio mode defaults to spatial");
+        Assert(MpvPlayer.NormalizeAudioMode("SPATIAL") == "spatial", "Spatial audio mode normalized");
+        Assert(MpvPlayer.NormalizeAudioMode("passthrough") == "passthrough", "Passthrough audio mode normalized");
+        Assert(MpvPlayer.NormalizeAudioMode("hrtf") == "hrtf", "HRTF audio mode normalized");
+        Assert(MpvPlayer.NormalizeAudioMode("stereo") == "stereo", "Stereo audio mode normalized");
+
+        // Managed OpenAL Soft HRTF config creation
+        string iniPath = WindowsAudioProbe.EnsureOpenAlHrtfConfig();
+        Assert(File.Exists(iniPath), "Managed alsoft-hrtf.ini created");
+        string iniText = File.ReadAllText(iniPath);
+        Assert(iniText.Contains("drivers = wasapi") && iniText.Contains("stereo-encoding = hrtf"), "alsoft-hrtf.ini configures WASAPI + HRTF");
+        Assert(Environment.GetEnvironmentVariable("ALSOFT_CONF") == iniPath, "ALSOFT_CONF points to managed alsoft-hrtf.ini");
+
+        // Native Windows COM endpoint + Spatial Audio probe (must never throw even in headless/sandbox sessions)
+        var probe = WindowsAudioProbe.Probe();
+        Assert(!string.IsNullOrWhiteSpace(probe.FriendlyName), "WindowsAudioProbe returns non-empty endpoint name");
+        Console.WriteLine($"AudioProbe: endpoint=\"{probe.FriendlyName}\" spatial={probe.SpatialActive} dynObj={probe.MaxDynamicObjects} mask=0x{probe.StaticChannelMask:X}");
+
+        // Audio output telemetry formatting
+        var spatialOn = new WindowsAudioProbe.AudioEndpointInfo("id", "RIG 900 MAX", true, 116, 0x3FFF, true);
+        var spatialOff = new WindowsAudioProbe.AudioEndpointInfo("id", "AKG N700NC", false, 0, 0x3, false);
+        string s1 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOn);
+        Assert(s1.Contains("7.1 32-bit float 48 kHz") && s1.Contains("Windows Spatial Audio Active") && s1.Contains("RIG 900 MAX"), "Spatial active summary formatted");
+        string s2 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOff);
+        Assert(s2.Contains("Spatial Off in Windows Sound") && s2.Contains("AKG N700NC"), "Spatial inactive summary formatted");
+        string s3 = MpvPlayer.FormatAudioOutputSummary("passthrough", "wasapi", "7.1", "spdif-truehd", 48000, spatialOff);
+        Assert(s3.Contains("WASAPI Exclusive") && s3.Contains("Bitstream (TRUEHD)"), "TrueHD bitstream summary formatted");
+        string s4 = MpvPlayer.FormatAudioOutputSummary("hrtf", "openal", "7.1", "s16", 48000, spatialOff);
+        Assert(s4.Contains("OpenAL Soft") && s4.Contains("3D Binaural HRTF"), "HRTF summary formatted");
+    }
+
+    private static void TestWindowsVideoPipeline()
+    {
+        // SDR gamut mapping (Rec.709 / Display-P3 / BT.2020)
+        Assert(MpvPlayer.NormalizeSdrGamut(null) == "bt709", "Null gamut defaults to bt709");
+        Assert(MpvPlayer.NormalizeSdrGamut("bt2020") == "bt2020", "bt2020 gamut normalized");
+        Assert(MpvPlayer.NormalizeSdrGamut("P3") == "p3", "p3 gamut normalized");
+        Assert(MpvPlayer.MpvTargetPrimForGamut("bt2020") == "bt.2020", "bt2020 maps to target-prim=bt.2020");
+        Assert(MpvPlayer.MpvTargetPrimForGamut("p3") == "display-p3", "p3 maps to target-prim=display-p3");
+        Assert(MpvPlayer.MpvTargetPrimForGamut("bt709") == "bt.709", "bt709 maps to target-prim=bt.709");
+
+        // Paper White -> libplacebo target-peak curve (brighter SDR for 0.6-gain screens)
+        Assert(MpvPlayer.TargetPeakForPaperWhite(60) == 203, "60% paper white maps to 203 nits");
+        Assert(MpvPlayer.TargetPeakForPaperWhite(75) == 135, "75% paper white maps to 135 nits");
+        Assert(MpvPlayer.TargetPeakForPaperWhite(90) == 80, "90% paper white maps to 80 nits");
+        Assert(MpvPlayer.TargetPeakForPaperWhite(80) < MpvPlayer.TargetPeakForPaperWhite(75), "Higher paper white lowers target-peak");
+
+        // HDR / Dolby Vision source detection (including DV Profile 5 colormatrix)
+        Assert(MpvPlayer.DetectHdrKind("pq", "dolbyvision", 1.0) == "Dolby Vision", "DV colormatrix detected");
+        Assert(MpvPlayer.DetectHdrKind("pq", "bt.2020-ncl", 10.0) == "HDR10", "PQ detected as HDR10");
+        Assert(MpvPlayer.DetectHdrKind("hlg", "bt.2020-ncl", 1.0) == "HLG", "HLG detected");
+        Assert(MpvPlayer.DetectHdrKind("bt.1886", "bt.709", 1.0) == "", "SDR returns empty hdr kind");
+
+        // Exact RgbToneMap shadow/midtone/gamma GLSL hook generation
+        string glsl = MpvPlayer.BuildHdrTrimGlsl(2, 1, 20);
+        Assert(glsl.Contains("//!HOOK OUTPUT") && glsl.Contains("float uShadows = 1.7;"), "GLSL encodes shadow lift 2*0.85");
+        Assert(glsl.Contains("float uMid = 0.4;"), "GLSL encodes midtone trim +1*0.40");
+        Assert(glsl.Contains("float uGamma = 0.9091;"), "GLSL encodes gamma trim 20/22");
+
+        // AFR mode normalization & Windows refresh-rate candidate table
+        Assert(MpvPlayer.NormalizeAfrMode(null) == "seamless", "Windows AFR defaults to seamless");
+        Assert(MpvPlayer.NormalizeAfrMode("always") == "always", "AFR always normalized");
+        Assert(MpvPlayer.NormalizeAfrMode("off") == "off", "AFR off normalized");
+        var c23976 = WindowsDisplayRefresh.CandidateFrequencies(23.976);
+        Assert(c23976.Length >= 2 && c23976[0] == 23 && c23976[1] == 24, "23.976fps prefers 23 Hz then 24 Hz");
+        var c24 = WindowsDisplayRefresh.CandidateFrequencies(24.0);
+        Assert(c24.Length >= 2 && c24[0] == 24 && c24[1] == 23, "24.0fps prefers 24 Hz then 23 Hz");
+        var c50 = WindowsDisplayRefresh.CandidateFrequencies(50.0);
+        Assert(c50.Length >= 1 && c50[0] == 50, "50fps prefers 50 Hz");
     }
 }

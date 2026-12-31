@@ -48,7 +48,7 @@ public sealed class Bridge
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.159";
+    public string version() => "1.5.0.168";
     public string model() => "Windows Desktop";
     public bool isTv() => true;
     public bool isMobile() => false;
@@ -100,6 +100,8 @@ public sealed class Bridge
     public void audioDelay(double ms) => _player.SetAudioDelay((long)ms);
     public void property(string key, string value) => _player.SetProperty(key, value);
     public string stats() => _player.StatsJson();
+    public string audioDevices() => _player.AudioDevicesJson();
+    public string audioStatus() => _player.AudioStatusJson();
     public void suspend() => _player.Pause();
     public void restore() { }
 
