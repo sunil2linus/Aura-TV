@@ -342,7 +342,7 @@ internal static class SelfTests
         {
             bool changed = false;
             for (int i = 0; i < samples; i++)
-                changed |= guard.Sample(ticks += 500, position += .5, drops += rate, lut, allow709);
+                changed |= guard.SustainedDrops(ticks += 500, position += .5, drops += rate) && guard.Advance(lut, allow709);
             return changed;
         }
         Assert(!Feed(7, 10) && !Feed(4, 1) && !Feed(4, 0), "Ignore startup and isolated spike");
@@ -362,6 +362,42 @@ internal static class SelfTests
         guard.Reset();
         Assert(Feed(18, 1, false) && guard.Current == WindowsDropGuard.Stage.Rec709,
             "Unsupported input bypasses the PQ LUT");
+        // Continue measuring even after falling back to Rec.709. DV always
+        // retains native reshaping and never enters the conversion LUT stage.
+        bool FeedDv(bool allow709, bool trims)
+        {
+            bool changed = false;
+            for (int i = 0; i < 16; i++)
+                changed |= guard.SustainedDrops(ticks += 500, position += .5, ++drops) && guard.Advance(false, allow709, true, trims);
+            return changed;
+        }
+        Assert(guard.Temporary709 && FeedDv(true, true) && guard.Efficient && guard.Temporary709,
+            "DV continues adapting in temporary Rec.709");
+        Assert(FeedDv(true, true) && guard.Current == WindowsDropGuard.Stage.Neutral && guard.Temporary709,
+            "Persisting drops pause optional trims without changing resolution or gamut");
+        Assert(!FeedDv(true, true), "No oscillation in the final fallback");
+        guard.ResumeTrims();
+        Assert(guard.Current == WindowsDropGuard.Stage.Efficient && guard.Temporary709, "Live adjustment restores controls, keeps fallback gamut");
+        Assert(!Feed(7, 0), "Warm up after manual adjustment");
+        for (int i = 1; i <= 12; i++)
+        {
+            if (i % 4 == 0) drops++;
+            bool sustained = guard.SustainedDrops(ticks += 500, position += .5, drops);
+            Assert(sustained == (i == 12), "Persistent lower-rate drops need three consecutive windows");
+        }
+        guard.Reset();
+        Assert(FeedDv(false, false) && guard.Efficient && !guard.Temporary709 && !FeedDv(false, false),
+            "Native Rec.709 and locked wide gamut adapt without unnecessary stages");
+        Assert(MpvPlayer.DescribeSurface("""{"w":3840,"h":2160,"mt":280,"mb":280}""",3840,1600)
+            == "3840 × 2160 · 1:1", "Letterboxing keeps original pixels");
+        Assert(MpvPlayer.DescribeSurface("""{"w":1920,"h":1080}""",3840,2160).EndsWith("downscaled"),
+            "Render resolution follows surface, not file");
+        Assert(MpvPlayer.DescribeSurface("""{"w":3840,"h":2160,"ml":-40}""",3840,2160).EndsWith("cropped"),
+            "Report cropped frames separately");
+        Assert(MpvPlayer.DescribeSurface("{}",3840,2160) == "", "No false native label before first frame");
+        var stages = MpvPlayer.FormatGpuPasses("""{"fresh":[{"desc":"reshaping, color encoding","avg":8200000}],"redraw":[{"desc":"blend","avg":1230000}]}""");
+        Assert(stages.Length == 2 && stages[0].Contains("reshaping, color encoding") && stages[1].StartsWith("redraw"),
+            "Report fused render stages once, separately from redraws");
         Assert(Math.Abs(WindowsHdrLut.Nits(.50807842) - 100) < .01, "PQ reference white decodes to 100 nits");
         using var cube = new WindowsHdrLut();
         var settings = new WindowsHdrLut.Settings(135, true, 0, 0, 22);
@@ -372,6 +408,13 @@ internal static class SelfTests
             "LUT preserves black and white");
         Assert(cube.GetPath(settings) == file && cube.GetPath(settings with { Mid = 1 }) != file,
             "Cache identical trim and reload changes");
+        var outputTrim = settings with { OutputTrim = true, Peak = 0, P3 = false };
+        string[] trimLines = File.ReadAllLines(cube.GetPath(outputTrim));
+        Assert(trimLines[1] == "0.000000 0.000000 0.000000" &&
+            trimLines[(trimLines.Length / 2)] == "0.500000 0.500000 0.500000" &&
+            trimLines[^1] == "1.000000 1.000000 1.000000", "Neutral output LUT preserves encoded SDR without tone mapping twice");
+        Assert(WindowsHdrLut.ApplyTrim(new(.05f), outputTrim with { Shadows = 2 }).X >
+            WindowsHdrLut.ApplyTrim(new(.05f), outputTrim).X, "Output LUT honors the shadow control");
         float previous = -1;
         for (int i = 0; i <= 1023; i++)
         {

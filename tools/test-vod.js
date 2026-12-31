@@ -108,7 +108,7 @@ var aioMyName = {
     addon: "AIOStreams | ElfHosted"
 };
 var aioMyNameDesc = X.describe(aioMyName);
-eq("describe: AIOStreams shows Korean audio only (not French/Spanish/Polish subs)", aioMyNameDesc.indexOf("4K \u00b7 DV/HDR \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 7.49 GB") === 0, true);
+eq("describe: AIOStreams shows Korean audio only (not French/Spanish/Polish subs)", aioMyNameDesc.indexOf("4K \u00b7 DV/HDR \u00b7 DD+ 5.1 \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 7.49 GB") === 0, true);
 var aioFrSubOnly = {
     s: {
         name: "[TB\u26A1] Comet 2160p",

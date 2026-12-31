@@ -3,11 +3,12 @@ using System.Numerics;
 
 namespace AuraTV;
 
-// A session-local alternative to the normal libplacebo pipeline, only for static
-// BT.2020 PQ material. The cube is sampled in nonlinear RGB, before dithering.
+// Two distinct input domains. A conversion LUT consumes static PQ RGB.
+// An output trim consumes already tone-mapped SDR and leaves Dolby Vision
+// reshaping, dynamic metadata and color management in libplacebo.
 internal sealed class WindowsHdrLut : IDisposable
 {
-    internal readonly record struct Settings(int Peak, bool P3, int Shadows, int Mid, int Gamma10);
+    internal readonly record struct Settings(int Peak, bool P3, int Shadows, int Mid, int Gamma10, bool OutputTrim = false);
     private const int Size = 33;
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "AuraTV-" + Guid.NewGuid().ToString("N"));
     private Settings? _last;
@@ -35,6 +36,11 @@ internal sealed class WindowsHdrLut : IDisposable
             c *= (knee + d / (1 + d * k)) / max;
         }
 
+        return ApplyTrim(c, s);
+    }
+
+    internal static Vector3 ApplyTrim(Vector3 c, Settings s)
+    {
         // Same linear-light controls as BuildHdrTrimGlsl.
         float y = Vector3.Dot(c, new Vector3(.2627f, .6780f, .0593f));
         if (y > 1e-5f)
@@ -47,7 +53,7 @@ internal sealed class WindowsHdrLut : IDisposable
             c *= lift * bell * MathF.Pow(y, s.Gamma10 / 22f - 1);
         }
         c = Vector3.Clamp(c, Vector3.Zero, Vector3.One);
-        if (s.P3)
+        if (s.P3 && !s.OutputTrim)
         {
             // Map into Display-P3 at D65, contracting out-of-gamut colors toward
             // equal-luminance gray. Encode back into the DXGI Rec.2020 container.
@@ -74,7 +80,8 @@ internal sealed class WindowsHdrLut : IDisposable
         if (_last == settings && File.Exists(path)) return path;
         Directory.CreateDirectory(_directory);
         path = Path.Combine(_directory, $"hdr-{1 - _slot}.cube");
-        float[] axis = Enumerable.Range(0, Size).Select(i => Nits((double)i / (Size - 1))).ToArray();
+        float[] axis = Enumerable.Range(0, Size).Select(i => settings.OutputTrim
+            ? MathF.Pow(i / (Size - 1f), 2.2f) : Nits((double)i / (Size - 1))).ToArray();
         using (var output = new StreamWriter(path, false, new System.Text.UTF8Encoding(false), 65536))
         {
             output.WriteLine($"LUT_3D_SIZE {Size}");
@@ -82,7 +89,7 @@ internal sealed class WindowsHdrLut : IDisposable
             foreach (float g in axis)
             foreach (float r in axis)
             {
-                Vector3 v = Map(new(r, g, b), settings);
+                Vector3 v = settings.OutputTrim ? ApplyTrim(new(r, g, b), settings) : Map(new(r, g, b), settings);
                 output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.X:F6} {v.Y:F6} {v.Z:F6}"));
             }
         }

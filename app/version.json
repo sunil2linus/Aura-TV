@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.173",
+ "version": "1.5.0.174",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.173: restore original transparent VOD player OSD on Windows and tighten drop-guard preference persistence and thread locking.",
+ "notes": "Aura TV 1.5.0.174 improves Windows Dolby Vision playback on integrated graphics, adds protection against continued frame drops and reports actual rendering resolution and GPU pass timings.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.172",
+   "package": "1.5.0.174",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -128,11 +128,11 @@
   "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
-  "js/settings.js": "9be8658525bd011df55af3c37b31c00f0d470a97f7bf22ebf19474a94a23059c",
+  "js/settings.js": "317fc770e39709f6a4c2b23a4944ff68b9d813ff665a35e949a2c30f39b83592",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "7a83d086aa1da7ef1661bd89db0e25c6db2bcfef5e24334a19eb2e95ed7017d7",
+  "js/osd.js": "a535e271a27b687e9207f6f07abe047e2dc2b4e93350560fb94a02317b1bcff9",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

@@ -4,44 +4,69 @@ namespace AuraTV;
 // counters. Short stalls, startup and user interaction must not change color.
 internal sealed class WindowsDropGuard
 {
-    internal enum Stage { Original, WideLut, Rec709 }
+    internal enum Stage { Original, WideLut, Rec709, Efficient, Neutral }
     private long _lastTicks, _start, _drops;
     private double _lastPosition;
-    private int _badWindows;
+    private int _badWindows, _slowWindows;
     internal Stage Current { get; private set; }
 
-    public void Reset(Stage stage = Stage.Original)
+    internal bool Temporary709 { get; private set; }
+    internal bool Efficient => Current is Stage.Efficient or Stage.Neutral;
+
+    public void Reset()
     {
-        Current = stage;
+        Current = Stage.Original;
+        Temporary709 = false;
         RestartSampling();
     }
 
     public void RestartSampling()
     {
         _lastTicks = _start = 0;
-        _badWindows = 0;
+        _badWindows = _slowWindows = 0;
     }
 
-    public bool Sample(long now, double position, long drops, bool canUseLut, bool allowRec709)
+    public void ResumeTrims()
+    {
+        if (Current == Stage.Neutral) Current = Stage.Efficient;
+        RestartSampling();
+    }
+
+    public bool SustainedDrops(long now, double position, long drops)
     {
         if (_lastTicks == 0 || now - _lastTicks > 1500 || position <= _lastPosition ||
             position - _lastPosition > 2 || drops < _drops)
         {
             _start = now + 3000;
-            _badWindows = 0;
+            _badWindows = _slowWindows = 0;
         }
         _lastTicks = now;
         _lastPosition = position;
         if (now <= _start) { _drops = drops; return false; }
         if (now - _start < 2000) return false;
+        _slowWindows = drops > _drops ? _slowWindows + 1 : 0;
         _badWindows = drops - _drops >= 2 ? _badWindows + 1 : 0;
         _drops = drops;
         _start = now;
-        if (_badWindows < 2) return false;
+        // Also catch a persistent single loss per interval after fallback.
+        return _badWindows >= 2 || _slowWindows >= 3;
+    }
 
-        if (Current == Stage.Original && canUseLut) Reset(Stage.WideLut);
-        else if (Current != Stage.Rec709 && allowRec709) Reset(Stage.Rec709);
+    public bool Advance(bool canUseLut, bool allowRec709, bool canSimplify = false, bool canSkipTrim = false)
+    {
+
+        // Only move forward within a playback session. Keep the actual gamut
+        // independent of later changes to the renderer.
+        if (Current == Stage.Original && canUseLut) Current = Stage.WideLut;
+        else if ((Current is Stage.Original or Stage.WideLut) && allowRec709)
+        {
+            Temporary709 = true;
+            Current = Stage.Rec709;
+        }
+        else if (!Efficient && canSimplify) Current = Stage.Efficient;
+        else if (Current == Stage.Efficient && canSkipTrim) Current = Stage.Neutral;
         else return false;
+        RestartSampling();
         return true;
     }
 }

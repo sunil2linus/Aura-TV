@@ -48,7 +48,7 @@ public sealed class Bridge
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.173";
+    public string version() => "1.5.0.174";
     public string model() => "Windows Desktop";
     public bool isTv() => true;
     public bool isMobile() => false;

@@ -537,7 +537,7 @@
                 label: "HDR frame drop protection",
                 value: guardMode === "wide" ? "Keep wide gamut" : guardMode === "off" ? T("Off") : "Automatic",
                 acc: "chevron",
-                desc: "On lower-power integrated GPUs, repeated drops can trigger faster HDR10 color conversion. Automatic also allows temporary Rec.709 if playback still falls behind. Manual BT.2020 always keeps its color space. Resolution and saved settings stay unchanged.",
+                desc: "On lower-power integrated GPUs, repeated drops can trigger faster color processing or temporarily pause shadow, midtone and gamma adjustments. Automatic also allows temporary Rec.709 for signaled wide gamut. Manual BT.2020 stays locked. Resolution and saved settings stay unchanged.",
                 run: function () {
                     choose("HDR frame drop protection", "winHdrGuard", guardChoices, function () {
                         try { global.APLAndroid.property("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}

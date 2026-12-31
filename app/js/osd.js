@@ -1315,6 +1315,7 @@
         function row(label, value) { if (value) items.push({ label: label, value: value, run: function () {} }); }
         var fps = +s.fps ? Math.round(+s.fps * 100) / 100 : 0;
         row(T("Picture"), s.w ? s.w + " × " + s.h + (fps ? " · " + T("{n} fps", { n: fps }) : "") : "");
+        if (TV.WINDOWS && s.videoSurface) row("Render surface", s.videoSurface);
         var vc = codecName(s.vcodec), hdr = s.hdr || "", dvp = dvProfileOf(s.vcodec);
         if (dvp && hdr && hdr.indexOf(dvp) < 0 && /dolby vision/i.test(hdr)) hdr += " " + dvp;
         var vf = vc && hdr && hdr.toLowerCase().indexOf(vc.toLowerCase()) === 0 ? hdr : [vc, hdr].filter(Boolean).join(" · ");
@@ -1331,6 +1332,7 @@
         row("Decoder Note", s.vdecNote || "");
         if (TV.WINDOWS) {
             if (s.hdrGuard) row("Drop protection", s.hdrGuard);
+            if (s.trimLut) row("Picture adjustments", "Output LUT");
             if (s.videoSync) row("Video sync", s.videoSync);
             if (+s.voMs >= 0) row("GPU passes", (+s.voMs).toFixed(1) + " ms fresh" +
                 (+s.redrawMs >= 0 ? " · " + (+s.redrawMs).toFixed(1) + " ms redraw" : ""));
@@ -1347,6 +1349,13 @@
         if (!TV.WINDOWS || s.decDropped === undefined) row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");
         if (streamQ && streamQ.list.length > 1) row(T("Stream Quality"), streamQ.current === "auto" ? T("Automatic") : qName(streamQ.list.filter(function (q) { return q.id === streamQ.current; })[0] || {}));
         row(T("Stream"), [s.format || "", s.engine || ""].filter(Boolean).join(" · "));
+        if (TV.WINDOWS && Array.isArray(s.gpuPasses)) {
+            s.gpuPasses.forEach(function (pass, i) {
+                var parts = String(pass).split(" · ");
+                // Keep stage time visible even when mpv combines several operations.
+                row("GPU " + (i + 1) + " · " + parts[0], parts.slice(1).join(" · ") || "GPU");
+            });
+        }
         if (!engine && items.length < 2) items.unshift({ label: T("Waiting for the picture…"), run: function () {} });
         return items;
     }
@@ -2124,9 +2133,9 @@
                     : /^https?:/i.test(uStr) ? "http" : "other";
                 var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
                 global.APLAndroid.vodLog("PLAY",
-                    "vodPlayer=" + (TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
+                    "vodPlayer=" + (TV.WINDOWS ? "libmpv" : TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
                     + " sdr4k=" + (TV.pref("sdr4kMode") === "4k" ? "4k" : "layout")
-                    + " sdrWide=" + ((TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
+                    + " sdrWide=" + (TV.WINDOWS && TV.pref("sdrColorMode") === "bt2020_signaled" ? "bt2020_signaled" : (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
                     + " sdrWcg=" + (TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default")
                     + " dvP7=" + (TV.pref("dvP7Mode") || "native")
                     + " afr=" + (TV.pref("matchFrameRate") || (TV.WINDOWS ? "auto" : "off"))

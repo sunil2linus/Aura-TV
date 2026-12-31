@@ -234,6 +234,8 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             _guard.Reset();
             ClearLut();
+            _lastDropReport = 0;
+            _lastReportTicks = Environment.TickCount64;
             _session = session;
             _prepared = false;
             _wantPlay = false;
@@ -426,7 +428,7 @@ internal sealed partial class MpvPlayer : IDisposable
             MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint-mode", "target");
             MpvNative.mpv_set_property_string(_mpv, "target-colorspace-hint", signaled ? "yes" : "no");
             MpvNative.mpv_set_property_string(_mpv, "tone-mapping", "spline");
-            MpvNative.mpv_set_property_string(_mpv, "gamut-mapping-mode", "perceptual");
+            MpvNative.mpv_set_property_string(_mpv, "gamut-mapping-mode", _guard.Efficient ? "relative" : "perceptual");
         }
         catch { }
     }
@@ -687,6 +689,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 string? passes = MpvNative.GetString(_mpv, "vo-passes");
                 double fresh = ParseVoPassesMs(passes);
                 double redraw = ParseVoPassesMs(passes, "redraw");
+                LogRenderStats(Environment.TickCount64, voDrop);
                 string? sync = MpvNative.GetString(_mpv, "video-sync");
                 _log?.Invoke("MPV", $"stop voDrop={voDrop} decDrop={decDrop} delayed={delayed} voMs={fresh:0.##} redrawMs={redraw:0.##} sync={sync} hdr={_hdrKind} gamut={EffectiveGamut} lut={_lutActive}");
             }
@@ -928,7 +931,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 _pendingTone = values;
                 _sessionHasTone = true;
             }
-            _guard.RestartSampling();
+            _guard.ResumeTrims();
             ApplyToneString(values);
             return true;
         }
@@ -996,11 +999,16 @@ internal sealed partial class MpvPlayer : IDisposable
                 MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", computePeak ? "yes" : "no");
                 MpvNative.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
                 MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
+                _hasTrim = shadows != 0 || mid != 0 || gamma10 != 22;
+                if (_trimLutActive && (_guard.Current == WindowsDropGuard.Stage.WideLut ||
+                    _guard.Current == WindowsDropGuard.Stage.Neutral || !_hasTrim)) ClearLut();
                 if (TryApplyHdrLut(peak, shadows, mid, gamma10)) return;
+                if (_lutActive) ClearLut();
+                if (_guard.Current != WindowsDropGuard.Stage.Neutral &&
+                    TryApplyOutputTrim(shadows, mid, gamma10)) return;
                 ClearLut();
-                string? hdrGlsl = (shadows == 0 && mid == 0 && gamma10 == 22)
-                    ? null
-                    : WindowsSdrShader.BuildHdrTrimGlsl(shadows, mid, gamma10);
+                string? hdrGlsl = _hasTrim && _guard.Current != WindowsDropGuard.Stage.Neutral
+                    ? WindowsSdrShader.BuildHdrTrimGlsl(shadows, mid, gamma10) : null;
                 ApplyUserShader("aura-hdr-trim", hdrGlsl);
             }
             else
@@ -1116,15 +1124,21 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["voDelayed"] = voDelayed,
                 ["buffered"] = Math.Round(buffered, 1),
                 ["sdrOutput"] = sdrOutput,
-                ["sdrColor"] = _guard.Current == WindowsDropGuard.Stage.Rec709
+                ["sdrColor"] = _guard.Temporary709
                     ? "Rec.709 · temporary" : $"Requested: {GamutDisplayLabel(activeGamut)}",
                 ["videoSync"] = MpvNative.GetString(_mpv, "video-sync") ?? "",
                 ["hdrGuard"] = _lutActive ? "Wide gamut · 3D LUT" :
-                    _guard.Current == WindowsDropGuard.Stage.Rec709 ? "Rec.709 for this video" : "",
+                    _guard.Current == WindowsDropGuard.Stage.Neutral ? "Efficient · trims paused" :
+                    _guard.Efficient ? "Efficient gamut mapping" :
+                    _guard.Temporary709 ? "Rec.709 for this video" : "",
+                ["trimLut"] = _trimLutActive,
+                ["gpuPasses"] = FormatGpuPasses(passes),
                 ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
                 ["audioSpatial"] = probe.SpatialActive
             };
+            var surface = ReadSurface(w, h);
+            if (surface.Length > 0) o["videoSurface"] = surface;
             if (voMs >= 0) o["voMs"] = voMs;
             if (redrawMs >= 0) o["redrawMs"] = redrawMs;
             if (!string.IsNullOrEmpty(hdr)) o["hdr"] = hdr;
