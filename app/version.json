@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.171",
+ "version": "1.5.0.172",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.171: single-pass 4K Dolby Vision and HDR-to-SDR pipeline with DXGI iGPU fast-path, D3D11 flip queue, 192 MiB REMUX cache, and live GPU telemetry to eliminate dropped frames on integrated GPUs.",
+ "notes": "Aura TV 1.5.0.172 adds Windows HDR frame drop protection, automatic video timing and clearer GPU statistics for 4K playback.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.171",
+   "package": "1.5.0.172",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -107,7 +107,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "d2e650935cf60ba1eeb0fa9b9370b688d55e66c9760608459b7eb71ad51b18d7",
+  "js/player.js": "22e2df180eab35071a6582b389dcbcb6e0af491f53600841971cad3f0c1e3612",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -128,11 +128,11 @@
   "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
-  "js/settings.js": "7c3f44bbe1676973a60356d8ff6197be4b55a9be140ce5f09f90b00686c5db67",
+  "js/settings.js": "9be8658525bd011df55af3c37b31c00f0d470a97f7bf22ebf19474a94a23059c",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "acc9bace84043c8344c5ea70b1fcf177f6b3d4033a39b13b308ae7ee0a6eaef8",
+  "js/osd.js": "7a83d086aa1da7ef1661bd89db0e25c6db2bcfef5e24334a19eb2e95ed7017d7",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AuraTV;
 
 /// <summary>Hardware-accelerated libmpv video engine implementing Aura TV's APLAndroid player contract.</summary>
-internal sealed class MpvPlayer : IDisposable
+internal sealed partial class MpvPlayer : IDisposable
 {
     private readonly IntPtr _hwnd;
     private readonly Action<string, string, int> _emit;
@@ -77,6 +77,7 @@ internal sealed class MpvPlayer : IDisposable
         _onRect = onRect;
         _isFullscreen = isFullscreen ?? (() => false);
         _log = log;
+        _afrMode = ResolveAfr("auto", _gpuInfo.IsLowPowerIntegrated);
         InitMpv();
     }
 
@@ -92,13 +93,13 @@ internal sealed class MpvPlayer : IDisposable
     internal static bool ShouldUseInterpolation(string? afrMode, bool lowPowerGpu)
         => string.Equals(NormalizeAfrMode(afrMode), "seamless", StringComparison.Ordinal) && !lowPowerGpu;
 
-    internal static double ParseVoPassesFreshMs(string? voPassesJson)
+    internal static double ParseVoPassesMs(string? voPassesJson, string group = "fresh")
     {
         if (string.IsNullOrWhiteSpace(voPassesJson)) return -1;
         try
         {
             using var doc = JsonDocument.Parse(voPassesJson);
-            if (!doc.RootElement.TryGetProperty("fresh", out var fresh) || fresh.ValueKind != JsonValueKind.Array)
+            if (!doc.RootElement.TryGetProperty(group, out var fresh) || fresh.ValueKind != JsonValueKind.Array)
                 return -1;
             double totalNs = 0;
             int count = 0;
@@ -163,7 +164,7 @@ internal sealed class MpvPlayer : IDisposable
             MpvNative.mpv_set_option_string(_mpv, "target-peak", "135");
             MpvNative.mpv_set_option_string(_mpv, "dither-depth", "auto");
             MpvNative.mpv_set_option_string(_mpv, "dither", lowGpu ? "ordered" : "fruit");
-            MpvNative.mpv_set_option_string(_mpv, "video-sync", "display-resample");
+            MpvNative.mpv_set_option_string(_mpv, "video-sync", lowGpu ? "audio" : "display-resample");
             MpvNative.mpv_set_option_string(_mpv, "interpolation", lowGpu ? "no" : "yes");
             MpvNative.mpv_set_option_string(_mpv, "tscale", "oversample");
             MpvNative.mpv_set_option_string(_mpv, "idle", "yes");
@@ -231,6 +232,9 @@ internal sealed class MpvPlayer : IDisposable
     {
         lock (_lock)
         {
+            _guard.Reset();
+            ClearLut();
+            _guardMode = "auto";
             _session = session;
             _prepared = false;
             _wantPlay = false;
@@ -285,6 +289,10 @@ internal sealed class MpvPlayer : IDisposable
             else if (key.Equals("AURA_SDR_GAMUT", StringComparison.OrdinalIgnoreCase))
             {
                 SetSdrGamut(value);
+            }
+            else if (key.Equals("AURA_HDR_GUARD", StringComparison.OrdinalIgnoreCase))
+            {
+                SetGuardMode(value);
             }
             else if (key.Equals("AURA_AFR", StringComparison.OrdinalIgnoreCase))
             {
@@ -353,13 +361,15 @@ internal sealed class MpvPlayer : IDisposable
 
     public void SetSdrGamut(string? gamut)
     {
-        _sdrGamut = NormalizeSdrGamut(gamut);
-        ApplyVideoPipelineInternal();
+        string next = NormalizeSdrGamut(gamut);
+        if (_sdrGamut == next) return;
+        _sdrGamut = next;
+        RestoreRequestedPicture();
     }
 
     public void SetAfrMode(string? mode)
     {
-        _afrMode = NormalizeAfrMode(mode);
+        _afrMode = ResolveAfr(mode, _gpuInfo.IsLowPowerIntegrated);
         ApplyAfrInternal();
     }
 
@@ -385,6 +395,8 @@ internal sealed class MpvPlayer : IDisposable
             MpvNative.mpv_set_property(_mpv, "gamma", MpvNative.FormatDouble, ref zero);
             MpvNative.mpv_set_property(_mpv, "brightness", MpvNative.FormatDouble, ref zero);
             MpvNative.mpv_set_property_string(_mpv, "deband", "no");
+            _guard.Reset();
+            ClearLut();
             MpvNative.mpv_set_property_string(_mpv, "glsl-shaders", "");
             bool defaultPeak = ShouldUseHdrComputePeak(true, "", _gpuInfo.IsLowPowerIntegrated);
             MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
@@ -408,7 +420,7 @@ internal sealed class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return;
         try
         {
-            string gamut = _isLive ? "bt709" : _sdrGamut;
+            string gamut = EffectiveGamut;
             bool signaled = UsesSignaledColorspaceHint(gamut);
             MpvNative.mpv_set_property_string(_mpv, "target-trc", "gamma2.2");
             MpvNative.mpv_set_property_string(_mpv, "target-prim", MpvTargetPrimForGamut(gamut));
@@ -659,6 +671,7 @@ internal sealed class MpvPlayer : IDisposable
     public void Pause()
     {
         _wantPlay = false;
+        lock (_lock) _guard.RestartSampling();
         if (_available && _mpv != IntPtr.Zero)
             MpvNative.mpv_set_property_string(_mpv, "pause", "yes");
     }
@@ -672,13 +685,19 @@ internal sealed class MpvPlayer : IDisposable
                 long voDrop = MpvNative.GetInt64(_mpv, "frame-drop-count");
                 long decDrop = MpvNative.GetInt64(_mpv, "decoder-frame-drop-count");
                 long delayed = MpvNative.GetInt64(_mpv, "vo-delayed-frame-count");
-                double voMs = ParseVoPassesFreshMs(MpvNative.GetString(_mpv, "vo-passes"));
-                _log?.Invoke("MPV", $"stop voDrop={voDrop} decDrop={decDrop} delayed={delayed} voMs={voMs:0.##}");
+                string? passes = MpvNative.GetString(_mpv, "vo-passes");
+                double fresh = ParseVoPassesMs(passes);
+                double redraw = ParseVoPassesMs(passes, "redraw");
+                string? sync = MpvNative.GetString(_mpv, "video-sync");
+                _log?.Invoke("MPV", $"stop voDrop={voDrop} decDrop={decDrop} delayed={delayed} voMs={fresh:0.##} redrawMs={redraw:0.##} sync={sync} hdr={_hdrKind} gamut={EffectiveGamut} lut={_lutActive}");
             }
             catch { }
         }
-        _wantPlay = false;
-        _prepared = false;
+        lock (_lock)
+        {
+            _wantPlay = false;
+            _prepared = false;
+        }
         _durationSec = 0;
         _positionSec = 0;
         Volatile.Write(ref _lastVideoFps, 0);
@@ -713,6 +732,7 @@ internal sealed class MpvPlayer : IDisposable
     public void Seek(long ms, int id)
     {
         _pendingSeekId = id;
+        lock (_lock) _guard.RestartSampling();
         double sec = Math.Max(0, ms) / 1000.0;
         _positionSec = sec;
         if (_available && _mpv != IntPtr.Zero)
@@ -901,14 +921,18 @@ internal sealed class MpvPlayer : IDisposable
 
     public bool AdjustTone(int session, string values)
     {
-        if (!_available || _mpv == IntPtr.Zero || _isLive || session <= 0 || session != _toneSessionId) return false;
-        if (!string.IsNullOrWhiteSpace(values))
+        lock (_lock)
         {
-            _pendingTone = values;
-            _sessionHasTone = true;
+            if (!_available || _mpv == IntPtr.Zero || !_prepared || _isLive || session <= 0 || session != _toneSessionId) return false;
+            if (!string.IsNullOrWhiteSpace(values))
+            {
+                _pendingTone = values;
+                _sessionHasTone = true;
+            }
+            _guard.RestartSampling();
+            ApplyToneString(values);
+            return true;
         }
-        ApplyToneString(values);
-        return true;
     }
 
     private void ApplyUserShader(string prefix, string? glslContent)
@@ -973,6 +997,8 @@ internal sealed class MpvPlayer : IDisposable
                 MpvNative.mpv_set_property_string(_mpv, "hdr-compute-peak", computePeak ? "yes" : "no");
                 MpvNative.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
                 MpvNative.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
+                if (TryApplyHdrLut(peak, shadows, mid, gamma10)) return;
+                ClearLut();
                 string? hdrGlsl = (shadows == 0 && mid == 0 && gamma10 == 22)
                     ? null
                     : WindowsSdrShader.BuildHdrTrimGlsl(shadows, mid, gamma10);
@@ -980,6 +1006,7 @@ internal sealed class MpvPlayer : IDisposable
             }
             else
             {
+                ClearLut();
                 // Restore HDR tone-mapping defaults cleanly so previous HDR sessions cannot leak.
                 bool defaultPeak = ShouldUseHdrComputePeak(true, "", _gpuInfo.IsLowPowerIntegrated);
                 _activeTargetPeak = 135;
@@ -1036,11 +1063,13 @@ internal sealed class MpvPlayer : IDisposable
             long dropped = MpvNative.GetInt64(_mpv, "frame-drop-count");
             long decDropped = MpvNative.GetInt64(_mpv, "decoder-frame-drop-count");
             long voDelayed = MpvNative.GetInt64(_mpv, "vo-delayed-frame-count");
-            double voMs = ParseVoPassesFreshMs(MpvNative.GetString(_mpv, "vo-passes"));
+            string? passes = MpvNative.GetString(_mpv, "vo-passes");
+            double voMs = ParseVoPassesMs(passes);
+            double redrawMs = ParseVoPassesMs(passes, "redraw");
             double buffered = MpvNative.GetDouble(_mpv, "demuxer-cache-duration");
 
             string hdr = DetectHdrKind(gamma, matrix, sigPeak);
-            string activeGamut = _isLive ? "bt709" : _sdrGamut;
+            string activeGamut = EffectiveGamut;
             string gamutShort = activeGamut switch
             {
                 "bt2020_signaled" => "BT.2020 Signaled",
@@ -1049,19 +1078,16 @@ internal sealed class MpvPlayer : IDisposable
                 _ => "Rec.709"
             };
             uint swHz = _displayRefresh.ActiveSwitchedHz;
-            string afrTag = swHz > 0 ? $" · {swHz} Hz" : (_afrMode == "seamless" ? " · Smooth 24p" : "");
-            string toneModeTag = string.Equals(hdr, "Dolby Vision", StringComparison.OrdinalIgnoreCase)
-                ? ", DV RPU"
-                : (_activeComputePeak ? ", Adaptive" : (_gpuInfo.IsLowPowerIntegrated ? ", Single-Pass iGPU" : ", Fixed"));
+            string afrTag = swHz > 0 ? $" · {swHz} Hz" : "";
+            string toneModeTag = _activeComputePeak ? "Adaptive" : "Fixed";
             string sdrOutput = string.IsNullOrEmpty(hdr)
                 ? $"libmpv D3D11 ({gamutShort} SDR{afrTag})"
-                : $"libmpv libplacebo spline ({hdr} -> {gamutShort} SDR, {_activeTargetPeak} nit{toneModeTag}{afrTag})";
+                : _lutActive ? $"HDR10 → {gamutShort} · 3D LUT · {_activeTargetPeak} nit"
+                : $"{hdr} → SDR · spline · {_activeTargetPeak} nit · {toneModeTag}{afrTag}";
 
             var noteParts = new List<string>();
             if (!string.IsNullOrWhiteSpace(_gpuInfo.AdapterName)) noteParts.Add(_gpuInfo.AdapterName);
-            if (_gpuInfo.IsLowPowerIntegrated) noteParts.Add("iGPU fast-path");
-            if (voMs >= 0) noteParts.Add($"{voMs:0.0} ms/f");
-            if (decDropped > 0 || voDelayed > 0) noteParts.Add($"decDrop={decDropped} delayed={voDelayed}");
+
             string vdecNote = string.Join(" · ", noteParts);
 
             string confirmedSwap = FormatConfirmedSwapchain(_confirmedSwapchainFormat, _confirmedSwapchainColorspace);
@@ -1091,12 +1117,17 @@ internal sealed class MpvPlayer : IDisposable
                 ["voDelayed"] = voDelayed,
                 ["buffered"] = Math.Round(buffered, 1),
                 ["sdrOutput"] = sdrOutput,
-                ["sdrColor"] = $"Requested: {GamutDisplayLabel(activeGamut)}",
+                ["sdrColor"] = _guard.Current == WindowsDropGuard.Stage.Rec709
+                    ? "Rec.709 · temporary" : $"Requested: {GamutDisplayLabel(activeGamut)}",
+                ["videoSync"] = MpvNative.GetString(_mpv, "video-sync") ?? "",
+                ["hdrGuard"] = _lutActive ? "Wide gamut · 3D LUT" :
+                    _guard.Current == WindowsDropGuard.Stage.Rec709 ? "Rec.709 for this video" : "",
                 ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
                 ["audioSpatial"] = probe.SpatialActive
             };
             if (voMs >= 0) o["voMs"] = voMs;
+            if (redrawMs >= 0) o["redrawMs"] = redrawMs;
             if (!string.IsNullOrEmpty(hdr)) o["hdr"] = hdr;
             else if (!_isLive) o["sdrQuality"] = _activeSdrEnhance ? $"libplacebo GPU · {WindowsSdrShader.TierLabel(_activeSdrTier)}" : "Off";
             if (trackAtmos) o["audioAtmos"] = true;
@@ -1309,14 +1340,16 @@ internal sealed class MpvPlayer : IDisposable
                         int vh = (int)MpvNative.GetInt64(_mpv, "video-params/h");
                         string hw = MpvNative.GetString(_mpv, "hwdec-current") ?? "none";
                         string voCur = MpvNative.GetString(_mpv, "current-vo") ?? "";
-                        _log?.Invoke("MPV", $"loaded {vw}x{vh}@{fps:0.##} hdr={(_isHdrSource ? _hdrKind : "sdr")} vo={voCur} hwdec={hw} gpu=\"{_gpuInfo.AdapterName}\" vram={_gpuInfo.DedicatedVramMb}MB lowGpu={_gpuInfo.IsLowPowerIntegrated} computePeak={_activeComputePeak}");
+                        _log?.Invoke("MPV", $"loaded {vw}x{vh}@{fps:0.##} hdr={(_isHdrSource ? _hdrKind : string.IsNullOrEmpty(gamma) ? "pending" : "sdr")} afr={_afrMode} vo={voCur} hwdec={hw} gpu=\"{_gpuInfo.AdapterName}\" vram={_gpuInfo.DedicatedVramMb}MB lowGpu={_gpuInfo.IsLowPowerIntegrated} computePeak={_activeComputePeak}");
                     }
                     catch { }
+                    _guard.RestartSampling();
                     _emit("prepared", "null", sess);
                     if (_wantPlay) MpvNative.mpv_set_property_string(_mpv, "pause", "no");
                     break;
 
                 case MpvNative.EventPlaybackRestart:
+                    _guard.RestartSampling();
                     if (_pendingSeekId != 0)
                     {
                         int sid = _pendingSeekId;
@@ -1353,6 +1386,7 @@ internal sealed class MpvPlayer : IDisposable
                         if (_prepared && now - _lastTimeEmitTicks >= 400)
                         {
                             _lastTimeEmitTicks = now;
+                            MonitorOutput(sess, now, t);
                             _emit("time", ((long)(t * 1000.0)).ToString(CultureInfo.InvariantCulture), sess);
                         }
                     }
@@ -1365,6 +1399,7 @@ internal sealed class MpvPlayer : IDisposable
                         bool b = Marshal.ReadInt32(prop.Data) != 0;
                         if (b != _buffering)
                         {
+                            _guard.RestartSampling();
                             _buffering = b;
                             _emit("buffering", b ? "true" : "false", sess);
                         }
@@ -1375,18 +1410,25 @@ internal sealed class MpvPlayer : IDisposable
                         string txt = sp != IntPtr.Zero ? (Marshal.PtrToStringUTF8(sp) ?? "") : "";
                         _emit("subtitle", JsonSerializer.Serialize(txt), sess);
                     }
-                    else if ((name == "video-params/gamma" || name == "video-params/colormatrix") && _prepared && !_isLive)
+                    else if ((name == "video-params/gamma" || name == "video-params/colormatrix" ||
+                        name == "video-params/primaries") && _prepared && !_isLive)
                     {
                         string g = MpvNative.GetString(_mpv, "video-params/gamma") ?? "";
                         string m = MpvNative.GetString(_mpv, "video-params/colormatrix") ?? "";
                         double pk = MpvNative.GetDouble(_mpv, "video-params/sig-peak");
                         string kind = DetectHdrKind(g, m, pk);
                         bool nextHdr = !string.IsNullOrEmpty(kind);
-                        if (nextHdr != _isHdrSource || !string.Equals(kind, _hdrKind, StringComparison.Ordinal))
+                        if (nextHdr != _isHdrSource || !string.Equals(kind, _hdrKind, StringComparison.Ordinal)
+                            || (_lutActive && !SupportsHdrLut()))
                         {
-                            _hdrKind = kind;
-                            _isHdrSource = nextHdr;
-                            ApplyToneString(_sessionHasTone ? _pendingTone : DefaultToneString);
+                            lock (_lock)
+                            {
+                                if (sess != _session || !_prepared) break;
+                                _hdrKind = kind;
+                                _isHdrSource = nextHdr;
+                                RestoreRequestedPicture();
+                                _log?.Invoke("MPV", $"source {(_isHdrSource ? _hdrKind : "SDR")} gamma={g} matrix={m} gamut={EffectiveGamut}");
+                            }
                         }
                     }
                     else if (name == "container-fps" && prop.Format == MpvNative.FormatDouble && prop.Data != IntPtr.Zero)
@@ -1419,6 +1461,7 @@ internal sealed class MpvPlayer : IDisposable
             _eventThread?.Join();
             _mpv = IntPtr.Zero;
             try { MpvNative.mpv_terminate_destroy(m); } catch { }
+            _hdrLut.Dispose();
         }
     }
 }

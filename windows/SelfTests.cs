@@ -34,6 +34,7 @@ internal static class SelfTests
             TestHelperPing();
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
+            TestHdrDropProtection();
             TestMpvRuntimeBehavior();
             Console.WriteLine($"AuraTV Windows self-tests passed ({_passed} assertions)");
             return 0;
@@ -306,7 +307,7 @@ internal static class SelfTests
         Assert(!MpvPlayer.ShouldUseInterpolation("seamless", true), "Low-power iGPU disables 60fps 4K temporal interpolation in seamless mode");
         Assert(MpvPlayer.ShouldUseInterpolation("seamless", false), "Discrete/high-CU GPU enables interpolation in seamless mode");
         Assert(!MpvPlayer.ShouldUseInterpolation("off", false), "AFR off disables interpolation");
-        Assert(Math.Abs(MpvPlayer.ParseVoPassesFreshMs("{\"fresh\":[{\"avg\":4250000},{\"avg\":3550000}]}") - 7.8) < 0.01, "ParseVoPassesFreshMs sums fresh pass nanoseconds to ms");
+        Assert(Math.Abs(MpvPlayer.ParseVoPassesMs("{\"fresh\":[{\"avg\":4250000},{\"avg\":3550000}]}") - 7.8) < 0.01, "ParseVoPassesMs sums fresh pass nanoseconds to ms");
         Assert(WindowsSdrShader.ResolveTier("auto", true) == WindowsSdrShader.TierPerformance, "SDR Cinema Auto selects Tier 1 on low-power iGPU");
         Assert(WindowsSdrShader.ResolveTier("auto", false) == WindowsSdrShader.TierCinemaPro, "SDR Cinema Auto selects Tier 3 on discrete/high-CU GPU");
 
@@ -322,6 +323,64 @@ internal static class SelfTests
         Assert(c50.Length >= 1 && c50[0] == 50, "50fps prefers 50 Hz");
         using var afr = new WindowsDisplayRefresh();
         Assert(!afr.IsSwitched && afr.Restore(), "Unswitched WindowsDisplayRefresh Restore returns true");
+    }
+
+    private static void TestHdrDropProtection()
+    {
+        Assert(MpvPlayer.ResolveAfr("auto", true) == "off", "Integrated GPU defaults to audio timing");
+        Assert(MpvPlayer.ResolveAfr("auto", false) == "seamless", "Faster GPU retains display sync");
+        Assert(MpvPlayer.ResolveAfr("always", true) == "always" && MpvPlayer.ResolveAfr("seamless", true) == "seamless",
+            "Honor explicit frame-rate selection");
+        Assert(MpvPlayer.ParseVoPassesMs("""{"fresh":[{"avg":2500000}],"redraw":[{"avg":1200000}]}""", "redraw") == 1.2,
+            "Redraw timing independently measured");
+
+        var guard = new WindowsDropGuard();
+        long ticks = 100;
+        double position = 0;
+        int drops = 0;
+        bool Feed(int samples, int rate, bool lut = true, bool allow709 = true)
+        {
+            bool changed = false;
+            for (int i = 0; i < samples; i++)
+                changed |= guard.Sample(ticks += 500, position += .5, drops += rate, lut, allow709);
+            return changed;
+        }
+        Assert(!Feed(7, 10) && !Feed(4, 1) && !Feed(4, 0), "Ignore startup and isolated spike");
+        Assert(!Feed(4, 1), "One bad interval keeps original picture");
+        position += 90;
+        Assert(!Feed(8, 1), "Seek resets grace and consecutive intervals");
+        Assert(Feed(8, 1) && guard.Current == WindowsDropGuard.Stage.WideLut, "Sustained drops activate wide LUT first");
+        Assert(!Feed(20, 0), "Stable LUT stays active");
+        Assert(Feed(10, 1) && guard.Current == WindowsDropGuard.Stage.Rec709, "Prolonged drops allow temporary Rec.709");
+        Assert(!Feed(20, 1), "No oscillation after fallback");
+        guard.Reset();
+        Assert(guard.Current == WindowsDropGuard.Stage.Original, "Next playback starts with saved gamut");
+        Assert(Feed(18, 1, true, false) && !Feed(20, 1, true, false) &&
+            guard.Current == WindowsDropGuard.Stage.WideLut, "Wide-only protection never switches gamut");
+        guard.Reset();
+        Assert(!Feed(20, 1, false, false), "Unsupported input stays native when gamut locked");
+        guard.Reset();
+        Assert(Feed(18, 1, false) && guard.Current == WindowsDropGuard.Stage.Rec709,
+            "Unsupported input bypasses the PQ LUT");
+        Assert(Math.Abs(WindowsHdrLut.Nits(.50807842) - 100) < .01, "PQ reference white decodes to 100 nits");
+        using var cube = new WindowsHdrLut();
+        var settings = new WindowsHdrLut.Settings(135, true, 0, 0, 22);
+        string file = cube.GetPath(settings);
+        string[] lines = File.ReadAllLines(file);
+        Assert(lines.Length == 33*33*33 + 1 && lines[0] == "LUT_3D_SIZE 33", "Full 33-cube in Adobe order");
+        Assert(lines[1] == "0.000000 0.000000 0.000000" && lines[^1] == "1.000000 1.000000 1.000000",
+            "LUT preserves black and white");
+        Assert(cube.GetPath(settings) == file && cube.GetPath(settings with { Mid = 1 }) != file,
+            "Cache identical trim and reload changes");
+        float previous = -1;
+        for (int i = 0; i <= 1023; i++)
+        {
+            var rgb = WindowsHdrLut.Map(new(WindowsHdrLut.Nits(i / 1023.0)), settings);
+            if (!(rgb.X >= previous && rgb.X <= 1 && rgb.X == rgb.Y && rgb.X == rgb.Z))
+                throw new Exception("HDR grayscale ramp must be neutral and monotonic at " + i);
+            previous = rgb.X;
+        }
+        Assert(previous == 1, "Full PQ ramp reaches peak");
     }
 
     private static void TestMpvRuntimeBehavior()

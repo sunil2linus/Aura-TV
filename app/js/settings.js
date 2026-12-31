@@ -487,7 +487,8 @@
         if (TV.WINDOWS && global.APLAndroid && TV.tone) {
             var rawWinGamut = TV.pref("sdrColorMode");
             var winGamut = (rawWinGamut === "p3" || rawWinGamut === "bt2020" || rawWinGamut === "bt2020_signaled") ? rawWinGamut : "bt709";
-            var winAfr = TV.pref("matchFrameRate") || "seamless";
+            var winAfr = TV.pref("matchFrameRate") || "auto";
+            var guardMode = TV.pref("winHdrGuard") || "auto";
             var syncWinTone = function () {
                 try {
                     if (TV.tone && TV.tone.fields) {
@@ -506,6 +507,7 @@
             try {
                 global.APLAndroid.property("AURA_SDR_GAMUT", winGamut);
                 global.APLAndroid.property("AURA_AFR", winAfr);
+                global.APLAndroid.property("AURA_HDR_GUARD", guardMode);
                 syncWinTone();
             } catch (e) {}
             var winGamutLabel = {
@@ -530,6 +532,18 @@
                     }, winGamut);
                 }
             });
+            var guardChoices = [["auto", "Automatic"], ["wide", "Keep wide gamut"], ["off", T("Off")]];
+            playbackRows.push({
+                label: "HDR frame drop protection",
+                value: guardMode === "wide" ? "Keep wide gamut" : guardMode === "off" ? T("Off") : "Automatic",
+                acc: "chevron",
+                desc: "On lower-power integrated GPUs, repeated drops can trigger faster HDR10 color conversion. Automatic also allows temporary Rec.709 if playback still falls behind. Manual BT.2020 always keeps its color space. Resolution and saved settings stay unchanged.",
+                run: function () {
+                    choose("HDR frame drop protection", "winHdrGuard", guardChoices, function () {
+                        try { global.APLAndroid.property("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
+                    }, guardMode);
+                }
+            });
             TV.tone.fields.forEach(function (field) {
                 var v = TV.tone.read(field), text = "";
                 field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
@@ -550,16 +564,17 @@
             }
             playbackRows.push({
                 label: "Match Content Frame Rate",
-                value: { off: T("Off"), seamless: "Seamless (Smooth 24p Resample)", always: "Always (Switch Fullscreen Hz)" }[winAfr] || "Seamless (Smooth 24p Resample)",
+                value: { off: T("Off"), seamless: "Seamless", always: "Always (Switch Fullscreen Hz)" }[winAfr] || "Automatic",
                 acc: "chevron",
-                desc: "Seamless eliminates 24fps-on-60Hz pulldown judder via libmpv display-resample with zero HDMI blackout (recommended default). Always switches your display to exact 23.976/24/50/60 Hz while fullscreen and restores desktop Hz when you stop.",
+                desc: "Automatic uses audio timing on lower-power integrated GPUs and Seamless on faster GPUs. Seamless syncs video to the current display. Always tries to match the display refresh rate in fullscreen. Off uses audio timing.",
                 run: function () {
                     choose("Match Content Frame Rate", "matchFrameRate", [
-                        ["seamless", "Seamless · Smooth 24p Resample (Recommended)"],
+                        ["auto", "Automatic (Recommended)"],
+                        ["seamless", "Seamless · Sync to display"],
                         ["always", "Always · Switch Fullscreen Display Hz"],
                         ["off", T("Off")]
                     ], function () {
-                        try { global.APLAndroid.property("AURA_AFR", TV.pref("matchFrameRate") || "seamless"); } catch (e) {}
+                        try { global.APLAndroid.property("AURA_AFR", TV.pref("matchFrameRate") || "auto"); } catch (e) {}
                     }, winAfr);
                 }
             });

@@ -422,7 +422,7 @@
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_IS_LIVE", opts.live ? "1" : "0"); } catch (e) {}
-                try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "seamless" : "off")); } catch (e) {}
+                try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "auto" : "off")); } catch (e) {}
                 if (wantSdr) {
                     if (wantExoSdr) {
                         try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {}
@@ -437,6 +437,7 @@
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
                 if (TV.WINDOWS) {
+                    try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "spatial"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
                 }

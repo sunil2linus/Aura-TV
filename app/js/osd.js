@@ -1321,13 +1321,22 @@
         row(T("Video Format"), vf);
         if (s.sdrOutput) row("Video output", s.sdrOutput);
         if (s.sdrDetection) row("SDR detection", s.sdrDetection);
-        if (s.sdrBuffer) row("SDR Buffer", s.sdrBuffer);
+        if (s.sdrBuffer) row("SDR Buffer", TV.WINDOWS ? String(s.sdrBuffer)
+            .replace("R10G10B10A2_UNORM", "10-bit RGB").replace("RGB_FULL_G22_NONE_P", "Full G2.2 · Rec.") : s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
         if (s.sdrQuality) row("SDR Processing", s.sdrQuality);
         if (s.sdrPaused) row("Paused for smooth playback", s.sdrPaused);
         if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
+        if (TV.WINDOWS) {
+            if (s.hdrGuard) row("Drop protection", s.hdrGuard);
+            if (s.videoSync) row("Video sync", s.videoSync);
+            if (+s.voMs >= 0) row("GPU passes", (+s.voMs).toFixed(1) + " ms fresh" +
+                (+s.redrawMs >= 0 ? " · " + (+s.redrawMs).toFixed(1) + " ms redraw" : ""));
+            if (s.decDropped !== undefined) row(T("Dropped Frames"), (s.dropped || 0) + " output · " + s.decDropped + " decoder");
+            if (s.voDelayed !== undefined && s.videoSync !== "audio") row("Delayed frames (est.)", String(s.voDelayed));
+        }
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
         var acLabel = codecName(s.acodec);
         if (s.audioAtmos && acLabel && !/atmos/i.test(acLabel)) acLabel += " Atmos";
@@ -1335,7 +1344,7 @@
         if (s.audioOutput) row("Audio output", s.audioOutput);
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");
         row(T("Buffer"), s.buffered !== undefined && s.buffered >= 0 ? T("{n} s ahead", { n: Math.round(s.buffered) }) : "");
-        row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");
+        if (!TV.WINDOWS || s.decDropped === undefined) row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");
         if (streamQ && streamQ.list.length > 1) row(T("Stream Quality"), streamQ.current === "auto" ? T("Automatic") : qName(streamQ.list.filter(function (q) { return q.id === streamQ.current; })[0] || {}));
         row(T("Stream"), [s.format || "", s.engine || ""].filter(Boolean).join(" · "));
         if (!engine && items.length < 2) items.unshift({ label: T("Waiting for the picture…"), run: function () {} });
@@ -2120,7 +2129,7 @@
                     + " sdrWide=" + ((TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
                     + " sdrWcg=" + (TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default")
                     + " dvP7=" + (TV.pref("dvP7Mode") || "native")
-                    + " afr=" + (TV.pref("matchFrameRate") || "off")
+                    + " afr=" + (TV.pref("matchFrameRate") || (TV.WINDOWS ? "auto" : "off"))
                     + " qual=" + (TV.pref("preferredQuality") || "highest")
                     + " start=" + Math.round(o.start || 0) + "s"
                     + " src=" + srcKind
