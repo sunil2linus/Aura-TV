@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.169",
+ "version": "1.5.0.170",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix audio track selection (exclude commentary/AD, rank lossless above DD+ Atmos), isolate Windows picture settings & Live TV, add signaled wide-gamut DXGI reporting, 3-tier libplacebo SDR Cinema shaders, safer AFR restore, and verified Stream Info audio telemetry.",
+ "notes": "Aura TV 1.5.0.170: show detailed audio format and channels (TrueHD 7.1 Atmos, DTS:X, DTS-HD MA, DD+ 5.1 Atmos, AC3, FLAC, LPCM, AAC), DV/HDR badges, and release names in Versions.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -101,7 +101,7 @@
   "js/smart.js": "82ac4af5a23bc1dea2bc6c31f0dad5d20910cd406453fc26ebbcb206f9545b6f",
   "js/stalker.js": "476d6c724e936b116eb7cf5c84e10031d55fdcdc09e0a87335f7518c9b99f49c",
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
-  "js/stremio.js": "3e36990741a8f27102beb6d79ec7adf72500125f10415f73f23274931b7b5d32",
+  "js/stremio.js": "c987b24c00a6475dc68bd5ed364c7a5ec3c4f0e2fc050df0945a4155acf2c13c",
   "js/freefilms.js": "0f16f66d46d4fa3dd0d0a6424ad23535570da532edb1fc4c6e25b8ad1e291690",
   "js/data.js": "310d2b5f585276bb429a27ba56c36364129d63db8b26c0af74cd1681b300461e",
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
@@ -109,7 +109,7 @@
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
   "js/player.js": "de5e5f6250cbad6b4c2d9c03adcb7b13be8a78f9b80d1ec11cd75c87a72bcb1f",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
-  "js/ui.js": "49ba7e8e7738c043574892dcf6d2c119b41a99aa6cdf2408f5ef51d42bf13f53",
+  "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
   "js/guide.js": "d2a0f96f217545fa7cf3d0c9291af7a65f5042c09564c9b376d535628d668097",
   "js/sports.js": "0e430da97bdd188b72bb30c486dadf86b141b8684d2dfab0dbbd5531bdff40c7",
@@ -125,7 +125,7 @@
   "js/home-engine.js": "14c154fbb819f51194c50446f3b783d0f73d5e85628a87bc62ae29df43fef685",
   "js/vodview.js": "994f55ff0fab4bf8c3945394b2e13a4f2187faac3fa88dfdbb8aa8a16e76c117",
   "js/homevod.js": "5bab01ef00814a913f72bedda41260c960ff22a17524284b8bc7dd5f0e77cd09",
-  "js/detail.js": "a99ee38f5a60644e2929c2150af4ea56a6f2dde26fdded53a00c8dcb4e2add46",
+  "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
   "js/settings.js": "7c3f44bbe1676973a60356d8ff6197be4b55a9be140ce5f09f90b00686c5db67",
@@ -140,7 +140,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "4eaa642500ce2604568e7b8ab412138d285ed835507d13d616d84d0fe339c6c9"
+  "css/tv2.css": "30c5d1cb58cc3b19e285366d748ec72e39d694afd854eebaeedcb9a35fed8e9d"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

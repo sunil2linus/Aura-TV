@@ -998,16 +998,44 @@
     }
     function hdrOfText(t) {
         t = String(t || "");
-        if (/(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t)) return { label: "DV", rank: 3 };
-        if (/(?:^|[^a-z0-9])hdr10(?:\+|plus)(?=$|[^a-z0-9])/i.test(t)) return { label: "HDR10+", rank: 2 };
-        if (/(?:^|[^a-z0-9])(hdr10|hdr|hlg)(?=$|[^a-z0-9])/i.test(t)) return { label: "HDR", rank: 1 };
+        var dv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t);
+        var hdr10p = /(?:^|[^a-z0-9])hdr10(?:\+|plus)(?=$|[^a-z0-9])/i.test(t);
+        var hdr = hdr10p || /(?:^|[^a-z0-9])(hdr10|hdr|hlg)(?=$|[^a-z0-9])/i.test(t);
+        if (dv && hdr) return { label: "DV/HDR", rank: 4 };
+        if (dv) return { label: "DV", rank: 3 };
+        if (hdr10p) return { label: "HDR10+", rank: 2 };
+        if (hdr) return { label: "HDR", rank: 1 };
         return { label: "", rank: 0 };
     }
     function hdrRankOf(h) {
         if (!h) return 0;
+        if (/^DV\/HDR/i.test(h)) return 4;
         if (/^DV/i.test(h)) return 3;
         if (/^HDR10\+/i.test(h)) return 2;
         return 1;
+    }
+    function audioOfText(t) {
+        if (TV.stremio && TV.stremio.audioOf) return TV.stremio.audioOf(t);
+        return { label: "", rank: 0 };
+    }
+    function streamReleaseLine(x) {
+        var fn = String((x && x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || "").trim();
+        var line = "";
+        if (fn) {
+            line = fn.replace(/^.*[\/\\]/, "").replace(/^[\uD83D\uDCC2\uD83D\uDCC1]+\s*/, "").replace(/\s{2,}/g, " ").trim();
+        } else {
+            var raw = String((x && x.s && (x.s.title || x.s.description)) || "");
+            var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+            for (var i = 0; i < lines.length; i++) {
+                if (/^(?:\uD83D\uDCC2|\uD83D\uDCC1)/.test(lines[i])) {
+                    line = lines[i].replace(/^(?:\uD83D\uDCC2|\uD83D\uDCC1)\s*/, "").replace(/^.*\u2508\u27A4\s*/, "").trim();
+                    break;
+                }
+            }
+            if (!line && lines.length) line = lines[0];
+            line = line.replace(/\s{2,}/g, " ").trim();
+        }
+        return line.length > 160 ? line.slice(0, 159) + "\u2026" : line;
     }
     function gigsOfText(t) {
         var m = String(t || "").match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)(?=$|[^a-z0-9])/i);
@@ -1056,24 +1084,28 @@
     function playlistVersionEntry(v, lbl, on, runFn) {
         var c = D.catOf(v);
         var metaText = [v.name, c.tag, c.name].filter(Boolean).join(" ");
-        var r = resOfText(metaText), h = hdrOfText(metaText);
+        var r = resOfText(metaText), h = hdrOfText(metaText), au = audioOfText(metaText);
         var badges = [playlistSourceBadge(v)];
         if (r.label) badges.push({ text: r.label, kind: "res" });
         if (h.label) badges.push({ text: h.label, kind: "hdr" });
+        if (au.label) badges.push({ text: au.label, kind: "audio" });
         return {
-            te: 0, res: r.rank, hdr: h.rank, uncached: 0, gigs: 0, audio: 0, score: 0,
+            te: 0, res: r.rank, hdr: h.rank, uncached: 0, gigs: 0, audio: au.rank, score: 0,
             item: { label: lbl, badges: badges, check: !!on, run: runFn }
         };
     }
     function streamVersionEntry(x, on, runFn) {
         var info = TV.stremio && TV.stremio.parseBadges ? TV.stremio.parseBadges(x) : null;
-        var rawFull = String((x && x.s && x.s.name) || "") + " " + String((x && x.s && x.s.title) || "") + " " +
+        var rawFull = String((x && x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || "") + " " +
+            String((x && x.s && x.s.name) || "") + " " + String((x && x.s && x.s.title) || "") + " " +
             String((x && x.s && x.s.description) || "") + " " + String((x && x.label) || "");
-        var fallbackRes = resOfText(rawFull), fallbackHdr = hdrOfText(rawFull);
+        var fallbackRes = resOfText(rawFull), fallbackHdr = hdrOfText(rawFull), fallbackAu = audioOfText(rawFull);
         var resText = (info && info.res) || fallbackRes.label;
         var resRank = (resText && RES_RANK[resText]) || fallbackRes.rank;
         var hdrText = (info && info.hdr) || fallbackHdr.label;
         var hdrRank = hdrRankOf(hdrText) || fallbackHdr.rank;
+        var audioText = (info && info.audio) || fallbackAu.label;
+        var audioRank = (info && info.audioRank) || fallbackAu.rank || (audioText && AUDIO_RANK[audioText]) || 0;
         var isUncached = info && typeof info.uncached === "boolean"
             ? info.uncached
             : /\b(download|uncached|not cached)\b|\u23F3/i.test(rawFull);
@@ -1083,19 +1115,20 @@
         var badges = [isNativeStream(x) ? { text: "OD", kind: "src-od" } : { text: "IO", kind: "src-io" }];
         if (resText) badges.push({ text: resText, kind: "res" });
         if (hdrText) badges.push({ text: hdrText, kind: "hdr" });
-        if (info && info.audio) badges.push({ text: info.audio, kind: "audio" });
+        if (audioText) badges.push({ text: audioText, kind: "audio" });
         if (isCached) badges.push({ text: "\u26A1 Cached", kind: "cached" });
         if (info && info.langs && info.langs.length) badges.push({ text: info.langs.slice(0, 2).join("/"), kind: "lang" });
         var lbl = streamDisplayName(x);
+        var sub = streamReleaseLine(x);
         return {
             te: (x && x.te) || 0,
             res: resRank,
             hdr: hdrRank,
             uncached: isUncached ? 1 : 0,
             gigs: gigs,
-            audio: (info && info.audio && AUDIO_RANK[info.audio]) || 0,
+            audio: audioRank,
             score: (x && x.score) || 0,
-            item: { label: lbl, badges: badges, rightText: sizeStr || "", check: !!on, run: runFn }
+            item: { label: lbl, sub: sub && sub !== lbl ? sub : "", badges: badges, rightText: sizeStr || "", check: !!on, run: runFn }
         };
     }
     function versionsMenu(it, pl, st, others) {

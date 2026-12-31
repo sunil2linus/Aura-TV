@@ -38,7 +38,7 @@ function makeStremioSandbox() {
 }
 
 function run() {
-    // 1. E1 parseBadges: extracts verified res, HDR, Atmos, language, size, cached; leaves unknown unlabeled
+    // 1. E1 parseBadges: extracts verified res, HDR, detailed audio + channels, language, size, cached; leaves unknown unlabeled
     {
         const s = makeStremioSandbox();
         const b1 = s.ctx.TV.stremio.parseBadges({
@@ -47,8 +47,9 @@ function run() {
             s: { name: "[RD+] Torrentio 4K", title: "Movie.2024.2160p.DV.HDR10+.TrueHD.Atmos.ENG.18.4 GB" }
         });
         assert.strictEqual(b1.res, "4K");
-        assert.strictEqual(b1.hdr, "DV");
-        assert.strictEqual(b1.audio, "Atmos");
+        assert.strictEqual(b1.hdr, "DV/HDR");
+        assert.strictEqual(b1.audio, "TrueHD Atmos");
+        assert.strictEqual(b1.audioRank, 10);
         assert.strictEqual(b1.size, "18.4 GB");
         assert.strictEqual(b1.cached, true);
         assert.ok(b1.langs.includes("EN"));
@@ -61,6 +62,7 @@ function run() {
         assert.strictEqual(b2.res, "");
         assert.strictEqual(b2.hdr, "");
         assert.strictEqual(b2.audio, "");
+        assert.strictEqual(b2.audioRank, 0);
         assert.strictEqual(b2.size, "");
         assert.strictEqual(b2.cached, false);
 
@@ -75,12 +77,61 @@ function run() {
         });
         assert.strictEqual(b3.res, "4K");
         assert.strictEqual(b3.hdr, "DV");
-        assert.strictEqual(b3.audio, "DD+");
+        assert.strictEqual(b3.audio, "DD+ 5.1");
+        assert.strictEqual(b3.audioRank, 4);
         assert.strictEqual(b3.size, "16 GB");
         assert.strictEqual(b3.gigs, 16);
         assert.strictEqual(b3.cached, true);
         assert.strictEqual(b3.uncached, false);
-        console.log("OK   E1 parseBadges extracts verified fields, underscore names, description cached, and videoSize");
+
+        // Detailed audio codecs, channels, Atmos/DTS:X, hybrid DV/HDR, and false-positive guards
+        const audioOf = s.ctx.TV.stremio.audioOf;
+        const describe = s.ctx.TV.stremio._test.describe;
+        const cases = [
+            ["Ready.Player.One.2018.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.7.1.Atmos-EPSiLON.mkv", "TrueHD 7.1 Atmos", 10],
+            ["Movie.2024.2160p.BluRay.TrueHD7.1.Atmos-FGT", "TrueHD 7.1 Atmos", 10],
+            ["Movie.2024.2160p.UHD.BluRay.DTS-X.7.1.REMUX", "DTS:X 7.1", 9],
+            ["Movie.2024.2160p.BluRay.DTS:X.7.1.DDP5.1.Atmos", "DTS:X 7.1", 9],
+            ["Movie.2024.2160p.BluRay.REMUX.TrueHD.7.1-GROUP", "TrueHD 7.1", 8],
+            ["Movie.2024.2160p.BluRay.DTS-HD.MA.7.1-GROUP", "DTS-HD MA 7.1", 7],
+            ["Movie.2024.2160p.BluRay.DTS-HDMA.5.1.x265", "DTS-HD MA 5.1", 7],
+            ["Movie.2024.2160p.BluRay.DTS-HD.HRA.5.1", "DTS-HD 5.1", 7],
+            ["Movie.2024.2160p.BluRay.FLAC.5.1", "FLAC 5.1", 6],
+            ["Movie.2024.2160p.BluRay.LPCM.7.1", "LPCM 7.1", 6],
+            ["Movie.2024.2160p.WEB-DL.DDP5.1.Atmos.H.265", "DD+ 5.1 Atmos", 5],
+            ["Movie.2024.2160p.WEB-DL.DDPA5.1.DV.HDR.H.265", "DD+ 5.1 Atmos", 5],
+            ["Movie.2024.2160p.WEB-DL.Dolby.Digital.Plus.5.1.Atmos", "DD+ 5.1 Atmos", 5],
+            ["Movie.2024.2160p.WEB-DL.EAC3.5.1", "DD+ 5.1", 4],
+            ["Movie.2024.1080p.BluRay.DTS.x264-GROUP", "DTS", 3],
+            ["Movie.2024.1080p.BluRay.DTS5.1.x265", "DTS 5.1", 3],
+            ["Movie.2024.1080p.WEB-DL.AC3.5.1", "AC3 5.1", 2],
+            ["Movie.2024.1080p.WEB-DL.DD5.1.H.264", "AC3 5.1", 2],
+            ["Movie.2024.1080p.BluRay.FLAC.2.0", "FLAC 2.0", 2],
+            ["Movie.2024.1080p.WEB-DL.Opus.5.1", "Opus 5.1", 1],
+            ["Movie.2024.1080p.WEB-DL.AAC2.0", "AAC 2.0", 1],
+            ["Movie.2024.1080p.WEB-DL.v2.0.AAC.mkv", "AAC", 1],
+            ["Movie.2024.1080p.WEB-DL.7.1.x265", "7.1", 2],
+            ["Movie.2024.1080p.WEB-DL.5.1.x265", "5.1", 1],
+            ["Movie.2024.1080p.WEB-DL.x265\n💾 5.1 GB", "", 0],
+            ["Movie.2024.2160p.WEB-DL.x265\n💾 7.1 GiB", "", 0],
+            ["Movie.2017-1.1080p.WEB-DL.x265", "", 0]
+        ];
+        cases.forEach(([txt, expectedLabel, expectedRank]) => {
+            const got = audioOf(txt);
+            assert.strictEqual(got.label, expectedLabel, `audioOf(${txt}) label`);
+            assert.strictEqual(got.rank, expectedRank, `audioOf(${txt}) rank`);
+        });
+
+        const desc = describe({
+            addon: "Torrentio",
+            s: {
+                name: "[RD+] Torrentio",
+                title: "Ready.Player.One.2018.2160p.REMUX.DV.HDR10.TrueHD.7.1.Atmos\n💾 58.3 GB"
+            }
+        });
+        assert.ok(desc.includes("DV/HDR"), "describe() includes DV/HDR: " + desc);
+        assert.ok(desc.includes("TrueHD 7.1 Atmos"), "describe() includes TrueHD 7.1 Atmos: " + desc);
+        console.log("OK   E1 parseBadges + audioOf + describe extract DV/HDR, codec + channels + Atmos/DTS:X, and guard false positives");
     }
 
     // 2. E1 per-profile versionPrefs scoring & device-safe 4K guard

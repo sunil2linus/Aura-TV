@@ -1515,6 +1515,8 @@
     TV.menu = function (title, items, o) {
         var root = TV.$("menu"), panel = root.firstChild;
         panel.innerHTML = "";
+        var hasRich = items.some(function (it) { return it && !it.header && (it.sub || (Array.isArray(it.badges) && it.badges.length)); });
+        panel.classList.toggle("menu__panel--wide", hasRich);
         if (title) panel.appendChild(el("div", "menu__title", esc(title)));
         var list = el("div", "menu__list");
         panel.appendChild(list);
@@ -1530,7 +1532,11 @@
                 }).join("") + "</span>";
             }
             var rt = it.rightText ? "<span class='menu__right'>" + esc(it.rightText) + "</span>" : "";
-            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), sw + "<span class='menu__label'>" + esc(it.label) + bdg + "</span>" + rt + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            var sub = it.sub ? "<span class='menu__sub'>" + esc(it.sub) + "</span>" : "";
+            var body = sub
+                ? "<span class='menu__label menu__label--stack'><span class='menu__main'>" + esc(it.label) + bdg + "</span>" + sub + "</span>"
+                : "<span class='menu__label'>" + esc(it.label) + bdg + "</span>";
+            var r = el("div", "menu__item" + (sub ? " menu__item--sub" : "") + (it.danger ? " is-danger" : ""), sw + body + rt + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
             list.appendChild(r);
             tiles.push(r);
         });

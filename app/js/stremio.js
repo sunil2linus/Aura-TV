@@ -1985,30 +1985,74 @@
     }
     function hdrOf(t) {
         t = String(t || "");
-        if (/(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t)) return "DV";
-        if (/(?:^|[^a-z0-9])hdr10(?:\+|plus)(?=$|[^a-z0-9])/i.test(t)) return "HDR10+";
-        if (/(?:^|[^a-z0-9])(hdr10|hdr|hlg)(?=$|[^a-z0-9])/i.test(t)) return "HDR";
+        var dv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t);
+        var hdr10p = /(?:^|[^a-z0-9])hdr10(?:\+|plus)(?=$|[^a-z0-9])/i.test(t);
+        var hdr = hdr10p || /(?:^|[^a-z0-9])(hdr10|hdr|hlg)(?=$|[^a-z0-9])/i.test(t);
+        if (dv && hdr) return "DV/HDR";
+        if (dv) return "DV";
+        if (hdr10p) return "HDR10+";
+        if (hdr) return "HDR";
         return "";
     }
+    function audioOf(full) {
+        full = String(full || "");
+        // Strip file sizes (e.g. "5.1 GB", "7.1 GiB", "2.0 GB") so sizes are never mistaken for channel counts.
+        var s = full.replace(/\b\d+(?:[.,]\d+)?\s*(?:gb|gib|mb|mib|tb|tib|kb|go|mo)\b/ig, " ");
+        var ch = /(?:^|[^0-9])7\.1(?=$|[^0-9])|(?:^|[^a-z0-9])8ch(?=$|[^a-z0-9])/i.test(s) ? "7.1"
+            : /(?:^|[^0-9])5\.1(?=$|[^0-9])|(?:^|[^a-z0-9])6ch(?=$|[^a-z0-9])/i.test(s) ? "5.1"
+            : /(?:^|[^0-9v])2\.0(?=$|[^0-9])|(?:^|[^a-z0-9])2ch(?=$|[^a-z0-9])/i.test(s) ? "2.0" : "";
+        var hasDdpa = /(?:^|[^a-z0-9])ddpa(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasAtmos = hasDdpa || /(?:^|[^a-z0-9])atmos(?=$|[^a-z0-9]|7\.1|5\.1)/i.test(s);
+        var hasTrueHd = /(?:^|[^a-z0-9])true[\s._-]*hd(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasDtsX = /(?:^|[^a-z0-9])dts[\s._:-]*x(?=$|[^a-z0-9]|7\.1|5\.1)/i.test(s);
+        var hasDtsHdMa = /(?:^|[^a-z0-9])dts[\s._-]*hd[\s._-]*ma(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasDtsHd = hasDtsHdMa || /(?:^|[^a-z0-9])dts[\s._-]*(?:hd(?:[\s._-]*hra?)?|ma)(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasDts = !hasDtsHd && !hasDtsX && /(?:^|[^a-z0-9])dts(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasDdp = hasDdpa || /(?:^|[^a-z0-9])(?:e[\s._-]*ac[\s._-]*3|eac3|ddp|dd\+|dolby[\s._-]*digital[\s._-]*(?:plus|\+))(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasFlac = /(?:^|[^a-z0-9])flac(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasLpcm = /(?:^|[^a-z0-9])l?pcm(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasAc3 = /(?:^|[^a-z0-9])(?:ac[\s._-]*3|dd(?:[\s._-]*(?:7\.1|5\.1|2\.0))|dolby[\s._-]*digital(?![\s._-]*(?:plus|\+)))(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasOpus = /(?:^|[^a-z0-9])opus(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+        var hasAac = /(?:^|[^a-z0-9])aac(?=$|[^a-z0-9]|7\.1|5\.1|2\.0)/i.test(s);
+
+        var base = "", rank = 0;
+        if (hasTrueHd && hasAtmos) { base = "TrueHD"; rank = 10; }
+        else if (hasDtsX) { base = "DTS:X"; rank = 9; }
+        else if (hasTrueHd) { base = "TrueHD"; rank = 8; }
+        else if (hasDtsHd) { base = hasDtsHdMa ? "DTS-HD MA" : "DTS-HD"; rank = 7; }
+        else if (hasFlac && (ch === "7.1" || ch === "5.1")) { base = "FLAC"; rank = 6; }
+        else if (hasLpcm && (ch === "7.1" || ch === "5.1")) { base = "LPCM"; rank = 6; }
+        else if (hasDdp && hasAtmos) { base = "DD+"; rank = 5; }
+        else if (hasAtmos) { base = "Atmos"; rank = 5; }
+        else if (hasDdp) { base = "DD+"; rank = 4; }
+        else if (hasDts) { base = "DTS"; rank = 3; }
+        else if (hasAc3) { base = "AC3"; rank = 2; }
+        else if (hasFlac) { base = "FLAC"; rank = 2; }
+        else if (hasLpcm) { base = "LPCM"; rank = 2; }
+        else if (hasOpus) { base = "Opus"; rank = 1; }
+        else if (hasAac) { base = "AAC"; rank = 1; }
+        else if (ch === "7.1" || ch === "5.1") { base = ch; rank = base === "7.1" ? 2 : 1; ch = ""; }
+
+        if (!base) return { label: "", rank: 0 };
+        var parts = [base];
+        if (ch) parts.push(ch);
+        if (hasAtmos && (base === "TrueHD" || base === "DD+")) parts.push("Atmos");
+        return { label: parts.join(" "), rank: rank };
+    }
     function parseBadges(x) {
-        if (!x) return { res: "", hdr: "", audio: "", langs: [], size: "", gigs: 0, cached: false, uncached: false };
+        if (!x) return { res: "", hdr: "", audio: "", audioRank: 0, langs: [], size: "", gigs: 0, cached: false, uncached: false };
         var t = textOf(x), full = streamFullText(x), q = qualityOf(t);
         var res = q === "2160p" ? "4K" : q || "";
         var hdr = hdrOf(full);
-        var audio = /(?:^|[^a-z0-9])atmos(?=$|[^a-z0-9])/i.test(full) ? "Atmos"
-            : /(?:^|[^a-z0-9])true[\s._-]*hd(?=$|[^a-z0-9])/i.test(full) ? "TrueHD"
-            : /(?:^|[^a-z0-9])dts[\s._-]*(?:hd|ma|x)(?=$|[^a-z0-9])/i.test(full) ? "DTS-HD"
-            : /(?:^|[^a-z0-9])dts(?=$|[^a-z0-9])/i.test(full) ? "DTS"
-            : /(?:^|[^a-z0-9])(?:e[\s._-]*ac[\s._-]*3|ddp|dd\+)(?=$|[^a-z])/i.test(full) ? "DD+"
-            : /(?:^|[^a-z0-9])7\.1(?=$|[^a-z0-9])/.test(full) ? "7.1"
-            : /(?:^|[^a-z0-9])5\.1(?=$|[^a-z0-9])/.test(full) ? "5.1" : "";
+        var au = audioOf(full);
         var statusTxt = statusTextOf(x);
         var uncached = UNCACHED_RE.test(statusTxt);
         var cached = !uncached && CACHED_RE.test(statusTxt);
         return {
             res: res,
             hdr: hdr,
-            audio: audio,
+            audio: au.label,
+            audioRank: au.rank,
             langs: languagesOf(audioTextOf(t)),
             size: sizeOf(t, x),
             gigs: gigs(t, x),
@@ -2031,10 +2075,11 @@
         });
     }
     function describe(x) {
-        var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t, x);
+        var t = textOf(x), full = streamFullText(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t, x);
         bits.push(q ? (q === "2160p" ? "4K" : q) : "WEB");
-        var dv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t), hdr = /(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t);
-        bits.push(dv && hdr ? "DV/HDR" : dv ? "DV" : hdr ? "HDR" : "SDR");
+        bits.push(hdrOf(full) || "SDR");
+        var au = audioOf(full);
+        if (au.label) bits.push(au.label);
         if (l.length) bits.push(l.slice(0, 4).map(flagLang).join(" "));
         bits.push(engSubOf(x, t));
         if (z) bits.push(z);
@@ -2591,7 +2636,7 @@
         delete resolvedDebrid[link];
         return resolveLink(link);
     }
-    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, pickBest: pickBestDefault, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, parseBadges: parseBadges, rankedCandidates: rankedCandidates, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
+    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, pickBest: pickBestDefault, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, parseBadges: parseBadges, audioOf: audioOf, rankedCandidates: rankedCandidates, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
@@ -2600,7 +2645,7 @@
                    imdbOf: imdbOf, knownHas: knownHas, confirmedHas: confirmedHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, hasStremioAccount: hasStremioAccount, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, clearMisses: clearMisses,
-                   _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
+                   _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, hdrOf: hdrOf, audioOf: audioOf, parseBadges: parseBadges, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
                            setHasEntry: function (k, e) { has[k] = e; }, queued: function () { return hasQueue.map(function (j) { return j.k + (j.stale ? ":stale" : ""); }); },
                            deepQueued: function () { return deepQueue.map(function (j) { return j.k; }); },
                            freshWaiting: freshWaiting, syncCatalog: syncCatalog, catalogOn: function () { return catalogOn; }, catalogActive: catalogActive,
