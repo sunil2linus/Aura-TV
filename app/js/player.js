@@ -458,7 +458,7 @@
                     if (!started) {
                         started = true; goodSince = Date.now();
                         clearTimeout(watchdog);
-                        vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (wantSdr ? "exo_sdr" : "exo"));
+                        vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (TV.WINDOWS ? "libmpv" : (wantSdr ? "exo_sdr" : "exo")));
                         // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
                         if (startMs > 5000 && !startSeekRetried && ms < startMs - 5000) {
                             startSeekRetried = true;
@@ -751,7 +751,7 @@
     }
     function stats() {
         if (!cur) return null;
-        var s = { format: formatOf(cur.url), engine: TV.IOS ? "KSPlayer" : TV.ANDROID ? "ExoPlayer" : useAv ? "Samsung AVPlay" : TV.WEBOS ? "LG webOS" : "HTML5" };
+        var s = { format: formatOf(cur.url), engine: TV.WINDOWS ? "libmpv" : TV.IOS ? "KSPlayer" : TV.ANDROID ? "ExoPlayer" : useAv ? "Samsung AVPlay" : TV.WEBOS ? "LG webOS" : "HTML5" };
         var B = global.APLAndroid;
         // the Android app from 1.0.11 tells everything (the connection, the buffer, the lost frames)
         if (TV.ANDROID && B && typeof B.stats === "function") {

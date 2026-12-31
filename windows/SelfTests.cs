@@ -288,6 +288,28 @@ internal static class SelfTests
         Assert(sdrT3.Contains("Cinema Pro (Tier 3)") && sdrT3.Contains("coherence") && sdrT3.Contains("structure"), "Tier 3 SDR shader uses 9-tap isotropic CAS + structure");
         Assert(sdrT1 != sdrT2 && sdrT2 != sdrT3, "All 3 SDR enhancement quality tiers generate distinct shaders");
 
+        // GPU probe classification & single-pass 4K HDR/DV pipeline guards
+        Assert(WindowsGpuProbe.ClassifyLowPowerIntegrated("AMD Radeon(TM) Graphics", 512), "Ryzen 7945HX generic AMD Radeon(TM) Graphics classified as low-power iGPU");
+        Assert(WindowsGpuProbe.ClassifyLowPowerIntegrated("AMD Radeon(TM) Graphics", 2048), "AMD Radeon(TM) Graphics with 2GB BIOS UMA still classified as low-power iGPU");
+        Assert(WindowsGpuProbe.ClassifyLowPowerIntegrated("AMD Radeon 610M", 512), "Radeon 610M classified as low-power iGPU");
+        Assert(WindowsGpuProbe.ClassifyLowPowerIntegrated("Intel(R) UHD Graphics 770", 128), "Intel UHD classified as low-power iGPU");
+        Assert(!WindowsGpuProbe.ClassifyLowPowerIntegrated("AMD Radeon 780M Graphics", 512), "Radeon 780M keeps full GPU path");
+        Assert(!WindowsGpuProbe.ClassifyLowPowerIntegrated("NVIDIA GeForce RTX 4070", 12288), "Discrete RTX keeps full GPU path");
+        var probedGpu = WindowsGpuProbe.ProbePrimary();
+        Assert(!string.IsNullOrWhiteSpace(probedGpu.AdapterName), "DXGI primary GPU probe succeeds");
+        Console.WriteLine($"GpuProbe: adapter=\"{probedGpu.AdapterName}\" vram={probedGpu.DedicatedVramMb}MB lowPower={probedGpu.IsLowPowerIntegrated}");
+
+        Assert(!MpvPlayer.ShouldUseHdrComputePeak(true, "Dolby Vision", false), "Dolby Vision skips redundant 4K compute-peak shader on all GPUs");
+        Assert(!MpvPlayer.ShouldUseHdrComputePeak(true, "HDR10", true), "HDR10 uses single-pass pipeline on low-power iGPU");
+        Assert(MpvPlayer.ShouldUseHdrComputePeak(true, "HDR10", false), "HDR10 allows adaptive compute-peak on discrete/high-CU GPU");
+        Assert(!MpvPlayer.ShouldUseHdrComputePeak(false, "HDR10", false), "Fixed mode disables compute-peak on all GPUs");
+        Assert(!MpvPlayer.ShouldUseInterpolation("seamless", true), "Low-power iGPU disables 60fps 4K temporal interpolation in seamless mode");
+        Assert(MpvPlayer.ShouldUseInterpolation("seamless", false), "Discrete/high-CU GPU enables interpolation in seamless mode");
+        Assert(!MpvPlayer.ShouldUseInterpolation("off", false), "AFR off disables interpolation");
+        Assert(Math.Abs(MpvPlayer.ParseVoPassesFreshMs("{\"fresh\":[{\"avg\":4250000},{\"avg\":3550000}]}") - 7.8) < 0.01, "ParseVoPassesFreshMs sums fresh pass nanoseconds to ms");
+        Assert(WindowsSdrShader.ResolveTier("auto", true) == WindowsSdrShader.TierPerformance, "SDR Cinema Auto selects Tier 1 on low-power iGPU");
+        Assert(WindowsSdrShader.ResolveTier("auto", false) == WindowsSdrShader.TierCinemaPro, "SDR Cinema Auto selects Tier 3 on discrete/high-CU GPU");
+
         // AFR mode normalization & Windows refresh-rate candidate table + safe no-op restore
         Assert(MpvPlayer.NormalizeAfrMode(null) == "seamless", "Windows AFR defaults to seamless");
         Assert(MpvPlayer.NormalizeAfrMode("always") == "always", "AFR always normalized");

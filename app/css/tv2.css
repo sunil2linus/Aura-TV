@@ -2670,6 +2670,17 @@ body.is-windows .win-back { left: 42px; right: auto; }
 body.is-windows .win-back svg { transform: rotate(180deg); }
 body.is-windows.is-fullscreen:not(:has(.osd.is-shown)) .status__fs,
 body.is-windows:has(.osd.has-list) .win-back { opacity: 0; pointer-events: none; }
+/* Keep hidden 4K browse views and expensive backdrop-filter blur passes out of WebView2 compositing during playback */
+body.is-windows.is-fullscreen .views,
+body.is-windows.is-fullscreen .top,
+body.is-windows.is-fullscreen .detail { visibility: hidden !important; }
+body.is-windows .osd__bar,
+body.is-windows .osd__pop,
+body.is-windows .osd__nextcard {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(20, 22, 30, 0.92);
+}
 /* Keep tabs reachable with a mouse while browsing shelves. */
 body.is-windows.in-rows:not(.is-fullscreen) .top:not(.is-hidden) { opacity: 1; transform: none; background: linear-gradient(#06070b 78%, transparent); }
 body.is-windows.in-rows:not(.is-fullscreen) .top:not(.is-hidden) .tabs { pointer-events: auto; }

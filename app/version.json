@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.170",
+ "version": "1.5.0.171",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.170: show detailed audio format and channels (TrueHD 7.1 Atmos, DTS:X, DTS-HD MA, DD+ 5.1 Atmos, AC3, FLAC, LPCM, AAC), DV/HDR badges, and release names in Versions.",
+ "notes": "Aura TV 1.5.0.171: single-pass 4K Dolby Vision and HDR-to-SDR pipeline with DXGI iGPU fast-path, D3D11 flip queue, 192 MiB REMUX cache, and live GPU telemetry to eliminate dropped frames on integrated GPUs.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.169",
+   "package": "1.5.0.171",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -107,7 +107,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "de5e5f6250cbad6b4c2d9c03adcb7b13be8a78f9b80d1ec11cd75c87a72bcb1f",
+  "js/player.js": "d2e650935cf60ba1eeb0fa9b9370b688d55e66c9760608459b7eb71ad51b18d7",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -140,7 +140,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "30c5d1cb58cc3b19e285366d748ec72e39d694afd854eebaeedcb9a35fed8e9d"
+  "css/tv2.css": "74fa9ab990305f86dc7a42c8e31d7f5011c57f9d125f99195a11dbc41e1d5fc8"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

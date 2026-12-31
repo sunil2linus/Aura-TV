@@ -114,8 +114,8 @@ internal sealed class AuraShell : IDisposable
         _ = _videoPanel.Handle;
         ApplyDarkTitleBar(_videoForm.Handle);
 
-        _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect, () => _isFullscreen);
         Action<string, string>? bridgeLog = null;
+        _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect, () => _isFullscreen, (t, m) => bridgeLog?.Invoke(t, m));
         _debrid = new DebridClient(_secure, (t, m) => bridgeLog?.Invoke(t, m));
         _scraper = new TorrentScraper(_debrid, (t, m) => bridgeLog?.Invoke(t, m));
         _updater = new WindowsUpdater(EmitUpdateState, ExitApp, (t, m) => bridgeLog?.Invoke(t, m));

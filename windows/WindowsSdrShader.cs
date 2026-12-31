@@ -16,7 +16,7 @@ internal static class WindowsSdrShader
     public const int TierHigh = 2;
     public const int TierCinemaPro = 3;
 
-    public static int ResolveTier(string? quality)
+    public static int ResolveTier(string? quality, bool lowPowerGpu = false)
     {
         string q = (quality ?? "").Trim().ToLowerInvariant();
         return q switch
@@ -24,8 +24,9 @@ internal static class WindowsSdrShader
             "perf" or "performance" or "1" => TierPerformance,
             "high" or "2" => TierHigh,
             "pro" or "cinemapro" or "3" => TierCinemaPro,
-            // Auto on Windows desktop/mini-PC GPUs selects Cinema Pro (Tier 3).
-            _ => TierCinemaPro
+            // Auto selects Performance on low-CU integrated GPUs (e.g. 2-CU Radeon 610M) for drop-free 4K,
+            // and Cinema Pro (Tier 3) on discrete or high-CU GPUs.
+            _ => lowPowerGpu ? TierPerformance : TierCinemaPro
         };
     }
 
