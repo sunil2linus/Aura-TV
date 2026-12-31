@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.172",
+ "version": "1.5.0.173",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.172 adds Windows HDR frame drop protection, automatic video timing and clearer GPU statistics for 4K playback.",
+ "notes": "Aura TV 1.5.0.173: restore original transparent VOD player OSD on Windows and tighten drop-guard preference persistence and thread locking.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -140,7 +140,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "74fa9ab990305f86dc7a42c8e31d7f5011c57f9d125f99195a11dbc41e1d5fc8"
+  "css/tv2.css": "eec29aaf375938535c3823fadd9d3036453e409b76ba84e30ab34c707b9237ea"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

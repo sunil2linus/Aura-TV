@@ -234,7 +234,6 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             _guard.Reset();
             ClearLut();
-            _guardMode = "auto";
             _session = session;
             _prepared = false;
             _wantPlay = false;
@@ -1343,13 +1342,13 @@ internal sealed partial class MpvPlayer : IDisposable
                         _log?.Invoke("MPV", $"loaded {vw}x{vh}@{fps:0.##} hdr={(_isHdrSource ? _hdrKind : string.IsNullOrEmpty(gamma) ? "pending" : "sdr")} afr={_afrMode} vo={voCur} hwdec={hw} gpu=\"{_gpuInfo.AdapterName}\" vram={_gpuInfo.DedicatedVramMb}MB lowGpu={_gpuInfo.IsLowPowerIntegrated} computePeak={_activeComputePeak}");
                     }
                     catch { }
-                    _guard.RestartSampling();
+                    lock (_lock) { _guard.RestartSampling(); }
                     _emit("prepared", "null", sess);
                     if (_wantPlay) MpvNative.mpv_set_property_string(_mpv, "pause", "no");
                     break;
 
                 case MpvNative.EventPlaybackRestart:
-                    _guard.RestartSampling();
+                    lock (_lock) { _guard.RestartSampling(); }
                     if (_pendingSeekId != 0)
                     {
                         int sid = _pendingSeekId;
@@ -1399,7 +1398,7 @@ internal sealed partial class MpvPlayer : IDisposable
                         bool b = Marshal.ReadInt32(prop.Data) != 0;
                         if (b != _buffering)
                         {
-                            _guard.RestartSampling();
+                            lock (_lock) { _guard.RestartSampling(); }
                             _buffering = b;
                             _emit("buffering", b ? "true" : "false", sess);
                         }

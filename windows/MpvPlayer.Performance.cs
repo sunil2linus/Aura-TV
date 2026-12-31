@@ -22,10 +22,13 @@ internal sealed partial class MpvPlayer
 
     private void RestoreRequestedPicture()
     {
-        _guard.Reset();
-        ClearLut();
-        ApplyVideoPipelineInternal();
-        if (_prepared) ApplyToneString(_pendingTone);
+        lock (_lock)
+        {
+            _guard.Reset();
+            ClearLut();
+            ApplyVideoPipelineInternal();
+            if (_prepared) ApplyToneString(_pendingTone);
+        }
     }
 
     private void ClearLut()
