@@ -1631,6 +1631,8 @@ body.is-mobile-land .package--code .alert__buttons { grid-column: 2; }
 .osd__pop.is-tone .tone-action { justify-content: center; padding: 7px 12px; font-size: 22px; }
 .osd__pop.is-tone .tone-action:last-child:not(.is-focused) { color: #95c9ff; }
 .osd__pop.is-tone .osd__pophint { padding: 14px 16px 2px; }
+.osd.is-tuning .osd__pop.is-stage { width: 576px; }
+.osd__pop.is-stage em { width: 168px; white-space: nowrap; }
 body.is-mobile .osd.is-tuning .osd__pop.is-tone { bottom: 50% !important; max-height: 90%; right: 24px; }
 body.is-touch .osd__pop.is-tone .tone-step { width: 64px; line-height: 62px; }
 

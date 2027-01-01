@@ -19,12 +19,15 @@ internal static class WindowsObjectAudio
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "AuraTV", "ObjectAudio");
     private static readonly string Folder = Path.Combine(Root, "0.8.0-0.10.0");
+    private static readonly string StageConfigPath = Path.Combine(Root, "binaural-stage.yaml");
+    private static readonly string StageSidecarPath = Path.Combine(Root, "binaural-stage.live.yaml");
     private static readonly object Gate = new();
     private static int _busy;
     private static volatile string? _failure;
     private static MpvNative? _engine;
     private static readonly string RendererPath = Path.Combine(Folder, "orender.dll");
     private static IntPtr _renderer;
+    private static int _oscPort;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SetOverlayEnabled(int enabled);
@@ -64,7 +67,59 @@ internal static class WindowsObjectAudio
         }
     }
 
-    internal static void Configure(MpvNative api, IntPtr ctx)
+    internal static int OscPort
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (_oscPort == 0) _oscPort = WindowsSoundstage.AllocateLoopbackPort();
+                return _oscPort;
+            }
+        }
+    }
+
+    internal static string WriteStageConfig(WindowsSoundstage.StageProfile profile)
+    {
+        lock (Gate)
+        {
+            if (_oscPort == 0) _oscPort = WindowsSoundstage.AllocateLoopbackPort();
+            string yaml = WindowsSoundstage.BuildYaml(profile, _oscPort);
+            try
+            {
+                Directory.CreateDirectory(Root);
+                string tmp = StageConfigPath + ".tmp";
+                File.WriteAllText(tmp, yaml, Encoding.UTF8);
+                File.Move(tmp, StageConfigPath, overwrite: true);
+                try { File.Delete(StageSidecarPath); } catch { }
+                return StageConfigPath;
+            }
+            catch
+            {
+                try
+                {
+                    File.WriteAllText(StageConfigPath, yaml, Encoding.UTF8);
+                    return StageConfigPath;
+                }
+                catch { return Path.Combine(Folder, "headphones.yaml"); }
+            }
+        }
+    }
+
+    internal static bool SendLiveStage(WindowsSoundstage.StageProfile profile)
+    {
+        int port;
+        lock (Gate) port = _oscPort;
+        return port > 0 && WindowsSoundstage.SendLiveOsc(port, profile);
+    }
+
+    internal static bool ApplyStage(WindowsSoundstage.StageProfile profile, bool sendLive)
+    {
+        WriteStageConfig(profile);
+        return !sendLive || SendLiveStage(profile);
+    }
+
+    internal static void Configure(MpvNative api, IntPtr ctx, WindowsSoundstage.StageProfile profile)
     {
         void Option(string name, string value)
         {
@@ -76,9 +131,12 @@ internal static class WindowsObjectAudio
         var setOverlay = Marshal.GetDelegateForFunctionPointer<SetOverlayEnabled>(
             NativeLibrary.GetExport(_renderer, "orender_overlay_set_enabled"));
         setOverlay(0);
+        string cfgPath = WriteStageConfig(profile);
         Option("ad-orender-library", RendererPath);
-        Option("ad-orender-config", Path.Combine(Folder, "headphones.yaml"));
+        Option("ad-orender-config", cfgPath);
         Option("ad-orender-bridge-path", Path.Combine(Folder, Decoder));
+        // ad-orender-osc=no defers to render.osc/osc_bind/osc_rx_port in binaural-stage.yaml
+        // (loopback 127.0.0.1 on Aura TV's dedicated ephemeral port for live Soundstage updates).
         Option("ad-orender-osc", "no");
         Option("ad-orender-channel-mode", "host"); // Non-object tracks use mpv's native decoder.
         Option("ad", "orender");

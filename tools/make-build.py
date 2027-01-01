@@ -39,7 +39,7 @@ ANDROID_PACKAGE = "1.5.0.165"
 ANDROID_APK_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
 IOS_PACKAGE = "1.5.0.136"
 IOS_IPA_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
-WINDOWS_PACKAGE = "1.5.0.177"
+WINDOWS_PACKAGE = "1.5.0.178"
 WINDOWS_ZIP_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
 PLATFORMS = {
     "tizen":   {"reinstall": REINSTALL},

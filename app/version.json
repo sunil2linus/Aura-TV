@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.177",
+ "version": "1.5.0.178",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.177 hides the Atmos room diagram and numbered markers during Windows playback. Headphone rendering stays active and Stream Info still shows the object count.",
+ "notes": "Aura TV 1.5.0.178 adds live Atmos Soundstage controls (preset, width, room ambience, and ceiling geometry) for Windows headphone object rendering, adjustable live during playback from the Audio menu and in Settings.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -22,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.177",
+   "package": "1.5.0.178",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -92,7 +92,7 @@
   "js/lang-pl.js": "595f7a1f2948b515463818dd21e8fcc1add3163f7ff0fb346e7d7fbb65581965",
   "js/lang-it.js": "e20d66a83dcad30672bcfec8249a0b41550c225e7e96036282729554dd0f99d0",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
-  "js/core.js": "a1dde183f42bde2da00f5cf6c690f670259bbe9c8f59ab391cf20c7b89a8ce62",
+  "js/core.js": "ee69495312148a6d6e91153d7c5ffa9f1976aa1b21485abaa8fd3ce1532a7421",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
   "js/android.js": "6b407c22caea2e179337ad494b0ffc7f54749c5f02eca8f87d155c091b0fe764",
   "js/nav.js": "ac334d7d303f38ca90030fc00eef94f6e058b8bf3402fd91f7d07682529377b3",
@@ -107,7 +107,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "22e2df180eab35071a6582b389dcbcb6e0af491f53600841971cad3f0c1e3612",
+  "js/player.js": "116c18d7097a6d6344607de74d8d3c88241fd08e318c42138d40341f05b2e21f",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -128,11 +128,11 @@
   "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "7fdd3672f20f21cb5bbf2255b377a0fb033666319f86fe960feec24dbf2c14f3",
-  "js/settings.js": "3f74434fffa7a11e70eb2f5f0942acd3b0981014af71288db51cb08537750b7d",
+  "js/settings.js": "6b8456875c136ffa5ffbee5895ecf898369056c3a6a427f4fc54aea5756f7f3b",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "2aa1c04f65a404694ada5adbe2ce45abe9773c92be508f077782717d73dbabbc",
+  "js/osd.js": "220df38fe73daf42f869e373aa3a49c8c6ffa417ea2e25d5e7fb1c95717430bf",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",
@@ -140,7 +140,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "eec29aaf375938535c3823fadd9d3036453e409b76ba84e30ab34c707b9237ea"
+  "css/tv2.css": "8c210ff78bffb5270255d0d80ef770e42a4e57e6d500e8824117b87ec6a97649"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }

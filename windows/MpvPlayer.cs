@@ -47,6 +47,7 @@ internal sealed partial class MpvPlayer : IDisposable
     private volatile string _activeMethod = "fit";
     private volatile string _audioMode = "spatial";
     private volatile string _audioDevice = "auto";
+    private WindowsSoundstage.StageProfile _audioStage = WindowsSoundstage.Default;
     private volatile string _sdrGamut = "bt709";
     private volatile string _afrMode = "seamless";
     private volatile string _pendingTone = DefaultToneString;
@@ -202,7 +203,7 @@ internal sealed partial class MpvPlayer : IDisposable
             _api.mpv_set_option_string(_mpv, "demuxer-max-bytes", "192MiB");
             _api.mpv_set_option_string(_mpv, "demuxer-max-back-bytes", "48MiB");
 
-            if (_objectEngine) WindowsObjectAudio.Configure(_api, _mpv);
+            if (_objectEngine) WindowsObjectAudio.Configure(_api, _mpv, _audioStage);
             int err = _api.mpv_initialize(_mpv);
             if (err < 0)
             {
@@ -323,6 +324,10 @@ internal sealed partial class MpvPlayer : IDisposable
             else if (key.Equals("AURA_AUDIO_DEVICE", StringComparison.OrdinalIgnoreCase))
             {
                 SetAudioDevice(value, reloadNow: _prepared);
+            }
+            else if (key.Equals("AURA_AUDIO_STAGE", StringComparison.OrdinalIgnoreCase))
+            {
+                SetAudioStage(value);
             }
         }
     }
@@ -492,6 +497,25 @@ internal sealed partial class MpvPlayer : IDisposable
 
     public string GetAudioMode() => _audioMode;
     public string GetAudioDevice() => _audioDevice;
+    public string GetAudioStage()
+    {
+        lock (_lock) return WindowsSoundstage.FormatSpec(_audioStage);
+    }
+
+    public bool AdjustAudioStage(string? spec)
+    {
+        lock (_lock) return SetAudioStage(spec);
+    }
+
+    private bool SetAudioStage(string? spec)
+    {
+        var next = WindowsSoundstage.Parse(spec);
+        _audioStage = next;
+        bool live = _objectEngine && _available && _mpv != IntPtr.Zero;
+        if (live || WindowsObjectAudio.State == "ready")
+            return WindowsObjectAudio.ApplyStage(next, sendLive: live);
+        return true;
+    }
 
     public void SetAudioMode(string? mode, bool reloadNow = true)
     {
@@ -609,6 +633,8 @@ internal sealed partial class MpvPlayer : IDisposable
             }
             catch { }
         }
+        WindowsSoundstage.StageProfile stage;
+        lock (_lock) stage = _audioStage;
         bool passthroughActive = outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase);
         return JsonSerializer.Serialize(new
         {
@@ -618,6 +644,9 @@ internal sealed partial class MpvPlayer : IDisposable
             spatialActive = probe.SpatialActive,
             spatialFormat = probe.SpatialFormat,
             objectPack = WindowsObjectAudio.State,
+            objectActive = _objectEngine && _available,
+            audioStage = WindowsSoundstage.FormatSpec(stage),
+            audioStageLabel = WindowsSoundstage.DisplayLabel(stage),
             maxDynamicObjects = probe.MaxDynamicObjects,
             hasHeightChannels = probe.HasHeightChannels,
             currentAo,
@@ -706,6 +735,12 @@ internal sealed partial class MpvPlayer : IDisposable
             ApplyVideoPipelineInternal();
             ApplyAfrInternal();
             ApplyAudioSettingsInternal(reloadNow: false);
+            if (_objectEngine)
+            {
+                WindowsSoundstage.StageProfile prepStage;
+                lock (_lock) prepStage = _audioStage;
+                WindowsObjectAudio.WriteStageConfig(prepStage);
+            }
             ApplyMethodInternal(_activeMethod);
             int result = _api.Command(_mpv, "loadfile", url, "replace");
             if (result < 0) _emit("error", JsonSerializer.Serialize(_api.ErrorString(result)), sess);
@@ -1168,6 +1203,8 @@ internal sealed partial class MpvPlayer : IDisposable
                     ch = (int)_api.GetInt64(_mpv, "current-tracks/audio/demux-channel-count", 0);
                 }
             }
+            WindowsSoundstage.StageProfile stage;
+            lock (_lock) stage = _audioStage;
             var o = new Dictionary<string, object>
             {
                 ["w"] = w,
@@ -1205,6 +1242,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["objectStatus"] = mode != "objects" ? "" : objects > 0 ? "Binaural · " + objects + " objects" :
                     _isLive ? "Live TV · Standard audio" : !_objectEngine ? "Pack unavailable · Standard audio" :
                     "Standard audio · No objects detected",
+                ["objectStage"] = mode == "objects" && objects > 0 ? WindowsSoundstage.DisplayLabel(stage) : "",
                 ["audioDelivery"] = objects > 0 ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);
@@ -1441,6 +1479,12 @@ internal sealed partial class MpvPlayer : IDisposable
                     ApplyVideoPipelineInternal();
                     ApplyToneString(_isLive ? "" : (_sessionHasTone ? _pendingTone : DefaultToneString));
                     ApplyAfrInternal();
+                    if (_objectEngine)
+                    {
+                        WindowsSoundstage.StageProfile loadedStage;
+                        lock (_lock) loadedStage = _audioStage;
+                        WindowsObjectAudio.SendLiveStage(loadedStage);
+                    }
                     try
                     {
                         int vw = (int)_api.GetInt64(_mpv, "video-params/w");

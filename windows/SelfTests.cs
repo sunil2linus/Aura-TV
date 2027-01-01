@@ -1,6 +1,10 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
 
@@ -78,7 +82,13 @@ internal static class SelfTests
                         player.PositionMs() < 250) continue;
                     if (mode == "objects" && (count.GetInt32() == 0 || !output.Contains("stereo"))) continue;
                     if (mode == "objects")
+                    {
                         Assert(WindowsObjectAudio.OverlayIsHidden(), "Atmos renderer must not draw over the movie");
+                        Assert(player.AdjustAudioStage("wide,80,60,sphere"), "Live OSC wide soundstage update");
+                        Assert(player.StatsJson().Contains("Wide Theater"), "Stats show updated Wide Theater soundstage");
+                        Assert(player.AdjustAudioStage("direct,0,0,cube"), "Live OSC direct soundstage update");
+                        Assert(player.StatsJson().Contains("Direct (Dry)"), "Stats show Direct soundstage");
+                    }
                     Assert(mode == "objects" || count.GetInt32() == 0, "No stale objects after changing engine");
                     Console.WriteLine($"{mode} · {count.GetInt32()} objects · {output}");
                     readyAudio = true;
@@ -304,6 +314,86 @@ internal static class SelfTests
         Assert(s5.Contains("HRTF fallback") && !s5.Contains("OpenAL Soft"), "HRTF fallback to WASAPI is reported honestly");
         string s6 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "", "", 0, spatialOff);
         Assert(!s6.Contains("7.1") && s6.Contains("Format pending"), "Unavailable audio channel layout is never fabricated as 7.1");
+
+        // Headphone Atmos Soundstage profiles, Omniphony v0.8.0 YAML, and loopback OSC 1.0 #bundle
+        var defStage = WindowsSoundstage.Parse(null);
+        Assert(defStage.Preset == "cinema" && defStage.WidthPct == 50 && defStage.AmbiencePct == 40 && !defStage.Sphere,
+            "Default Soundstage is Cinema 50%/40% Wide Fronts");
+        Assert(defStage.ReflectionsEnabled && defStage.ReverbEnabled && defStage.UnitScaleM is >= 3.0f and <= 4.0f,
+            "Cinema Soundstage enables externalization in Omniphony's 3-4m room stage");
+
+        var dry = WindowsSoundstage.Parse("direct");
+        Assert(dry.Preset == "direct" && !dry.ReflectionsEnabled && !dry.ReverbEnabled && dry.UnitScaleM == 1.0f &&
+            WindowsSoundstage.DisplayLabel(dry) == "Direct (Dry)", "Direct preset matches Omniphony's dry defaults");
+
+        var studio = WindowsSoundstage.Parse("studio");
+        var wide = WindowsSoundstage.Parse("wide");
+        Assert(wide.Sphere && wide.RoomWidthM > defStage.RoomWidthM && defStage.RoomWidthM > studio.RoomWidthM,
+            "Room width scales monotonically from Studio -> Cinema -> Wide Theater");
+        Assert(wide.UnitScaleM > defStage.UnitScaleM && wide.ReverbLevel > defStage.ReverbLevel,
+            "Stage scale and ambience grow monotonically across presets");
+
+        var dryWide = WindowsSoundstage.Parse("custom,100,0,cube");
+        Assert(dryWide.Preset == "custom" && dryWide.ReflectionsEnabled && !dryWide.ReverbEnabled && dryWide.RoomWidthM == 14.0f,
+            "Custom 100% width / 0% ambience allows wide reflections with bone-dry dialogue");
+
+        var clamped = WindowsSoundstage.Parse("custom,999,-25,sphere");
+        Assert(clamped.WidthPct == 100 && clamped.AmbiencePct == 0 && clamped.Sphere &&
+            clamped.RoomWidthM <= 20f && clamped.RoomDepthM <= 20f && clamped.RoomHeightM <= 20f &&
+            clamped.ReflectionsLevel is >= 0f and <= 1f && clamped.WallCutoffHz is >= 1000f and <= 20000f &&
+            clamped.ReverbRt60S is >= 0.1f and <= 3f && clamped.ReverbSize is >= 0.5f and <= 2f,
+            "Soundstage parameters always stay inside Omniphony v0.8.0 bounds");
+
+        string yaml = WindowsSoundstage.BuildYaml(wide, 51234);
+        Assert(yaml.Contains("osc: true") && yaml.Contains("osc_bind: \"127.0.0.1\"") && yaml.Contains("osc_rx_port: 51234") &&
+            yaml.Contains("output_mode: binaural") && yaml.Contains("sphere_coordinates: true") &&
+            yaml.Contains("room_width_m: 12") && yaml.Contains("wall_cutoff_hz: 5500") &&
+            yaml.Contains("rt60_low_ratio: 1.35") && yaml.Contains("rt60_high_ratio: 0.5"),
+            "Generated Omniphony YAML matches v0.8.0 schema with loopback-only OSC");
+
+        byte[] oscPacket = WindowsSoundstage.EncodeOscOptions(wide);
+        Assert((oscPacket.Length & 3) == 0 && oscPacket.Length > 128, "OSC options packet is 4-byte aligned");
+        int addrNul = Array.IndexOf(oscPacket, (byte)0);
+        Assert(Encoding.UTF8.GetString(oscPacket, 0, addrNul) == "/omniphony/control/options",
+            "OSC packet targets Omniphony's atomic /omniphony/control/options endpoint");
+        int tagStart = ((addrNul + 1) + 3) & ~3;
+        int tagNul = Array.IndexOf(oscPacket, (byte)0, tagStart);
+        string typeTags = Encoding.ASCII.GetString(oscPacket, tagStart, tagNul - tagStart);
+        Assert(typeTags.StartsWith(",") && typeTags.Length == 1 + 30,
+            "OSC options packet carries 15 (key, value) pairs");
+        int argOff = ((tagNul + 1) + 3) & ~3;
+        var parsedKeys = new Dictionary<string, double>();
+        for (int ti = 1; ti < typeTags.Length; ti += 2)
+        {
+            Assert(typeTags[ti] == 's', "OSC option key is a string");
+            int knul = Array.IndexOf(oscPacket, (byte)0, argOff);
+            string k = Encoding.UTF8.GetString(oscPacket, argOff, knul - argOff);
+            argOff = ((knul + 1) + 3) & ~3;
+            double v = typeTags[ti + 1] == 'i'
+                ? BinaryPrimitives.ReadInt32BigEndian(oscPacket.AsSpan(argOff, 4))
+                : BinaryPrimitives.ReadSingleBigEndian(oscPacket.AsSpan(argOff, 4));
+            argOff += 4;
+            parsedKeys[k] = v;
+        }
+        Assert(argOff == oscPacket.Length && parsedKeys.Count == 15 &&
+            Math.Abs(parsedKeys["binaural_unit_scale_m"] - wide.UnitScaleM) < 0.001 &&
+            parsedKeys["binaural_sphere_coordinates"] == 1 &&
+            Math.Abs(parsedKeys["reflections_room_width_m"] - wide.RoomWidthM) < 0.001 &&
+            parsedKeys["reflections_enabled"] == 1 &&
+            Math.Abs(parsedKeys["reverb_rt60_s"] - wide.ReverbRt60S) < 0.001 &&
+            parsedKeys["reverb_enabled"] == 1,
+            "OSC options packet decodes all 15 Omniphony v0.8.0 binaural keys and values accurately");
+
+        // Real loopback UDP round-trip test for live Soundstage OSC delivery
+        using (var rx = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+        {
+            rx.Client.ReceiveTimeout = 1000;
+            int port = ((IPEndPoint)rx.Client.LocalEndPoint!).Port;
+            Assert(WindowsSoundstage.SendLiveOsc(port, wide), "Loopback OSC SendLiveOsc succeeds");
+            IPEndPoint? from = null;
+            byte[] got = rx.Receive(ref from);
+            Assert(got.SequenceEqual(oscPacket), "Loopback UDP listener receives exact /omniphony/control/options packet");
+        }
     }
 
     private static void TestWindowsVideoPipeline()
@@ -623,6 +713,12 @@ internal static class SelfTests
                 Assert(devs.RootElement.ValueKind == JsonValueKind.Array && devs.RootElement.GetArrayLength() >= 1, "AudioDevicesJson returns at least Auto");
             using (var astat = JsonDocument.Parse(player.AudioStatusJson()))
                 Assert(astat.RootElement.TryGetProperty("spatialActive", out _), "AudioStatusJson reports Windows spatialActive");
+
+            Assert(player.AdjustAudioStage("wide,80,60,sphere") && player.GetAudioStage() == "wide,80,60,sphere",
+                "MpvPlayer AdjustAudioStage updates active soundstage");
+            using (var astat2 = JsonDocument.Parse(player.AudioStatusJson()))
+                Assert(astat2.RootElement.GetProperty("audioStageLabel").GetString()!.Contains("Wide Theater"),
+                    "AudioStatusJson reports updated soundstage label");
 
             player.Close();
         }

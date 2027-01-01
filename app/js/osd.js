@@ -1148,6 +1148,13 @@
                 TV.player.selectTrack("AUDIO", a.index); TV.log("audio track " + a.index + " (" + a.lang + ")"); closePop();
             } };
         });
+        if (TV.WINDOWS && mode === "vod" && TV.audioStage && TV.audioStage.canTune()) {
+            items.unshift({
+                label: "Atmos Soundstage",
+                sub: TV.audioStage.summary() + " · Adjust live",
+                run: openStage
+            });
+        }
         // the language you hear now, for the next movies and episodes
         var now = null;
         audio.forEach(function (a) { if (a.index === curA) now = a; });
@@ -1350,6 +1357,7 @@
         }
         if (TV.WINDOWS && s.objectStatus) {
             row("Headphone rendering", s.objectStatus);
+            if (s.objectStage) row("Headphone soundstage", s.objectStage);
             if (+s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
@@ -1444,7 +1452,94 @@
             listBox.scrollTop = row.offsetTop + row.offsetHeight - listBox.clientHeight;
     }
 
+    function openStage() {
+        if (typeof hideCast === "function") hideCast();
+        if (!TV.audioStage || !TV.audioStage.canTune()) { closePop(); return; }
+        clearInterval(lineTimer);
+        var fields = TV.audioStage.fields;
+        var before = TV.audioStage.values();
+        pop = { kind: "stage", index: 1, before: before, values: before.slice(), compare: false };
+        var actions = ["Compare with saved", "Reset to defaults", "Save and close"];
+        root.classList.add("is-tuning");
+        popEl.className = "osd__pop is-on is-tone is-stage";
+        popEl.innerHTML = "<div class='osd__pophead'>Atmos Soundstage</div><div class='osd__poplist'>" +
+            fields.map(function (field, i) {
+                return "<div class='osd__popitem' data-i='" + i + "'><span class='osd__poptxt'><b>" + esc(field.label) +
+                    "</b></span><span class='tone-step' data-step='-1'>‹</span><em></em><span class='tone-step' data-step='1'>›</span></div>";
+            }).join("") + actions.map(function (label, j) {
+                return "<div class='osd__popitem tone-action' data-i='" + (fields.length + j) + "'><b>" + label + "</b></div>";
+            }).join("") + "</div><div class='osd__pophint'></div>";
+        updateStagePanel();
+        show(0);
+    }
+
+    function updateStagePanel() {
+        if (!pop || pop.kind !== "stage" || !TV.audioStage) return;
+        var listBox = popEl.querySelector(".osd__poplist"), rows = listBox.children;
+        var fields = TV.audioStage.fields, values = pop.compare ? pop.before : pop.values;
+        for (var i = 0; i < rows.length; i++) {
+            rows[i].classList.toggle("is-focused", i === pop.index);
+            if (i < fields.length) {
+                var choices = fields[i].options;
+                for (var j = 0; j < choices.length; j++) {
+                    if (choices[j][0] === values[i]) rows[i].querySelector("em").textContent = choices[j][1];
+                }
+            }
+        }
+        rows[fields.length].querySelector("b").textContent = pop.compare ? "Show adjustments" : "Compare with saved";
+        rows[rows.length - 1].querySelector("b").textContent = pop.compare ? "Keep saved soundstage" : "Save and close";
+        popEl.querySelector(".osd__pophint").textContent = pop.compare ? "Comparing with saved soundstage" :
+            (TV.player.state() === "PAUSED" ? "Resume playback to hear changes live" : (touchUi() ? "Tap arrows to adjust live · Back cancels" : "◀ ▶ Adjust live  ·  Back cancels"));
+        var row = rows[pop.index];
+        if (row.offsetTop < listBox.scrollTop) listBox.scrollTop = row.offsetTop;
+        else if (row.offsetTop + row.offsetHeight > listBox.scrollTop + listBox.clientHeight)
+            listBox.scrollTop = row.offsetTop + row.offsetHeight - listBox.clientHeight;
+    }
+
+    function stageAction(i, step) {
+        if (!pop || pop.kind !== "stage" || !TV.audioStage) return;
+        var fields = TV.audioStage.fields;
+        if (i < 0 || i >= fields.length + 3) return;
+        pop.index = i;
+        if (i < fields.length) {
+            var choices = fields[i].options, cur = 0;
+            for (var j = 0; j < choices.length; j++) if (choices[j][0] === pop.values[i]) cur = j;
+            var next = step ? cur + step : (cur + 1) % choices.length;
+            if (next < 0 || next >= choices.length) { TV.sound.edge(); updateStagePanel(); return; }
+            pop.values[i] = choices[next][0];
+            if (i === 0 && TV.audioStage.presets[pop.values[0]]) {
+                var pr = TV.audioStage.presets[pop.values[0]];
+                pop.values[1] = pr[0]; pop.values[2] = pr[1]; pop.values[3] = pr[2];
+            } else if (i >= 1) {
+                var matched = "custom";
+                Object.keys(TV.audioStage.presets).forEach(function (pk) {
+                    var pv = TV.audioStage.presets[pk];
+                    if (pv[0] === pop.values[1] && pv[1] === pop.values[2] && pv[2] === pop.values[3]) matched = pk;
+                });
+                pop.values[0] = matched;
+            }
+            pop.compare = false;
+        } else if (i === fields.length) {
+            pop.compare = !pop.compare;
+        } else if (i === fields.length + 1) {
+            var dp = TV.audioStage.presets.cinema;
+            pop.values = ["cinema", dp[0], dp[1], dp[2]];
+            pop.compare = false;
+        } else if (pop.compare) {
+            closePop(); return;
+        }
+        TV.audioStage.apply(pop.compare ? pop.before : pop.values);
+        if (i === fields.length + 2) {
+            var values = pop.values;
+            pop.saved = true;
+            fields.forEach(function (field, n) { if (TV.audioStage.read(field) !== values[n]) TV.setPref(field.key, values[n]); });
+            closePop(); TV.toast("Soundstage saved · " + TV.audioStage.summary(values)); return;
+        }
+        updateStagePanel();
+    }
+
     function toneAction(i, step) {
+        if (pop && pop.kind === "stage") { stageAction(i, step); return; }
         if (!pop || pop.kind !== "tone") return;
         var fields = toneFieldsFor(pop.mode);
         var extra = pop.canSplit ? 1 : 0;
@@ -1541,6 +1636,10 @@
             root.classList.remove("is-tuning", "is-split");
             if (!pop.saved) TV.tone.apply(pop.session, pop.before, pop.mode);
         }
+        if (pop && pop.kind === "stage") {
+            root.classList.remove("is-tuning");
+            if (!pop.saved && TV.audioStage) TV.audioStage.apply(pop.before);
+        }
         clearInterval(lineTimer);
         pop = null;
         if (popEl) { popEl.classList.remove("is-on"); popEl.innerHTML = ""; }
@@ -1570,6 +1669,7 @@
     }
     function refreshPop() {
         if (pop && pop.kind === "tone") { updateTonePanel(); return; }
+        if (pop && pop.kind === "stage") { updateStagePanel(); return; }
         if (!pop || !popEl) return;
         if (pop.kind === "sync") {
             popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Subtitle Delay")) + "</div>" +
@@ -1605,6 +1705,23 @@
     }
     function popKey(code) {
         if (pop.split) { toneAction(pop.index, 0); return; }
+        if (pop.kind === "stage") {
+            if (TV.isBack(code)) { closePop(); return; }
+            var sFields = TV.audioStage.fields;
+            if (code === K.UP || code === K.DOWN) {
+                var sNext = pop.index + (code === K.DOWN ? 1 : -1);
+                if (sNext < 0 || sNext >= sFields.length + 3) { TV.sound.edge(); return; }
+                pop.index = sNext; TV.sound.tick(); updateStagePanel();
+            } else if ((code === K.LEFT || code === K.RIGHT) && pop.index < sFields.length) {
+                stageAction(pop.index, code === K.RIGHT ? 1 : -1);
+            } else if (code === K.PLAY || code === K.PLAYPAUSE || code === K.PAUSE) {
+                if (code === K.PLAY) TV.player.resume();
+                else if (code === K.PAUSE) TV.player.pause();
+                else TV.player.toggle();
+                updateStagePanel();
+            }
+            return;
+        }
         if (pop.kind === "tone") {
             if (TV.isBack(code)) { closePop(); return; }
             var tFields = toneFieldsFor(pop.mode);
@@ -1643,6 +1760,7 @@
     }
     function popOk() {
         if (pop.kind === "tone") { toneAction(pop.index, 0); return; }
+        if (pop.kind === "stage") { stageAction(pop.index, 0); return; }
         if (pop.kind === "line") { lineHeard(); return; }
         if (pop.kind === "sync") { openPop("subs"); return; }
         var it = pop.items && pop.items[pop.index];

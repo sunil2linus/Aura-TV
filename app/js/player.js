@@ -440,6 +440,7 @@
                     try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "spatial"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
+                    try { if (TV.audioStage) av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
                 }
                 if (opts && opts.title) { try { av.setStreamingProperty("AURA_TITLE", String(opts.title)); } catch (e) {} }
             }
@@ -1037,6 +1038,70 @@
             }
             try { return !!id && global.APLAndroid.adjustTone(id, toneValues(values, mode)); }
             catch (e) { return false; }
+        }
+    };
+
+    var STAGE_PRESETS = {
+        direct: ["0",  "0",  "cube"],
+        studio: ["30", "20", "cube"],
+        cinema: ["50", "40", "cube"],
+        wide:   ["80", "60", "sphere"]
+    };
+    var stageFields = [
+        { key: "winAudioStagePreset", label: "Preset", def: "cinema",
+          options: [["direct", "Direct (Dry)"], ["studio", "Studio"], ["cinema", "Cinema"], ["wide", "Wide Theater"], ["custom", "Custom"]],
+          help: "Virtual cinema room for headphone Atmos objects. Direct is dry HRTF; Cinema and Wide Theater push effects further outside your head." },
+        { key: "winAudioStageWidth", label: "Soundstage Width", def: "50", options: pctOptions,
+          help: "Controls virtual stage distance and shoebox early reflections. Higher values pull surround and overhead effects wider outside your head." },
+        { key: "winAudioStageAmbience", label: "Room Ambience", def: "40", options: pctOptions,
+          help: "Subtle pre-delayed theater tail for out-of-head externalization. Lower it if dialogue sounds too live; LFE sub-bass always stays dry." },
+        { key: "winAudioStageGeometry", label: "Ceiling & Fronts", def: "cube",
+          options: [["cube", "Wide Fronts"], ["sphere", "High Ceiling"]],
+          help: "Wide Fronts places front channels wide at ±45°. High Ceiling raises top corners to 45° elevation for stronger overhead cues." }
+    ];
+    function stageRead(field) {
+        var v = TV.pref(field.key);
+        return field.options.some(function (o) { return o[0] === v; }) ? v : field.def;
+    }
+    function stageValues(values) {
+        var preset = values ? values[0] : stageRead(stageFields[0]);
+        if (STAGE_PRESETS[preset]) {
+            var p = STAGE_PRESETS[preset];
+            return [preset, p[0], p[1], p[2]];
+        }
+        var w = values && values.length >= 2 ? values[1] : stageRead(stageFields[1]);
+        var a = values && values.length >= 3 ? values[2] : stageRead(stageFields[2]);
+        var g = values && values.length >= 4 ? values[3] : stageRead(stageFields[3]);
+        return ["custom", w, a, g];
+    }
+    function stageSpec(values) {
+        return stageValues(values).join(",");
+    }
+    function stageSummary(values) {
+        var v = stageValues(values);
+        if (v[1] === "0" && v[2] === "0" && v[3] !== "sphere") return "Direct (Dry)";
+        var names = { direct: "Direct", studio: "Studio", cinema: "Cinema", wide: "Wide Theater", custom: "Custom" };
+        return (names[v[0]] || "Custom") + " · " + v[1] + "% width · " + v[2] + "% ambience" + (v[3] === "sphere" ? " · High Ceiling" : "");
+    }
+    TV.audioStage = {
+        fields: stageFields, presets: STAGE_PRESETS, read: stageRead, values: stageValues,
+        spec: stageSpec, summary: stageSummary,
+        canTune: function () {
+            if (!TV.WINDOWS || !global.APLAndroid) return false;
+            if ((TV.pref("winAudioMode") || "spatial") !== "objects") return false;
+            try {
+                var st = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {};
+                return !!(st.objectActive || st.objectPack === "ready");
+            } catch (e) { return false; }
+        },
+        apply: function (values) {
+            if (!TV.WINDOWS || !global.APLAndroid) return false;
+            var spec = stageSpec(values);
+            try {
+                if (typeof global.APLAndroid.adjustAudioStage === "function") return !!global.APLAndroid.adjustAudioStage(spec);
+                if (typeof global.APLAndroid.property === "function") { global.APLAndroid.property("AURA_AUDIO_STAGE", spec); return true; }
+            } catch (e) {}
+            return false;
         }
     };
 

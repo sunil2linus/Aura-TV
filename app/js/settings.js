@@ -734,6 +734,7 @@
             try {
                 global.APLAndroid.property("AURA_AUDIO_MODE", winMode);
                 global.APLAndroid.property("AURA_AUDIO_DEVICE", winDev);
+                if (TV.audioStage) global.APLAndroid.property("AURA_AUDIO_STAGE", TV.audioStage.spec());
             } catch (e) {}
             var aStatus = {};
             try { aStatus = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {}; } catch (e) {}
@@ -784,6 +785,58 @@
                     });
                 }
             });
+            if (winMode === "objects" && objectReady && TV.audioStage) {
+                var stFields = TV.audioStage.fields;
+                var stVals = TV.audioStage.values();
+                var applyStagePref = function () {
+                    try { TV.audioStage.apply(); } catch (e) {}
+                };
+                var optLabel = function (field, val) {
+                    var hit = field.options.filter(function (o) { return o[0] === val; })[0];
+                    return hit ? hit[1] : val;
+                };
+                audioRows.push({
+                    label: "Atmos Soundstage",
+                    acc: "chevron",
+                    value: optLabel(stFields[0], stVals[0]),
+                    desc: stFields[0].help + " Also adjustable live during playback from the Audio menu.",
+                    run: function () {
+                        choose("Atmos Soundstage", stFields[0].key, stFields[0].options.slice(0, 4), function () {
+                            var pk = TV.pref(stFields[0].key) || "cinema";
+                            var pr = TV.audioStage.presets[pk];
+                            if (pr) {
+                                TV.setPref(stFields[1].key, pr[0]);
+                                TV.setPref(stFields[2].key, pr[1]);
+                                TV.setPref(stFields[3].key, pr[2]);
+                            }
+                            applyStagePref();
+                        });
+                    }
+                });
+                [1, 2, 3].forEach(function (fi) {
+                    var f = stFields[fi];
+                    audioRows.push({
+                        label: f.label,
+                        acc: "chevron",
+                        value: optLabel(f, stVals[fi]),
+                        desc: f.help,
+                        run: function () {
+                            choose(f.label, f.key, f.options, function () {
+                                var curW = TV.audioStage.read(stFields[1]);
+                                var curA = TV.audioStage.read(stFields[2]);
+                                var curG = TV.audioStage.read(stFields[3]);
+                                var matched = "custom";
+                                Object.keys(TV.audioStage.presets).forEach(function (pk) {
+                                    var pv = TV.audioStage.presets[pk];
+                                    if (pv[0] === curW && pv[1] === curA && pv[2] === curG) matched = pk;
+                                });
+                                TV.setPref(stFields[0].key, matched);
+                                applyStagePref();
+                            });
+                        }
+                    });
+                });
+            }
             if (aStatus.objectPack && !objectReady) {
                 var installing = aStatus.objectPack === "installing";
                 if (installing) watchObjectPack();
