@@ -202,6 +202,15 @@ internal static class SelfTests
 
     private static void TestUpdaterValidation()
     {
+        using (var manifest = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "app", "version.json"))))
+        {
+            var required = manifest.RootElement.GetProperty("platforms").GetProperty("windows")
+                .GetProperty("package").GetString();
+            Assert(Version.TryParse(Bridge.PackageVersion, out var installed) &&
+                installed >= Version.Parse(required!), "Windows bridge must meet the bundled updater requirement");
+            Console.WriteLine($"Updater: installed={Bridge.PackageVersion} required={required}");
+        }
         Assert(WindowsUpdater.IsAllowedUpdateUrl("https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"), "Allow official GitHub release URL");
         Assert(!WindowsUpdater.IsAllowedUpdateUrl("http://github.com/sunil2linus/Aura-TV/releases/download/x/y.zip"), "Reject plain HTTP update URL");
         Assert(!WindowsUpdater.IsAllowedUpdateUrl("https://evil.example.com/aura-tv-windows-x64.zip"), "Reject untrusted update host");

@@ -48,7 +48,9 @@ public sealed class Bridge
 
     // ---- Platform & capabilities ----
     public string platform() => "windows";
-    public string version() => "1.5.0.178";
+    // The running executable may have a different version from OTA web assets.
+    internal static string PackageVersion => typeof(Bridge).Assembly.GetName().Version!.ToString(4);
+    public string version() => PackageVersion;
     public string model() => "Windows Desktop";
     public bool isTv() => true;
     public bool isMobile() => false;
