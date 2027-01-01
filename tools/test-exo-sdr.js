@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/../app/js/player.js", "utf8");
 const noop = () => {};
-function trial(preference, live, available, extraPrefs) {
+function trial(preference, live, available, extraPrefs, windows = false) {
     let current;
     const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
@@ -17,9 +17,12 @@ function trial(preference, live, available, extraPrefs) {
         setSelectTrack(k,v) { current[k] = v; }
     }, { get: (obj, key) => obj[key] || noop });
     const prefs = Object.assign({ vodPlayer: preference }, extraPrefs || {});
-    const TV = {ANDROID:true, pref:k => prefs[k] === undefined ? null : prefs[k], onPref:noop, load:(k,d)=>d,
+    const TV = {ANDROID:true, WINDOWS:windows, pref:k => prefs[k] === undefined ? null : prefs[k], onPref:noop, load:(k,d)=>d,
         save:noop, log:noop, toast:noop, t:s=>s};
     const window = {TV, webapis:{avplay:av}, APLAndroid: available == null ? {} : {supportsExoSdr:()=>available}};
+    if (windows) window.APLAndroid.stats = () => JSON.stringify({
+        winPicture:current.AURA_WIN_PICTURE, winBaseLayer:current.AURA_WIN_BASE_LAYER === "1"
+    });
     vm.runInNewContext(source, {window, document:{addEventListener:noop,body:{classList:{toggle:noop}}},
         setTimeout:(fn,ms)=>{ timers.push({fn,ms}); return timers.length; }, clearTimeout:noop,
         setInterval:noop, clearInterval:noop, console});
@@ -40,6 +43,25 @@ for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,tr
     assert.equal(t.opens[0].AURA_SDR_WCG_WIN, undefined);
     assert.equal(t.opens[0].AURA_SDR_UHD_MODE, undefined);
 }
+// Windows picture comparisons preserve the current decoder and pause state.
+for (const initial of ["mpv", "aura"]) {
+    const t = trial("exo_sdr", false, true, {winPicture:initial}, true);
+    const video = t.opens[0];
+    assert.equal(video.AURA_WIN_PICTURE, initial);
+    assert.equal(video.AURA_EXO_SDR, undefined);
+    video.listener.oncurrentplaytime(25000);
+    t.player.pause();
+    assert.equal(t.player.switchWindowsPicture("winPicture", initial), true);
+    assert.equal(t.player.switchWindowsPicture("winPicture", initial), false);
+    assert.equal(video.AURA_WIN_PICTURE, initial === "mpv" ? "aura" : "mpv");
+    assert.equal(t.player.switchWindowsPicture("winBaseLayer", false), true);
+    assert.equal(t.player.switchWindowsPicture("winBaseLayer", true), true);
+    assert.equal(video.paused, true);
+    assert.equal(t.opens.length, 1);
+}
+const winLive = trial("media3", true, true, {winPicture:"mpv"}, true);
+assert.equal(winLive.opens[0].AURA_WIN_PICTURE, undefined);
+assert.equal(winLive.player.switchWindowsPicture("winPicture", "mpv"), false);
 // Independent 4K, gamut (bt709 / p3 / bt2020), and Window WCG toggles must stay cleanly gated.
 assert.equal(trial("exo_sdr",false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 assert.equal(trial("exo_sdr",false,true,{sdrScene:"fixed",sdrWhite:"85",sdrShadows:"2"}).opens[0].AURA_SDR_TONE, "fixed,85,2,22,0,0");

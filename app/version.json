@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.181",
+ "version": "1.5.0.182",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Atmos headphone dialogue clarity (distance-compensated reverb and Dry Center), Diffuse-Field EQ, Windows BBC R&D Studio BRIR room, and Shield TV object audio integration",
+ "notes": "Compare Aura SDR with default mpv on Windows, try the HDR10 base on Dolby Vision Profile 7, and preserve Android SDR projector brightness.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.179",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.182",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -22,7 +23,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.181",
+   "package": "1.5.0.182",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -107,7 +108,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "a69891a774bd949b70b73589919fbe4f2bde3e76c18b83dd99343406bc2f62a3",
+  "js/player.js": "b693db0859b47ec6e778cf64f9e1af2ee6b8401ab0a6cf4dbf0eb17b855d4f6a",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -128,11 +129,11 @@
   "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "80e6490d66997c99f4b74d4395d61ff4678e1109b6eadd2590ddec6936b83a80",
+  "js/settings.js": "af224009d915232124c1ee8dd42982dc3a59e9427829bc816646570b2de55ac6",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "4629bbc41159f1143e3dabd23de5def6b5aef9bbca07d9faebfd37d3f81efd1a",
+  "js/osd.js": "6802ac2b93ff061ee7d36f06b2881c890f0430fe29a5ef61fa59587caceb9b4b",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",

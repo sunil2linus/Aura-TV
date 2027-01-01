@@ -1303,8 +1303,24 @@
         var m = String(c || "").match(/^(?:dv[ha][e1v]|dav1)\.0?(\d{1,2})/i);
         return m ? "P" + m[1] : "";
     }
+    function windowsPictureItems(s) {
+        if (!TV.WINDOWS || mode !== "vod" || tsh || !s || !s.winPicture || !TV.player.switchWindowsPicture) return [];
+        function action(key, label, sub) {
+            return { label: label, sub: sub, run: function () {
+                if (!TV.player.switchWindowsPicture(key, s[key])) { TV.toast("Picture switch unavailable"); return; }
+                closePop();
+            } };
+        }
+        var items = [action("winPicture", s.winPicture === "mpv" ? "Switch to Aura SDR" : "Switch to mpv default",
+            "This video only. Keeps your current position and pause state.")];
+        if (typeof s.winBaseLayer === "boolean") items.push(action("winBaseLayer",
+            s.winBaseLayer ? "Use Dolby Vision metadata" : "Use HDR10 base layer",
+            "Compare the same Profile 7 video with or without Dolby Vision metadata."));
+        return items;
+    }
     function infoItems() {
         var s = TV.player.stats() || {}, items = [];
+        if (TV.WINDOWS) items = windowsPictureItems(s);
         var engine = mode === "vod" && !tsh && TV.player.comparisonEngine && TV.player.comparisonEngine();
         if (engine) {
             items.push({
@@ -1396,7 +1412,7 @@
                 run: openTone
             });
         }
-        return items;
+        return TV.WINDOWS && mode === "vod" ? windowsPictureItems(TV.player.stats()).concat(items) : items;
     }
 
     function toneFieldsFor(tMode) {

@@ -522,6 +522,13 @@
             var winGamut = (rawWinGamut === "p3" || rawWinGamut === "bt2020" || rawWinGamut === "bt2020_signaled") ? rawWinGamut : "bt709";
             var winAfr = TV.pref("matchFrameRate") || "auto";
             var guardMode = TV.pref("winHdrGuard") || "auto";
+            var winPicture = TV.pref("winPicture") === "mpv" ? "mpv" : "aura";
+            var winPictures = [["aura", "Aura SDR"], ["mpv", "mpv default"]];
+            playbackRows.push({
+                label: "Video output", value: winPictures[winPicture === "mpv" ? 1 : 0][1], acc: "chevron",
+                desc: "Aura SDR uses your picture settings. mpv default maps video automatically for the display. Compare both in Stream Info during a movie. Applies on next play.",
+                run: function () { choose("Video output", "winPicture", winPictures, null, winPicture); }
+            });
             var syncWinTone = function () {
                 try {
                     if (TV.tone && TV.tone.fields) {

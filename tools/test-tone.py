@@ -51,3 +51,23 @@ for i in range(100001):
         assert utilization == compressed
     prev = compressed
 print(cases,"control combinations, 140 monotone tone curves and 100,001 gamut samples passed")
+
+# SDR contrast operates on linear RGB. The largest component bounds the
+# available headroom, so saturated colors cannot be clipped by the lift.
+assert "0.20 + 0.42 * headroom * smoothstep(0.28, 0.82, y)" in shader
+assert "1.0 + contrast * (1.0 - peak) * lift" in shader
+assert "blackTight" not in shader
+for level in range(11):
+    for room in (.65, 1, 1.25):
+        for relative_y in (.0722, .2126, .7152, 1):
+            previous = -1
+            for step in range(4097):
+                peak = step / 4096
+                t = min(1, max(0, (relative_y * peak - .28) / .54))
+                lift = .20 + .42 * room * t * t * (3 - 2 * t)
+                mapped = peak * (1 + level / 10 * (1 - peak) * lift)
+                assert peak <= mapped <= 1 and mapped > previous
+                if level == 0 or step in (0, 4096):
+                    assert mapped == peak
+                previous = mapped
+print("132 Android SDR ramps passed with black, white, monotonicity and brightness preserved")

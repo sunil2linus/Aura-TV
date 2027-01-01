@@ -332,8 +332,21 @@
                 TV.toast(TV.t("This portal's movies only open for a MAG box. Install the latest APL TV once (LG: the .ipk or the Homebrew Channel; Samsung: APL Launcher Setup), then they play."), true);
         });
     }
-    // Re-open the resolved URL, never the title URL, so A/B uses the same release.
-    // The selection lives on this playback's options and survives a reconnect only.
+    // The Windows renderer can switch on the current frame without reopening the stream.
+    function switchWindowsPicture(key, current) {
+        if (!TV.WINDOWS || !cur || cur.opts.live || shelved || !useAv) return false;
+        var base = key === "winBaseLayer";
+        if (!(base ? typeof current === "boolean" : key === "winPicture" && (current === "aura" || current === "mpv"))) return false;
+        var next = base ? !current : current === "mpv" ? "aura" : "mpv";
+        try {
+            if ((stats() || {})[key] !== current) return false;
+            av.setStreamingProperty(base ? "AURA_WIN_BASE_LAYER" : "AURA_WIN_PICTURE", base ? (next ? "1" : "0") : next);
+            if ((stats() || {})[key] !== next) return false;
+            if (!base) cur.opts._winPicture = next;
+            return true;
+        } catch (e) { return false; }
+    }
+    // Android reopens the same resolved URL when switching ExoPlayer configurations.
     function comparisonEngine() {
         if (!TV.ANDROID || TV.WINDOWS || !useAv || !cur || cur.opts.live || !started || shelved ||
                 typeof cur.sdr !== "boolean" || !global.APLAndroid || !global.APLAndroid.supportsExoSdr ||
@@ -448,6 +461,7 @@
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
                 if (TV.WINDOWS) {
+                    if (!opts.live) av.setStreamingProperty("AURA_WIN_PICTURE", (opts._winPicture || TV.pref("winPicture")) === "mpv" ? "mpv" : "aura");
                     try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
@@ -1006,7 +1020,7 @@
         { key:"sdrDetail", label:"Detail (CAS)", def:"50", options:pctOptions,
           help:"Contrast-adaptive sharpening that restores soft texture detail with zero white edge halos." },
         { key:"sdrContrast", label:"Contrast & Highlight Pop", def:"50", options:pctOptions,
-          help:"Scene-adaptive filmic S-curve and specular highlight expansion using the live scene brightness meter." },
+          help:TV.WINDOWS ? "Adjusts contrast and highlight expansion." : "Lifts midtones and highlights into available headroom. Black and peak white stay fixed. Choose Off under SDR Cinema Enhancement for native playback." },
         { key:"sdrVibrance", label:"Vibrance (Skin-Safe)", def:"40", options:pctOptions,
           help:"Enriches muted colors while protecting natural skin tones." },
         { key:"sdrDeband", label:"8-Bit De-Banding", def:"60", options:pctOptions,
@@ -1186,7 +1200,7 @@
     };
 
     TV.player = {
-        comparisonEngine: comparisonEngine, comparePlayer: comparePlayer,
+        comparisonEngine: comparisonEngine, comparePlayer: comparePlayer, switchWindowsPicture: switchWindowsPicture,
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
         current: function () { return cur; }, isBuffering: function () { return !!(cur && buffering); }, FULL: FULL, native: useAv,

@@ -301,30 +301,16 @@ final class RgbToneMap extends BaseGlShaderProgram {
             vec3 lin = safePow(c, 2.2);
             float y = dot(lin, vec3(0.2126, 0.7152, 0.0722));
 
-            // 3. Scene-adaptive filmic dynamic contrast & specular highlight pop ("Pseudo-HDR").
+            // SDR already spans the projector's usable range. Lift only into
+            // available headroom, without lowering diffuse white or midtones.
             if (contrast > 0.001 && y > 1e-5) {
                 float scene = uAdaptive > 0.5 ? (texture2D(uScene, vec2(0.5)).r - 0.5) : 0.0;
-                // Anchor near-blacks slightly without crushing shadow detail (protects 0..4% toe).
-                float blackTight = 1.0 - contrast * 0.14 * (1.0 - smoothstep(0.01, 0.18, y));
-                // Expand specular highlights when the scene has headroom.
                 float headroom = clamp(1.0 - 0.45 * scene, 0.65, 1.25);
-                float hiBoost = 1.0 + contrast * 0.24 * headroom * smoothstep(0.42, 0.92, y);
-                // Gentle filmic S-curve micro-contrast in midtones.
-                float sCurve = 1.0 + contrast * 0.12 * (y - 0.32) * (1.0 - y);
-                float rawY = y * blackTight * hiBoost * sCurve;
-                float peakRaw = 1.0 + contrast * 0.24 * headroom;
-                float newY = rawY;
-                // Smooth C1 shoulder roll-off above 0.72 so specular highlights pop without clipping 234..254 to flat white.
-                if (rawY > 0.72 && peakRaw > 1.0001) {
-                    float head = 0.28;
-                    float d = rawY - 0.72;
-                    float dMax = peakRaw - 0.72;
-                    float a = (head * dMax) / max(1e-4, dMax - head);
-                    newY = 0.72 + head * (d / (d + a)) * ((dMax + a) / dMax);
-                }
-                newY = clamp(newY, 0.0, 1.0);
-                lin = clamp(lin * (newY / y), 0.0, 1.0);
-                y = newY;
+                float lift = 0.20 + 0.42 * headroom * smoothstep(0.28, 0.82, y);
+                float peak = max(lin.r, max(lin.g, lin.b));
+                float gain = 1.0 + contrast * (1.0 - peak) * lift;
+                lin *= gain;
+                y *= gain;
             }
 
             // 4. Perceptual shadow-safe skin-tone-protected vibrance.
@@ -344,11 +330,12 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     // Emphasize muted midtones. Limit gain before gamut clipping so
                     // saturated colours keep their hue and warm skin stays natural.
                     boost *= 1.0 + 0.45 * (1.0 - skin) * (1.0 - smoothstep(0.35, 0.85, sat));
-                    float head = (1.0 - mxC) / max(mxC - y, 0.0001);
-                    float toe = mnC / max(y - mnC, 0.0001);
-                    boost = min(boost, max(0.0, min(head, toe)));
                 }
                 #endif
+                // Clipping the dominant channel during vibrance loses luminance.
+                float head = (1.0 - mxC) / max(mxC - y, 0.0001);
+                float toe = mnC / max(y - mnC, 0.0001);
+                boost = min(boost, max(0.0, min(head, toe)));
                 lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
             }
 

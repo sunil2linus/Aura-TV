@@ -508,6 +508,9 @@ internal static class SelfTests
         // HDR / Dolby Vision source detection (including DV Profile 5 colormatrix)
         Assert(MpvPlayer.DetectHdrKind("pq", "dolbyvision", 1.0) == "Dolby Vision", "DV colormatrix detected");
         Assert(MpvPlayer.DetectHdrKind("pq", "bt.2020-ncl", 10.0) == "HDR10", "PQ detected as HDR10");
+        Assert(MpvPlayer.DetectHdrKind("pq", "bt.2020-ncl", 10.0, 7) == "Dolby Vision", "Profile 7 with PQ matrix");
+        Assert(MpvPlayer.DetectHdrKind("pq", "dolbyvision", 10.0, 7, true) == "HDR10", "Profile 7 base layer");
+        Assert(MpvPlayer.DetectHdrKind("pq", "dolbyvision", 10.0, 5, true) == "Dolby Vision", "No base override on Profile 5");
         Assert(MpvPlayer.DetectHdrKind("hlg", "bt.2020-ncl", 1.0) == "HLG", "HLG detected");
         Assert(MpvPlayer.DetectHdrKind("bt.1886", "bt.709", 1.0) == "", "SDR returns empty hdr kind");
 
@@ -772,6 +775,19 @@ internal static class SelfTests
             Thread.Sleep(200);
             Assert(player.StatsJson().Contains("Performance (Tier 1)"), "Stats reflect Performance (Tier 1) shader");
             Assert(string.IsNullOrEmpty(player.LastShaderError), "All 3 SDR Cinema shaders compiled with zero libplacebo errors: " + player.LastShaderError);
+            player.Pause();
+            player.SetProperty("AURA_WIN_PICTURE", "mpv");
+            player.SetProperty("AURA_WIN_BASE_LAYER", "1");
+            using (var st = JsonDocument.Parse(player.StatsJson()))
+            {
+                Assert(st.RootElement.GetProperty("winPicture").GetString() == "mpv" &&
+                    st.RootElement.GetProperty("sdrQuality").GetString() == "Off", "mpv default removes SDR enhancements");
+                Assert(!st.RootElement.TryGetProperty("winBaseLayer", out _), "SDR cannot request a DV base layer");
+            }
+            Assert(player.ToneSession() == 0 && !player.AdjustTone(sess, "auto,75,0,22,0,0"), "mpv comparison blocks stale tone edits");
+            player.SetProperty("AURA_WIN_PICTURE", "aura");
+            Assert(player.ToneSession() == sess && player.StatsJson().Contains("Performance (Tier 1)"), "Comparison restores the same session and settings");
+            player.SetProperty("AURA_WIN_PICTURE", "mpv");
 
             // 2. Session isolation: open Live TV without setting AURA_SDR_TONE or AURA_SDR_GAMUT
             preparedEv.Reset();
@@ -784,6 +800,7 @@ internal static class SelfTests
 
             Assert(player.ToneSession() == 0, "Live TV session does not expose VOD tone controls");
             string liveStats = player.StatsJson();
+            Assert(!liveStats.Contains("winPicture") && !liveStats.Contains("mpv default"), "Live TV clears the comparison");
             Assert(liveStats.Contains("Rec.709 G2.2") && !liveStats.Contains("Display-P3"), "Live TV does not inherit VOD wide gamut");
             Assert(!liveStats.Contains("Tier 1") && !liveStats.Contains("Tier 2") && !liveStats.Contains("Tier 3"), "Live TV does not inherit VOD SDR Cinema shaders");
 

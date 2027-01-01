@@ -149,7 +149,7 @@ internal sealed partial class MpvPlayer
         if (!_gpuInfo.IsLowPowerIntegrated || _isLive) return;
         lock (_lock)
         {
-            if (session != _session || !_prepared || !_available) return;
+            if (session != _session || !_prepared || !_available || _mpvPicture) return;
             if (!_isHdrSource && !_activeSdrEnhance) return;
             if (!_wantPlay || _pendingSeekId != 0 || _buffering)
             {
