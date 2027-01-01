@@ -929,6 +929,10 @@ public class MainActivity extends Activity {
             if ("AURA_LIVE".equals(key)) {
                 return;
             }
+            if ("AURA_AUDIO_MODE".equals(key)) {
+                if (player != null) player.setAudioMode(value);
+                return;
+            }
             if ("AURA_AFR".equals(key)) {
                 if (player != null) player.setAfrMode(value);
                 return;

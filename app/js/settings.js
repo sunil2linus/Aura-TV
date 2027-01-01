@@ -729,7 +729,7 @@
 
         var audioRows = [];
         if (TV.WINDOWS && global.APLAndroid && global.APLAndroid.property) {
-            var winMode = TV.pref("winAudioMode") || "spatial";
+            var winMode = TV.pref("winAudioMode") || "auto";
             var winDev = TV.pref("winAudioDevice") || "auto";
             try {
                 global.APLAndroid.property("AURA_AUDIO_MODE", winMode);
@@ -744,6 +744,7 @@
                 if (Array.isArray(parsedDevs) && parsedDevs.length) aDevs = parsedDevs;
             } catch (e) {}
             var modeLabels = {
+                auto: "Automatic · Follow output device",
                 objects: "Atmos objects · Headphones (Experimental)",
                 spatial: "Windows Spatial Sound (up to 7.1 PCM)",
                 passthrough: "HDMI Bitstream (TrueHD Atmos / DTS:X)",
@@ -759,7 +760,7 @@
             }
             var objectReady = aStatus.objectPack === "ready";
             var objectHint = "Renders TrueHD Atmos and DD+ JOC objects directly to headphones on the next video. Other tracks use normal decoding. Turn off Windows Spatial sound for this device to avoid processing twice.";
-            if (winMode === "objects") {
+            if (winMode === "objects" || winMode === "auto") {
                 spatialHint = aStatus.spatialFormat && aStatus.spatialFormat !== "Unknown"
                     ? "Windows Spatial sound on " + epName + " is " + aStatus.spatialFormat + "." : "Check Windows Spatial sound on " + epName + ".";
             }
@@ -767,25 +768,26 @@
                 label: "Windows Audio Output",
                 acc: "chevron",
                 value: modeLabels[winMode] || modeLabels.spatial,
-                desc: winMode === "objects" ? (objectReady ? objectHint + " " + spatialHint : "Install the headphone pack below. Standard audio is active until installation completes.") :
+                desc: winMode === "auto" ? "Uses supported HDMI bitstreams, the installed Atmos pack on detected headphones with spatial sound off, or shared PCM. " + spatialHint :
+                    winMode === "objects" ? (objectReady ? objectHint + " " + spatialHint : "Install the headphone pack below. Standard audio is active until installation completes.") :
                     "Windows Spatial Sound receives up to 7.1 PCM channels without the original Atmos objects. HDMI Bitstream passes supported encoded tracks to a compatible receiver. Built-in HRTF creates headphone surround independently. " + spatialHint,
                 run: function () {
                     var choices = [
-                        ["spatial", "Windows Spatial Sound · Up to 7.1 PCM (Recommended)"],
+                        ["auto", "Automatic (Recommended)"],
+                        ["spatial", "Windows Spatial Sound · Up to 7.1 PCM"],
                         ["passthrough", "HDMI Bitstream (TrueHD Atmos / DTS:X)"],
                         ["hrtf", "Headphones 3D Binaural (Built-in HRTF)"],
                         ["stereo", "Hi-Fi Stereo (2.0 Direct)"]
                     ];
-                    if (objectReady) choices.splice(1, 0, ["objects", modeLabels.objects]);
+                    if (objectReady) choices.splice(2, 0, ["objects", modeLabels.objects]);
                     choose("Windows Audio Output", "winAudioMode", choices, function () {
-                        var m = TV.pref("winAudioMode") || "spatial";
-                        if (m !== winMode && (m === "objects" || winMode === "objects"))
-                            TV.toast("Audio renderer changes on the next video. Restart playback to apply now.");
+                        var m = TV.pref("winAudioMode") || "auto";
+                        if (m !== winMode) TV.toast("Changing the output may briefly restart playback.");
                         try { global.APLAndroid.property("AURA_AUDIO_MODE", m); } catch (e) {}
                     });
                 }
             });
-            if (winMode === "objects" && objectReady && TV.audioStage) {
+            if ((winMode === "objects" || winMode === "auto") && objectReady && TV.audioStage) {
                 var stFields = TV.audioStage.fields;
                 var stVals = TV.audioStage.values();
                 var applyStagePref = function () {
@@ -837,6 +839,18 @@
                     });
                 });
             }
+            if (objectReady && (winMode === "objects" || winMode === "auto")) {
+                var bass = +TV.pref("winBass") || 0;
+                audioRows.push({
+                    label: "Atmos headphone bass",
+                    value: bass ? "+" + bass + " dB" : "Reference",
+                    acc: "chevron",
+                    desc: "90 Hz low shelf for rendered objects only. Both ears use the same filter. The rest of the mix is lowered for headroom.",
+                    run: function () {
+                        choose("Atmos headphone bass", "winBass", TV.audioStage.fields[4].options, function () { global.APLAndroid.property("AURA_HEADPHONE_BASS", String(TV.pref("winBass"))); });
+                    }
+                });
+            }
             if (aStatus.objectPack && !objectReady) {
                 var installing = aStatus.objectPack === "installing";
                 if (installing) watchObjectPack();
@@ -864,7 +878,7 @@
                 value: curDevLabel,
                 desc: winMode === "hrtf"
                     ? "Built-in HRTF (OpenAL Soft) always uses your Windows Default playback device. Switch to Windows Spatial Sound or HDMI Bitstream to target a specific endpoint here."
-                    : "Choose which Windows audio endpoint Aura TV outputs to (wireless headset dongle, Bluetooth headphones, or HDMI). Applies immediately.",
+                    : "Choose which Windows audio endpoint Aura TV outputs to (wireless headset dongle, Bluetooth headphones, or HDMI). Playback briefly restarts when the device changes.",
                 run: function () {
                     choose("Audio Output Device", "winAudioDevice", aDevs.map(function (d) {
                         return [d.name, d.description];
@@ -873,6 +887,18 @@
                         try { global.APLAndroid.property("AURA_AUDIO_DEVICE", d); } catch (e) {}
                     });
                 }
+            });
+        }
+        if (TV.ANDROID && !TV.WINDOWS) {
+            var modeKey = TV.IOS ? "iosAudioMode" : "androidAudioMode";
+            var outputChoices = [["auto", "Automatic (Recommended)"], ["stereo", TV.IOS ? "Prefer stereo" : "Stereo PCM"]];
+            if (!TV.IOS) outputChoices.push(["pcm", "Decode to PCM"]);
+            var outputChoice = outputChoices.filter(function (x) { return x[0] === TV.pref(modeKey); })[0] || outputChoices[0];
+            audioRows.push({
+                label: "Audio Output", value: outputChoice[1], acc: "chevron",
+                desc: TV.IOS ? "iOS chooses the route and channel count. Stereo requests two channels where supported. Applies on next play." :
+                    "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
+                run: function () { choose("Audio Output", modeKey, outputChoices); }
             });
         }
         audioRows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),

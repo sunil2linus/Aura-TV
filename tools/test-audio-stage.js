@@ -57,6 +57,15 @@ assert.equal(st.spec(['custom', '90', '20', 'sphere']), 'custom,90,20,sphere', '
 assert.equal(st.apply(['custom', '90', '20', 'sphere']), true, 'apply invokes native adjustAudioStage');
 assert.deepEqual(calls[0], ['adjust', 'custom,90,20,sphere'], 'native bridge received exact custom spec');
 
+prefs.winAudioMode = 'auto';
+assert.equal(st.canTune(), true, 'Automatic can tune a running object renderer');
+mockStatus = { objectPack:'ready', objectActive:false };
+assert.equal(st.canTune(), false, 'HDMI and shared PCM do not expose inactive controls');
+mockStatus = { objectPack:'ready', objectActive:true, audioObjects:0 };
+assert.equal(st.canTune(), false, 'A channel track is not an object stream');
+const withBass = ['wide', '80', '60', 'sphere', '3'];
+assert.equal(st.apply(withBass), true);
+assert.deepEqual(calls.slice(-2), [['prop','AURA_HEADPHONE_BASS','3'], ['adjust','wide,80,60,sphere']]);
 // Disabled when not in objects mode or pack unavailable
 prefs.winAudioMode = 'spatial';
 assert.equal(st.canTune(), false, 'canTune false outside objects mode');

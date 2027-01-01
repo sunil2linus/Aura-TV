@@ -62,11 +62,18 @@ internal static class SelfTests
                 { if (ev == "prepared") ready.Set(); }, (_, _, _, _) => { });
             player.SetVolume(0);
             int id = 0;
-            foreach (string mode in new[] { "objects", "spatial", "objects" })
+            double sampleDuration = 0;
+            var modes = new List<string> { "objects", "spatial", "objects" };
+            if (WindowsAudioProbe.AutomaticMode(WindowsAudioProbe.Probe(), true, false) == "objects")
+                modes.Insert(2, "auto");
+            foreach (string mode in modes)
             {
                 ready.Reset();
                 player.OpenSession(Path.GetFullPath(path), ++id);
-                player.SetAudioMode(mode, false);
+                player.SetAudioMode(mode);
+                bool resume = id > 1 && sampleDuration > 6000;
+                if (resume) player.SetProperty("AURA_START_MS", "3250");
+                player.SetProperty("AURA_HEADPHONE_BASS", "3");
                 player.Prepare();
                 Assert(ready.Wait(8000), "Sample opened");
                 player.Play();
@@ -80,16 +87,25 @@ internal static class SelfTests
                     string output = stats.GetProperty("audioOutput").GetString() ?? "";
                     if (!output.StartsWith("WASAPI Shared") || output.Contains("pending") ||
                         player.PositionMs() < 250) continue;
-                    if (mode == "objects" && (count.GetInt32() == 0 || !output.Contains("stereo"))) continue;
-                    if (mode == "objects")
+                    sampleDuration = player.DurationMs();
+                    if (resume) Assert(player.PositionMs() >= 3000, "Audio route reopen resumes at the requested offset");
+                    if (mode != "spatial" && (count.GetInt32() == 0 || !output.Contains("stereo"))) continue;
+                    if (mode != "spatial")
                     {
                         Assert(WindowsObjectAudio.OverlayIsHidden(), "Atmos renderer must not draw over the movie");
+                        player.SetProperty("AURA_HEADPHONE_BASS", "6");
+                        using (var adjusted = JsonDocument.Parse(player.StatsJson()))
+                            Assert(adjusted.RootElement.GetProperty("audioBass").GetString() == "+6 dB at 90 Hz", "Live bass adjustment");
+                        player.SetProperty("AURA_HEADPHONE_BASS", "0");
+                        Assert(!player.StatsJson().Contains("dB at 90 Hz"), "Live bass bypass");
+                        player.SetProperty("AURA_HEADPHONE_BASS", "3");
                         Assert(player.AdjustAudioStage("wide,80,60,sphere"), "Live OSC wide soundstage update");
                         Assert(player.StatsJson().Contains("Wide Theater"), "Stats show updated Wide Theater soundstage");
                         Assert(player.AdjustAudioStage("direct,0,0,cube"), "Live OSC direct soundstage update");
                         Assert(player.StatsJson().Contains("Direct (Dry)"), "Stats show Direct soundstage");
                     }
-                    Assert(mode == "objects" || count.GetInt32() == 0, "No stale objects after changing engine");
+                    Assert(mode != "spatial" || count.GetInt32() == 0, "No stale objects after changing engine");
+                    Assert(stats.GetProperty("audioBass").GetString() == (mode != "spatial" ? "+3 dB at 90 Hz" : ""), "Only actual objects use bass EQ");
                     Console.WriteLine($"{mode} · {count.GetInt32()} objects · {output}");
                     readyAudio = true;
                     break;
@@ -274,8 +290,8 @@ internal static class SelfTests
         finally { File.Delete(untrusted); }
 
         // Audio mode normalization
-        Assert(MpvPlayer.NormalizeAudioMode(null) == "spatial", "Null audio mode defaults to spatial");
-        Assert(MpvPlayer.NormalizeAudioMode("INVALID") == "spatial", "Unknown audio mode defaults to spatial");
+        Assert(MpvPlayer.NormalizeAudioMode(null) == "auto", "Null audio mode defaults to automatic");
+        Assert(MpvPlayer.NormalizeAudioMode("INVALID") == "auto", "Unknown audio mode defaults to automatic");
         Assert(MpvPlayer.NormalizeAudioMode("SPATIAL") == "spatial", "Spatial audio mode normalized");
         Assert(MpvPlayer.NormalizeAudioMode("passthrough") == "passthrough", "Passthrough audio mode normalized");
         Assert(MpvPlayer.NormalizeAudioMode("hrtf") == "hrtf", "HRTF audio mode normalized");
@@ -296,9 +312,20 @@ internal static class SelfTests
         // Audio output telemetry formatting (must report actual backend & never fabricate unverified channels/HRTF)
         var spatialOn = new WindowsAudioProbe.AudioEndpointInfo("id", "RIG 900 MAX", true, 116, 0x3FFF, true);
         var spatialOff = new WindowsAudioProbe.AudioEndpointInfo("id", "AKG N700NC", false, 0, 0x3, false);
-        string s1 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOn);
+        var rig = spatialOn with { SpatialFormat = "Off" };
+        var hdmi = rig with { FormFactor = 9, Bitstreams = "ac3,eac3" };
+        Assert(WindowsAudioProbe.AutomaticMode(hdmi, true, false) == "passthrough", "HDMI carriers take precedence");
+        Assert(WindowsAudioProbe.AutomaticMode(hdmi with { Bitstreams = "" }, true, false) == "spatial", "No speculative HDMI bitstream");
+        Assert(WindowsAudioProbe.AutomaticMode(rig, true, false) == "objects", "USB headphone receiver");
+        Assert(WindowsAudioProbe.AutomaticMode(rig with { FormFactor = 1, FriendlyName = "Speakers (RIG-900 MAX HX)" }, true, false) == "objects", "RIG-900 USB dock");
+        Assert(WindowsAudioProbe.AutomaticMode(spatialOff with { FormFactor = 3, SpatialFormat = "Off" }, true, false) == "objects", "Bluetooth headphones");
+        Assert(WindowsAudioProbe.AutomaticMode(rig, false, false) == "spatial", "No pack");
+        Assert(WindowsAudioProbe.AutomaticMode(rig, true, true) == "spatial", "No objects for Live TV");
+        Assert(WindowsAudioProbe.AutomaticMode(spatialOn, true, false) == "spatial", "Avoid double spatialization");
+        Assert(MpvPlayer.BassFilter(0) == "" && MpvPlayer.BassFilter(3).Contains("volume=-3dB,bass=f=90"), "Bass headroom");
+        string s1 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000);
         Assert(s1.Contains("7.1 32-bit float 48 kHz") && !s1.Contains("obj"), "Endpoint capacity never reported as movie objects");
-        string s2 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000, spatialOff);
+        string s2 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "7.1", "float", 48000);
         Assert(s2 == s1, "WASAPI channel output is independent of endpoint capability");
         Assert(WindowsAudioProbe.FormatName("{1459ac38-3875-49bf-bb59-0fe80f4d395d}") == "Dolby Atmos for Headphones", "Detect Atmos headphones");
         Assert(WindowsAudioProbe.FormatName("{4C81E564-C8EF-4AD9-9F2C-9EF995533790}") == "Dolby Atmos for Speakers", "Distinguish Atmos speakers");
@@ -306,13 +333,13 @@ internal static class SelfTests
         Assert(MpvPlayer.AudioDelivery("float", true, 6, 6) == "PCM · No Atmos objects", "5.1 PCM keeps channels only");
         Assert(MpvPlayer.AudioDelivery("float", true, 8, 6).Contains("downmix"), "Flag downmix");
         Assert(MpvPlayer.AudioDelivery("spdif-truehd", true, 8, 2) == "Encoded bitstream", "Bitstream carriers are not downmixes");
-        string s3 = MpvPlayer.FormatAudioOutputSummary("passthrough", "wasapi", "7.1", "spdif-truehd", 48000, spatialOff);
+        string s3 = MpvPlayer.FormatAudioOutputSummary("passthrough", "wasapi", "7.1", "spdif-truehd", 48000);
         Assert(s3.Contains("WASAPI Exclusive") && s3.Contains("Bitstream (TRUEHD)"), "TrueHD bitstream summary formatted");
-        string s4 = MpvPlayer.FormatAudioOutputSummary("hrtf", "openal", "7.1", "s16", 48000, spatialOff);
+        string s4 = MpvPlayer.FormatAudioOutputSummary("hrtf", "openal", "7.1", "s16", 48000);
         Assert(s4.Contains("OpenAL Soft") && s4.Contains("3D Binaural HRTF"), "OpenAL HRTF reported when current-ao is openal");
-        string s5 = MpvPlayer.FormatAudioOutputSummary("hrtf", "wasapi", "stereo", "float", 48000, spatialOff);
+        string s5 = MpvPlayer.FormatAudioOutputSummary("hrtf", "wasapi", "stereo", "float", 48000);
         Assert(s5.Contains("HRTF fallback") && !s5.Contains("OpenAL Soft"), "HRTF fallback to WASAPI is reported honestly");
-        string s6 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "", "", 0, spatialOff);
+        string s6 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "", "", 0);
         Assert(!s6.Contains("7.1") && s6.Contains("Format pending"), "Unavailable audio channel layout is never fabricated as 7.1");
 
         // Headphone Atmos Soundstage profiles, Omniphony v0.8.0 YAML, and loopback OSC 1.0 #bundle

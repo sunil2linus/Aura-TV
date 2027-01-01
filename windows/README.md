@@ -37,14 +37,24 @@ windows\bin\Release\net8.0-windows\AuraTV.exe
 - `Arrow keys` / `Enter` / `Esc` / Mouse click & wheel — Navigate UI & player controls
 
 
+## Automatic audio output
+
+New profiles follow the selected Windows endpoint. Saved manual modes and device choices take precedence. Automatic probes the digital endpoint for each supported encoded format. Headphones can use the installed object pack for movies when Windows spatial sound is off. Other endpoints use shared PCM. When the endpoint changes during automatic playback, Aura reopens the stream at the last known position after two matching observations. Live streams rejoin live.
+
+Stream Info lists the source, selected processing, active device, output format and delivery separately. A bitstream means the player sent encoded audio. Check the soundbar display to confirm what it decoded.
+
 ## Atmos objects on headphones (Windows, experimental)
 
 1. In **Settings → Audio & Subtitles**, select **Atmos headphone pack** to download about 66 MB from the upstream GitHub releases.
 2. Choose **Windows Audio Output → Atmos objects · Headphones (Experimental)**, then choose the headset under **Audio Output Device**.
 3. Turn Windows Spatial sound off for that device while using this mode. The renderer applies headphone processing itself. Restart playback after switching modes.
-4. Select a TrueHD Atmos or Dolby Digital Plus JOC track. In **Stream Info**, look for **Headphone rendering** and a measured object count. WASAPI receives the rendered stereo pair. The Sound row retains the original channel layout when available.
+4. Select a TrueHD Atmos or Dolby Digital Plus JOC track. In **Stream Info**, look for **Headphone rendering** and a measured object count. WASAPI receives the rendered stereo pair. The Source audio row retains the original channel layout when available.
 
 The optional engine renders the decoded audio objects to headphones using Omniphony. It does not send the original metadata to Dolby Access. To return to Windows virtualization, select Windows Spatial Sound in Aura and re-enable the desired spatial format in Windows. Live TV uses the standard player.
+
+During a movie, open **Audio → Atmos Soundstage** to adjust the room model and bass, compare with saved values or cancel with Back. This panel requires a measured object stream in Automatic or manual Objects mode. Width changes the simulated distance and early reflections. Ambience adds reverb. For a wider room with cleaner dialogue, try 80% width and 20% ambience, then compare against Wide Theater at 80% and 60%. The default remains Cinema at 50% and 40%. Stream Info shows the chosen stage. Live OSC updates are sent over loopback without an acknowledgement from the renderer.
+
+Use **Atmos headphone bass** to choose flat (default) or +1 to +6 dB at 90 Hz. The same low shelf is applied independently to both ears after object rendering. Input gain is reduced by the selected amount for headroom. Compare at matched loudness. This filter stays off for regular PCM and passthrough.
 
 The pack installs in `%LOCALAPPDATA%\AuraTV\ObjectAudio`. Its sources and release assets are [Omniphony libmpv v0.8.0](https://github.com/mgth/Omniphony/releases/tag/mpv-v0.8.0), [mpv-omniphony](https://github.com/mgth/mpv-omniphony) and [Harletty Bridge v0.10.0](https://github.com/harletty/harletty-bridge/releases/tag/v0.10.0). These optional GPL-3.0-or-later components are fetched separately from their publishers. The installer verifies the two archive hashes and the extracted DLL set. It never changes the Windows sound settings.
 

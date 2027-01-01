@@ -259,6 +259,8 @@
     var runSoon = TV.debounce(run, 280), asked = 0, ranFor = null;
     function run() {
         ranFor = query;
+        if (lastRemote) clearTimeout(lastRemote.timeout);
+        lastRemote = null;
         /* The rows of the last search are kept: a title still found keeps its card (and its picture), so typing one more
            letter no longer makes every card again (1.5.0.4 replaced them all at each letter) */
         var was = {};
@@ -290,7 +292,7 @@
         strips.forEach(function (x) { if (x.root === at) at = at.nextSibling; else resIn.insertBefore(x.root, at); });
         while (at) { var nx = at.nextSibling; resIn.removeChild(at); at = nx; }
         // nothing here yet but the addons are still asked: "No results" only once they have answered
-        if (!strips.length) noResults(remoteOn() ? T("Loading…") : "");
+        if (!strips.length) noResults(remoteOn() ? T("Searching…") : "");
         TV.epg.ensure(r.live.slice(0, 12));
         remote(my);
     }
@@ -305,33 +307,61 @@
     function noResults(wait) {
         resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(wait || T("No results for “{q}”", { q: query })) + "</div></div>";
     }
+    // A catalog can finish before its availability checks and the asynchronous
+    // playlist lookup. Only the last completion can declare an empty search.
+    function settled(lr) {
+        if (--lr.pending || !current(lr)) return;
+        clearTimeout(lr.timeout);
+        if (!strips.length) noResults("");
+    }
     function remote(my) {
-        lastRemote = null;
         if (!remoteOn()) return;
         var cine = allowCinemeta(), tmdb = TV.meta.enabled();
-        var lr = lastRemote = { my: my, q: query, list: [] };
-        var done = function () { if (current(lr) && !strips.length) noResults(""); };
-        var pending = (cine ? 1 : 0) + (tmdb ? 1 : 0);
-        function empty() { if (!--pending) done(); }
-        setTimeout(done, 8000);
+        var lr = lastRemote = { my: my, q: query, list: [], pending: (cine ? 2 : 0) + (tmdb ? 1 : 0) };
+        // Background checks can be paused or rate limited. Allow a retry
+        // without discarding late replies or reporting a definitive miss.
+        lr.timeout = setTimeout(function () {
+            if (!current(lr) || strips.length) return;
+            ranFor = null;
+            noResults(T("Not available right now. Try again"));
+        }, 45000);
         // Wait for typing to pause before starting the extra catalog requests.
         if (cine) setTimeout(function () {
-            if (current(lr) && allowCinemeta()) searchCinemeta(lr, empty);
+            if (!current(lr)) return;
+            searchCinemeta(lr, "movies");
+            searchCinemeta(lr, "series");
         }, 350);
         if (!tmdb) return;
         TV.meta.searchTitles(query).then(function (list) {
             if (!current(lr)) return;
-            if (!list.length) { empty(); return; }
+            if (!list.length) { settled(lr); return; }
             lr.list = list;
-            // these first in the addons' queue: they are on the screen
-            var soon = TV.debounce(mergeRemote, 250);
+            // Cached answers are synchronous and included in the initial merge.
+            // Batch later confirmations without delaying the first visible row.
+            var initial = true, queued = false;
+            function checked(yes) {
+                if (!current(lr)) return;
+                if (yes && !initial && !queued) {
+                    queued = true;
+                    lr.pending++;
+                    setTimeout(function () {
+                        queued = false;
+                        if (current(lr)) mergeRemote();
+                        settled(lr);
+                    }, strips.length ? 250 : 0);
+                }
+                settled(lr);
+            }
+            lr.pending += list.length;
             list.forEach(function (x) {
                 var tp = x.kind === "series" ? "series" : "movie";
                 if (TV.stremio.rememberTmdb) TV.stremio.rememberTmdb(tp, x.id, x.t || x.o || x.title || x.name || "", x.y || x.year || 0, x.o || "", x.l || "");
-                TV.stremio.wantHas(tp, x.id, function (v) { if (v) soon(); }, true);
+                TV.stremio.wantHas(tp, x.id, checked, true);
             });
+            initial = false;
             mergeRemote();
-        }, empty);
+            settled(lr);
+        }, function () { settled(lr); });
     }
     function titleKey(text) {
         return String(text || "").toLowerCase().replace(/[\s.\-_:’'–—]+/g, "");
@@ -352,38 +382,35 @@
         var la = language(a), lb = language(b);
         return !la || !lb || la === lb;
     }
-    function searchCinemeta(lr, empty) {
+    function searchCinemeta(lr, kind) {
         var key = titleKey(lr.q);
-        if (!key) { empty(); return; }
-        TV.stremio.search(lr.q, null, true).then(function (rows) {
-            if (!current(lr) || !allowCinemeta()) return;
-            var matches = 0;
-            ["movies", "series"].forEach(function (kind) {
-                // Limit the second source to exact title matches. A common
-                // prefix should not launch forty additional stream checks.
-                rows[kind].filter(function (it) {
-                    var title = titleKey(it.name);
-                    return (title === key || (it.year && title + it.year === key)) && !D.isHidden(it);
-                }).slice(0, 4).forEach(function (it) {
-                    matches++;
-                    TV.meta.searchImdb(it.kind, it.imdb).then(function (ref) {
-                        if (!current(lr) || !allowCinemeta() || (ref && ref.adult)) return;
-                        if (ref) {
-                            it.tmdb = String(ref.id);
-                            it.wLang = ref.lang || it.wLang;
-                        }
-                        TV.stremio.rememberTitle(it.imdb, it.name, it.year, "", it.wLang);
-                        function found(yes) {
-                            if (!yes || !current(lr) || !allowCinemeta() || D.isHidden(it)) return;
-                            appendResults(kind, [D.addVirtual(it)]);
-                        }
-                        if (ref && TV.stremio.knownHas(it.kind, it.tmdb)) found(true);
-                        else TV.stremio.wantHasImdb(it.kind, it.imdb, found);
-                    });
-                });
+        function done() { settled(lr); }
+        if (!key || !allowCinemeta()) { done(); return; }
+        TV.stremio.search(lr.q, null, true, kind === "movies" ? "movie" : "series").then(function (rows) {
+            if (!current(lr) || !allowCinemeta()) { done(); return; }
+            // Only exact matches warrant extra stream checks.
+            rows[kind].filter(function (it) {
+                var title = titleKey(it.name);
+                return (title === key || (it.year && title + it.year === key)) && !D.isHidden(it);
+            }).slice(0, 4).forEach(function (it) {
+                lr.pending++;
+                TV.meta.searchImdb(it.kind, it.imdb).then(function (ref) {
+                    if (!current(lr) || !allowCinemeta() || (ref && ref.adult)) { done(); return; }
+                    if (ref) {
+                        it.tmdb = String(ref.id);
+                        it.wLang = ref.lang || it.wLang;
+                    }
+                    TV.stremio.rememberTitle(it.imdb, it.name, it.year, "", it.wLang);
+                    function found(yes) {
+                        if (yes && current(lr) && allowCinemeta() && !D.isHidden(it)) appendResults(kind, [D.addVirtual(it)]);
+                        done();
+                    }
+                    if (ref && TV.stremio.knownHas(it.kind, it.tmdb)) found(true);
+                    else TV.stremio.wantHasImdb(it.kind, it.imdb, found);
+                }, done);
             });
-            if (!matches) empty();
-        }, empty);
+            done();
+        }, done);
     }
     function mergeRemote() {
         var lr = lastRemote;
@@ -391,9 +418,11 @@
         ["movies", "series"].forEach(function (kind) {
             var list = lr.list.filter(function (x) { return x.kind === kind; });
             if (!list.length) return;
+            lr.pending++;
             D.findTitles(kind, list).then(function (found) {
                 if (current(lr)) appendResults(kind, found);
-            });
+                settled(lr);
+            }, function () { settled(lr); });
         });
     }
     function appendResults(kind, found) {
@@ -419,7 +448,11 @@
         }
         // the row is new: in its place (channels, movies, series)
         var cur = typeof zone === "number" ? strips[zone] : null;
-        if (!strips.length) resIn.innerHTML = "";
+        if (!strips.length) {
+            clearTimeout(lastRemote.timeout);
+            ranFor = query;
+            resIn.innerHTML = "";
+        }
         var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: searchPoster });
         ns.kindOf = "poster"; ns.what = kind;
         var order = { live: 0, movies: 1, series: 2 };

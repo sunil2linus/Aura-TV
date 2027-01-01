@@ -103,6 +103,7 @@ public sealed class Bridge
     public string audioDevices() => _player.AudioDevicesJson();
     public string audioStatus() => _player.AudioStatusJson();
     public bool adjustAudioStage(string spec) => _player.AdjustAudioStage(spec);
+    public bool audioRouteChanged() => _player.AudioRouteChanged();
     public void suspend() => _player.Pause();
     public void restore() { }
 

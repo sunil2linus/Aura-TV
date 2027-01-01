@@ -29,6 +29,7 @@ internal sealed class MpvNative
     public const int EventFileLoaded = 8;
     public const int EventIdle = 11;
     public const int EventSeek = 20;
+    public const int EventAudioReconfig = 18;
     public const int EventPlaybackRestart = 21;
     public const int EventPropertyChange = 22;
 
@@ -128,25 +129,33 @@ internal sealed class MpvNative
         const uint dllLoadDir = 0x100, system32 = 0x800;
         IntPtr module = LoadLibraryExW(path, IntPtr.Zero, dllLoadDir | system32);
         if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        T Bind<T>(string symbol) where T : Delegate =>
-            Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(module, symbol));
-        mpv_create = Bind<mpv_create_fn>("mpv_create");
-        mpv_initialize = Bind<mpv_initialize_fn>("mpv_initialize");
-        mpv_terminate_destroy = Bind<mpv_terminate_destroy_fn>("mpv_terminate_destroy");
-        mpv_set_option = Bind<mpv_set_option_fn>("mpv_set_option");
-        mpv_set_option_string = Bind<mpv_set_option_string_fn>("mpv_set_option_string");
-        mpv_set_property_string = Bind<mpv_set_property_string_fn>("mpv_set_property_string");
-        mpv_set_property = Bind<mpv_set_property_fn>("mpv_set_property");
-        mpv_get_property_string = Bind<mpv_get_property_string_fn>("mpv_get_property_string");
-        getDouble = Bind<getDouble_fn>("mpv_get_property");
-        getInt64 = Bind<getInt64_fn>("mpv_get_property");
-        mpv_observe_property = Bind<mpv_observe_property_fn>("mpv_observe_property");
-        mpv_request_log_messages = Bind<mpv_request_log_messages_fn>("mpv_request_log_messages");
-        mpv_command = Bind<mpv_command_fn>("mpv_command");
-        mpv_wait_event = Bind<mpv_wait_event_fn>("mpv_wait_event");
-        mpv_wakeup = Bind<mpv_wakeup_fn>("mpv_wakeup");
-        mpv_free = Bind<mpv_free_fn>("mpv_free");
-        mpv_error_string = Bind<mpv_error_string_fn>("mpv_error_string");
+        try
+        {
+            T Bind<T>(string symbol) where T : Delegate =>
+                Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(module, symbol));
+            mpv_create = Bind<mpv_create_fn>("mpv_create");
+            mpv_initialize = Bind<mpv_initialize_fn>("mpv_initialize");
+            mpv_terminate_destroy = Bind<mpv_terminate_destroy_fn>("mpv_terminate_destroy");
+            mpv_set_option = Bind<mpv_set_option_fn>("mpv_set_option");
+            mpv_set_option_string = Bind<mpv_set_option_string_fn>("mpv_set_option_string");
+            mpv_set_property_string = Bind<mpv_set_property_string_fn>("mpv_set_property_string");
+            mpv_set_property = Bind<mpv_set_property_fn>("mpv_set_property");
+            mpv_get_property_string = Bind<mpv_get_property_string_fn>("mpv_get_property_string");
+            getDouble = Bind<getDouble_fn>("mpv_get_property");
+            getInt64 = Bind<getInt64_fn>("mpv_get_property");
+            mpv_observe_property = Bind<mpv_observe_property_fn>("mpv_observe_property");
+            mpv_request_log_messages = Bind<mpv_request_log_messages_fn>("mpv_request_log_messages");
+            mpv_command = Bind<mpv_command_fn>("mpv_command");
+            mpv_wait_event = Bind<mpv_wait_event_fn>("mpv_wait_event");
+            mpv_wakeup = Bind<mpv_wakeup_fn>("mpv_wakeup");
+            mpv_free = Bind<mpv_free_fn>("mpv_free");
+            mpv_error_string = Bind<mpv_error_string_fn>("mpv_error_string");
+        }
+        catch
+        {
+            NativeLibrary.Free(module);
+            throw;
+        }
     }
 
     public string? GetString(IntPtr ctx, string prop)

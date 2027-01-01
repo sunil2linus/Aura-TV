@@ -44,8 +44,32 @@ internal static class WindowsObjectAudio
         return render(1280, 720, IntPtr.Zero, 0) == 0;
     }
 
-    internal static string State => Volatile.Read(ref _busy) != 0 ? "installing" :
-        _failure ?? (File.Exists(Path.Combine(Folder, Decoder)) ? "ready" : "available");
+    private static string? _verifiedFiles;
+    internal static string State
+    {
+        get
+        {
+            if (Volatile.Read(ref _busy) != 0) return "installing";
+            lock (Gate)
+            {
+                if (_engine != null) return "ready";
+                if (_failure != null) return _failure;
+                if (!Directory.Exists(Folder)) return "available";
+                try
+                {
+                    // Cache the UI check only. TryLoad always re-verifies before loading.
+                    var files = new DirectoryInfo(Folder).GetFiles()
+                        .OrderBy(f => f.Name, StringComparer.Ordinal)
+                        .Select(f => $"{f.Name}:{f.Length}:{f.LastWriteTimeUtc.Ticks}");
+                    string signature = string.Join("|", files);
+                    if (_verifiedFiles != signature) Verify(Folder);
+                    _verifiedFiles = signature;
+                    return "ready";
+                }
+                catch { return "verification failed"; }
+            }
+        }
+    }
 
     internal static MpvNative? TryLoad()
     {
@@ -63,7 +87,13 @@ internal static class WindowsObjectAudio
                     DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
                 return _engine = new MpvNative(Path.Combine(Folder, "libmpv-2.dll"));
             }
-            catch (Exception) { _failure = "unavailable"; return null; }
+            catch (Exception)
+            {
+                if (_renderer != IntPtr.Zero) NativeLibrary.Free(_renderer);
+                _renderer = IntPtr.Zero;
+                _failure = "unavailable";
+                return null;
+            }
         }
     }
 
@@ -214,8 +244,20 @@ internal static class WindowsObjectAudio
                 Extract(engine, bridge, stage);
                 lock (Gate)
                 {
-                    if (Directory.Exists(Folder)) Directory.Move(Folder, Folder + ".backup-" + Guid.NewGuid().ToString("N"));
-                    Directory.Move(stage, Folder);
+                    if (_engine != null) return;
+                    string previous = Path.Combine(temp, "previous");
+                    if (Directory.Exists(Folder)) Directory.Move(Folder, previous);
+                    try { Directory.Move(stage, Folder); }
+                    catch
+                    {
+                        if (Directory.Exists(previous))
+                        {
+                            try { Directory.Move(previous, Folder); }
+                            catch { temp = ""; } // Retain the recovery copy if rollback fails.
+                        }
+                        throw;
+                    }
+                    _verifiedFiles = null;
                     _failure = null;
                 }
             }
@@ -223,7 +265,7 @@ internal static class WindowsObjectAudio
             catch (Exception) { _failure = "download failed"; }
             finally
             {
-                try { Directory.Delete(temp, true); } catch { }
+                try { if (temp.Length > 0) Directory.Delete(temp, true); } catch { }
                 Volatile.Write(ref _busy, 0);
             }
         });

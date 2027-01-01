@@ -79,13 +79,60 @@ final class Player {
             case android.media.AudioDeviceInfo.TYPE_USB_DEVICE:
             case android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY:
             case android.media.AudioDeviceInfo.TYPE_USB_HEADSET: return "USB";
-            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "Bluetooth";
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case android.media.AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER: return "Bluetooth";
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET: return "Wired";
+            case android.media.AudioDeviceInfo.TYPE_LINE_DIGITAL: return "Digital";
             case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "speaker";
             default: return "type_" + device.getType();
         }
     }
 
     // Query the live sink, since the diagnostic export's standalone route probe can differ.
+    private static String encodingName(int encoding) {
+        switch (encoding) {
+            case android.media.AudioFormat.ENCODING_AC3: return "Dolby Digital";
+            case android.media.AudioFormat.ENCODING_E_AC3: return "Dolby Digital Plus";
+            case android.media.AudioFormat.ENCODING_E_AC3_JOC: return "Dolby Digital Plus JOC";
+            case android.media.AudioFormat.ENCODING_DOLBY_TRUEHD: return "TrueHD";
+            case android.media.AudioFormat.ENCODING_DTS: return "DTS";
+            case android.media.AudioFormat.ENCODING_DTS_HD: return "DTS-HD";
+            case android.media.AudioFormat.ENCODING_IEC61937: return "IEC 61937";
+            case android.media.AudioFormat.ENCODING_PCM_16BIT: return "PCM 16-bit";
+            case android.media.AudioFormat.ENCODING_PCM_FLOAT: return "PCM float";
+            case android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED: return "PCM 24-bit";
+            case android.media.AudioFormat.ENCODING_PCM_32BIT: return "PCM 32-bit";
+            default: return "Encoding " + encoding;
+        }
+    }
+
+    private void audioStats(JSONObject o, Format source) {
+        try {
+            boolean atmos = MimeTypes.AUDIO_E_AC3_JOC.equals(source.sampleMimeType) ||
+                (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos"));
+            if (atmos) o.put("audioAtmos", true);
+            o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
+                "pcm".equals(audioMode) ? "Manual · PCM" : "Automatic") + (forcePcmDecode ? " · PCM retry" : ""));
+            android.media.AudioTrack track = audioTrack.get();
+            if (track == null || track.getState() != android.media.AudioTrack.STATE_INITIALIZED) return;
+            android.media.AudioDeviceInfo route = track.getRoutedDevice();
+            if (route != null) o.put("audioEndpoint", routeType(route) + " · " + route.getProductName());
+            String format = encodingName(track.getAudioFormat());
+            boolean pcm = format.startsWith("PCM");
+            o.put("audioOutput", format + (pcm ? " · " + track.getChannelCount() + " ch" : "") +
+                " · " + track.getSampleRate() + " Hz");
+            if (pcm) {
+                o.put("audioDelivery", source.channelCount > track.getChannelCount() ? "PCM downmix" : "PCM");
+                if (atmos) o.put("audioMetadata", "PCM · Object delivery unverified");
+            } else if (vadPassthrough) {
+                o.put("audioDelivery", "Encoded to Android · Receiver unverified");
+                if (atmos) o.put("audioMetadata", "Downstream decoding unverified");
+            }
+        } catch (RuntimeException | org.json.JSONException ignored) { /* Route may be changing. */ }
+    }
+
     private void traceAudio(String when) {
         try {
             android.media.AudioTrack track = audioTrack.get();
@@ -111,6 +158,14 @@ final class Player {
     private volatile boolean loggedPostReadyStats = false;
     private volatile String lastLoggedDecoderKey = "";
     private volatile boolean forcePcmDecode = false;
+    private volatile String requestedAudioMode = "auto";
+    private volatile String audioMode = "auto";
+    void setAudioMode(String mode) {
+        requestedAudioMode = "pcm".equals(mode) || "stereo".equals(mode) ? mode : "auto";
+    }
+    private boolean pcmOnly() {
+        return forcePcmDecode || !"auto".equals(audioMode) || AudioRouter.getCached(act).isHeadphones;
+    }
     private volatile boolean dvP7Fallback = false;
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
     private volatile boolean dvP7Failed = false;
@@ -947,15 +1002,16 @@ final class Player {
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             AudioRouter.Profile prof = AudioRouter.getCached(ctx);
-            boolean needStereoDownmix = prof.isHeadphones || (forcePcmDecode && prof.maxChannels <= 2);
+            boolean stereo = "stereo".equals(audioMode) || (forcePcmDecode && prof.maxChannels <= 2);
+            boolean needStereoDownmix = prof.isHeadphones || stereo;
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = needStereoDownmix
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx, forcePcmDecode && prof.maxChannels <= 2) })
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx, stereo) })
                 : new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c);
             androidx.media3.exoplayer.audio.AudioSink sink = builder
-                .setEnableFloatOutput(floatOut)
+                .setEnableFloatOutput(floatOut && !needStereoDownmix)
                 .setEnableAudioTrackPlaybackParams(params)
                 .setAudioTrackProvider((config, attrs, sessionId) -> {
                     android.media.AudioTrack track = androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -981,15 +1037,15 @@ final class Player {
                     return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount);
                 }
                 @Override public boolean supportsFormat(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode)) return false;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && pcmOnly()) return false;
                     return super.supportsFormat(format);
                 }
                 @Override public int getFormatSupport(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode)) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && pcmOnly()) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
                     return super.getFormatSupport(format);
                 }
                 @Override public androidx.media3.exoplayer.audio.AudioOffloadSupport getFormatOffloadSupport(Format format) {
-                    if (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+                    if (pcmOnly()) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
                     return super.getFormatOffloadSupport(format);
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
@@ -1436,7 +1492,8 @@ final class Player {
 
     private void onAudioRouteChanged() {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
-        if (prof.isHeadphones == lastIsHeadphones) return;
+        if (prof.isHeadphones == lastIsHeadphones && !forcePcmDecode) return;
+        forcePcmDecode = false;
         lastIsHeadphones = prof.isHeadphones;
         if (exo == null) return;
         String resumeUrl = url;
@@ -1601,7 +1658,8 @@ final class Player {
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
             // A graph retains output and stream state. Never reuse it for another title or Live TV.
-            if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones)) {
+            if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones ||
+                    forcePcmDecode || !audioMode.equals(requestedAudioMode))) {
                 discardPlaybackEngine();
             }
             bypassReason = "";
@@ -1618,9 +1676,10 @@ final class Player {
             sdrFirstFrame = false;
             sdrOutput = null;
             lastVideoAspect = 0f;
+            audioMode = requestedAudioMode;
+            forcePcmDecode = false;
             ensure();
             vadReset();
-            forcePcmDecode = false;
             dvP7Failed = false;
             url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";
             initialStartMs = 0L;
@@ -1932,6 +1991,7 @@ final class Player {
                 if (activeVideoDecoder != null && !activeVideoDecoder.isEmpty()) o.put("vdec", activeVideoDecoder);
             }
             if (a != null) {
+                audioStats(o, a);
                 o.put("acodec", a.sampleMimeType != null ? a.sampleMimeType : (a.codecs != null ? a.codecs : ""));
                 if (a.channelCount > 0) o.put("channels", a.channelCount);
                 if (a.sampleRate > 0) o.put("rate", a.sampleRate);

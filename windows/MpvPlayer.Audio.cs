@@ -1,0 +1,78 @@
+namespace AuraTV;
+
+internal sealed partial class MpvPlayer
+{
+    private string _playingMode = "auto", _playingDevice = "auto", _playingOutput = "spatial";
+    private WindowsAudioProbe.AudioEndpointInfo? _lastEndpoint;
+    private string? _lastEndpointKey;
+    private long _lastEndpointTime;
+    private WindowsAudioProbe.AudioEndpointInfo CurrentEndpoint(string? device)
+    {
+        long now = Environment.TickCount64;
+        if (_lastEndpoint == null || device != _lastEndpointKey || now - _lastEndpointTime >= 1800)
+        {
+            _lastEndpoint = WindowsAudioProbe.Probe(device);
+            _lastEndpointKey = device;
+            _lastEndpointTime = now;
+        }
+        return _lastEndpoint;
+    }
+
+    private string _autoMode = "spatial", _autoFormats = "", _route = "", _candidate = "";
+    private volatile int _bass, _activeBass;
+    private string EffectiveAudioMode => _audioMode == "auto" ? _autoMode : _audioMode;
+
+    private static string RouteKey(WindowsAudioProbe.AudioEndpointInfo ep) =>
+        ep.DeviceId + "|" + ep.SpatialFormat + "|" + WindowsObjectAudio.State;
+
+    private void SelectAutomaticOutput()
+    {
+        var ep = WindowsAudioProbe.Probe(_audioDevice, queryFormats: true);
+        _autoMode = WindowsAudioProbe.AutomaticMode(ep, WindowsObjectAudio.State == "ready", _isLive);
+        _autoFormats = ep.Bitstreams;
+        _route = RouteKey(ep);
+        _candidate = "";
+    }
+
+    public bool AudioRouteChanged()
+    {
+        using var access = new EngineAccess(_engineGate);
+        if (!_prepared || _disposed) return false;
+        if (_playingMode != _audioMode || _playingDevice != _audioDevice) return true;
+        if (_audioMode != "auto") return false;
+        var ep = CurrentEndpoint(_audioDevice);
+        string key = RouteKey(ep);
+        // Debounce endpoint churn while a USB or HDMI device connects.
+        if (ep.DeviceId.Length == 0 || key == _route) { _candidate = ""; return false; }
+        if (key != _candidate) { _candidate = key; return false; }
+        _candidate = "";
+        return true;
+    }
+
+    // A stereo low shelf after binaural rendering. Trim the input by the
+    // shelf gain so a full-scale bass tone keeps its original peak level.
+    internal static string BassFilter(int gain) => gain is >= 1 and <= 6
+        ? $"@auraBass:lavfi=[volume=-{gain}dB,bass=f=90:t=q:w=0.707:g={gain}]" : "";
+
+    private void SetBassFilter(int gain)
+    {
+        if (_activeBass == gain) return;
+        if (_activeBass != 0 && _api.Command(_mpv, "af", "remove", "@auraBass") < 0) return;
+        _activeBass = 0;
+        if (gain > 0 && _api.Command(_mpv, "af", "add", BassFilter(gain)) >= 0) _activeBass = gain;
+    }
+
+    private int ActiveObjects() => RenderedObjectCount(_api.GetString(_mpv, "audio-codec-name") ?? "",
+            _api.GetString(_mpv, "current-tracks/audio/decoder"),
+            _api.GetString(_mpv, "current-tracks/audio/codec-profile"),
+            (int)_api.GetInt64(_mpv, "audio-params/channel-count"));
+
+    private void UpdateBass()
+    {
+        lock (_lock)
+        {
+            if (!_prepared || !_objectEngine || !_available || _mpv == IntPtr.Zero || (_bass == 0 && _activeBass == 0)) return;
+            SetBassFilter(ActiveObjects() > 0 ? _bass : 0);
+        }
+    }
+}

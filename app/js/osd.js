@@ -1349,10 +1349,11 @@
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
         var acLabel = codecName(s.acodec);
         if (s.audioAtmos && acLabel && !/atmos/i.test(acLabel)) acLabel += " Atmos";
-        row(T("Sound"), [acLabel, chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
-        if (s.audioOutput) row("Audio output", s.audioOutput);
+        row("Source audio", [acLabel, chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
+        row("Audio device", s.audioEndpoint);
+        row("Audio processing", s.audioProcessing);
+        row("Audio output", s.audioOutput || (!TV.ANDROID ? "Automatic · System managed" : ""));
         if (TV.WINDOWS && s.audioSpatialFormat) {
-            if (s.audioEndpoint) row("Audio device", s.audioEndpoint);
             row("Windows spatial sound", s.audioSpatialFormat);
         }
         if (TV.WINDOWS && s.objectStatus) {
@@ -1361,8 +1362,9 @@
             if (+s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
-        if (TV.WINDOWS && s.audioDelivery)
-            row("Audio delivery", s.audioDelivery);
+        row("Audio delivery", s.audioDelivery);
+        row("Atmos metadata", s.audioMetadata || (s.audioAtmos ? "Output unverified" : ""));
+        row("Headphone bass", s.audioBass);
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");
         row(T("Buffer"), s.buffered !== undefined && s.buffered >= 0 ? T("{n} s ahead", { n: Math.round(s.buffered) }) : "");
         if (!TV.WINDOWS || s.decDropped === undefined) row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");
@@ -1458,6 +1460,7 @@
         clearInterval(lineTimer);
         var fields = TV.audioStage.fields;
         var before = TV.audioStage.values();
+        before.push(TV.audioStage.read(fields[4]));
         pop = { kind: "stage", index: 1, before: before, values: before.slice(), compare: false };
         var actions = ["Compare with saved", "Reset to defaults", "Save and close"];
         root.classList.add("is-tuning");
@@ -1501,6 +1504,7 @@
         var fields = TV.audioStage.fields;
         if (i < 0 || i >= fields.length + 3) return;
         pop.index = i;
+        var wasComparing = pop.compare;
         if (i < fields.length) {
             var choices = fields[i].options, cur = 0;
             for (var j = 0; j < choices.length; j++) if (choices[j][0] === pop.values[i]) cur = j;
@@ -1510,7 +1514,7 @@
             if (i === 0 && TV.audioStage.presets[pop.values[0]]) {
                 var pr = TV.audioStage.presets[pop.values[0]];
                 pop.values[1] = pr[0]; pop.values[2] = pr[1]; pop.values[3] = pr[2];
-            } else if (i >= 1) {
+            } else if (i >= 1 && i <= 3) {
                 var matched = "custom";
                 Object.keys(TV.audioStage.presets).forEach(function (pk) {
                     var pv = TV.audioStage.presets[pk];
@@ -1523,12 +1527,14 @@
             pop.compare = !pop.compare;
         } else if (i === fields.length + 1) {
             var dp = TV.audioStage.presets.cinema;
-            pop.values = ["cinema", dp[0], dp[1], dp[2]];
+            pop.values = ["cinema", dp[0], dp[1], dp[2], "0"];
             pop.compare = false;
         } else if (pop.compare) {
             closePop(); return;
         }
-        TV.audioStage.apply(pop.compare ? pop.before : pop.values);
+        if (i === 4 && !wasComparing) {
+            global.APLAndroid.property("AURA_HEADPHONE_BASS", pop.values[4]);
+        } else TV.audioStage.apply(pop.compare ? pop.before : pop.values);
         if (i === fields.length + 2) {
             var values = pop.values;
             pop.saved = true;
@@ -3113,6 +3119,8 @@
     function buffering(b) { stateBox.classList.toggle("is-on", !!b); if (!b) errBox.classList.remove("is-on"); }
     function finish(keepPlayer) {
         var last = ch, wasVod = mode === "vod";
+        // Silence the decoder before resume writes, scrobbling and native teardown.
+        if (wasVod && !keepPlayer && TV.player.pause) TV.player.pause();
         if (tsh) tsLive();                                // the picture under Live TV is live again
         if (wasVod) {
             save(!!(vod && vod.ended));

@@ -65,12 +65,25 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         NotificationCenter.default.removeObserver(self)
     }
 
+    private var preferStereo = false
+
+    private func applyOutputPreference() {
+        let session = AVAudioSession.sharedInstance()
+        let maximum = session.maximumOutputNumberOfChannels
+        guard maximum > 0 else { return }
+        let requested = min(maximum, preferStereo ? 2 : 8)
+        if session.preferredOutputNumberOfChannels != requested {
+            try? session.setPreferredOutputNumberOfChannels(requested)
+        }
+    }
+
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
-            try? session.setSupportsMultichannelContent(true)
+            try? session.setSupportsMultichannelContent(!preferStereo)
             try session.setActive(true)
+            applyOutputPreference()
         } catch {
             VodTrace.log("AUDIO", "session setup err: \(error.localizedDescription)")
         }
@@ -111,7 +124,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         guard let info = note.userInfo,
               let reasonVal = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
-              reason == .oldDeviceUnavailable else { return }
+              reason == .oldDeviceUnavailable || reason == .newDeviceAvailable || reason == .routeConfigurationChange else { return }
+        DispatchQueue.main.async { [weak self] in self?.applyOutputPreference() }
+        guard reason == .oldDeviceUnavailable else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.wantPlay else { return }
             self.wantPlay = false
@@ -343,6 +358,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
     func setProperty(key: String, value: String) {
         switch key {
+        case "AURA_AUDIO_MODE":
+            preferStereo = value == "stereo"
         case "AURA_START_MS":
             pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
         case "USER_AGENT":
@@ -663,6 +680,18 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 }
             }
             s["acodec"] = acodec
+            let session = AVAudioSession.sharedInstance()
+            let routes = session.currentRoute.outputs.map { $0.portName }.joined(separator: ", ")
+            if !routes.isEmpty { s["audioEndpoint"] = routes }
+            s["audioProcessing"] = preferStereo ? "Manual · Stereo requested" : "Automatic · iOS"
+            if session.outputNumberOfChannels > 0 {
+                s["audioOutput"] = "\(session.outputNumberOfChannels) ch · \(Int(session.sampleRate)) Hz"
+            }
+            s["audioDelivery"] = "System managed · Receiver unverified"
+            if a.name.localizedCaseInsensitiveContains("atmos") || acodec.lowercased() == "ec+3" {
+                s["audioAtmos"] = true
+                s["audioMetadata"] = "Output unverified"
+            }
             if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
         }
         let bufSec = max(0, player.playableTime - player.currentPlaybackTime)

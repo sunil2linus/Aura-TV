@@ -207,6 +207,17 @@
                player said the video was paused or seeking, which the check below leaves alone (#30). Never after
                a pause of yours. */
             var now = Date.now();
+            // libmpv must reopen at a file boundary to change object decoders.
+            if (TV.WINDOWS && !buffering && retrying !== cur && !userPaused && !shelved &&
+                    !cur.failed && global.APLAndroid.audioRouteChanged && global.APLAndroid.audioRouteChanged()) {
+                var opts = cur.opts;
+                opts._paused = userPaused || state() === "PAUSED";
+                opts.start = opts.live ? 0 : lastTime / 1000;
+                opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !subtitlesDisabled };
+                pause();
+                open(cur.url, opts, false);
+                return;
+            }
             // An Android media interruption isn't a stalled stream.
             if (TV.ANDROID && state() === "PAUSED") { bufAt = 0; tickAt = now; return; }
             bufAt = buffering ? bufAt || now : 0;
@@ -438,9 +449,12 @@
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
                 if (TV.WINDOWS) {
                     try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "spatial"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
                     try { if (TV.audioStage) av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
+                } else if (TV.ANDROID) {
+                    try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref(TV.IOS ? "iosAudioMode" : "androidAudioMode") || "auto"); } catch (e) {}
                 }
                 if (opts && opts.title) { try { av.setStreamingProperty("AURA_TITLE", String(opts.title)); } catch (e) {} }
             }
@@ -459,6 +473,9 @@
                     if (TV.DEV && Math.floor(ms / 5000) !== Math.floor(lastTime / 5000)) TV.log("playing " + (ms / 1000).toFixed(1) + " s, " + av.getState());
                     if (!started) {
                         started = true; goodSince = Date.now();
+                        // mpv only signals cache transitions. A fast open may
+                        // reach its first frame without a buffering event.
+                        if (TV.WINDOWS && buffering) { buffering = false; emit("onBuffering", false); }
                         clearTimeout(watchdog);
                         vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (TV.WINDOWS ? "libmpv" : (wantSdr ? "exo_sdr" : "exo")));
                         // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
@@ -720,7 +737,9 @@
     function selectTrack(type, index) {
         try { return useAv ? (av.setSelectTrack(type, index), true) : htmlSelect(type, index); } catch (e) { TV.log("track: " + e.message); return false; }
     }
+    var subtitlesDisabled = true;
     function subtitlesOff(off) {
+        subtitlesDisabled = !!off;
         if (!useAv) { if (off) { textOff(); lgShow(false); emit("onSubtitle", { text: "", dur: 0 }); } return; }
         try { av.setSilentSubtitle(!!off); } catch (e) {}
     }
@@ -1050,14 +1069,16 @@
     var stageFields = [
         { key: "winAudioStagePreset", label: "Preset", def: "cinema",
           options: [["direct", "Direct (Dry)"], ["studio", "Studio"], ["cinema", "Cinema"], ["wide", "Wide Theater"], ["custom", "Custom"]],
-          help: "Virtual cinema room for headphone Atmos objects. Direct is dry HRTF; Cinema and Wide Theater push effects further outside your head." },
+          help: "Direct uses dry headphone rendering. Cinema and Wide Theater add early reflections and room ambience." },
         { key: "winAudioStageWidth", label: "Soundstage Width", def: "50", options: pctOptions,
-          help: "Controls virtual stage distance and shoebox early reflections. Higher values pull surround and overhead effects wider outside your head." },
+          help: "Changes simulated room size, distance and early reflections. Try higher width with lower ambience for clearer separation." },
         { key: "winAudioStageAmbience", label: "Room Ambience", def: "40", options: pctOptions,
-          help: "Subtle pre-delayed theater tail for out-of-head externalization. Lower it if dialogue sounds too live; LFE sub-bass always stays dry." },
+          help: "Controls room reverb. Lower it if dialogue sounds too distant." },
         { key: "winAudioStageGeometry", label: "Ceiling & Fronts", def: "cube",
           options: [["cube", "Wide Fronts"], ["sphere", "High Ceiling"]],
-          help: "Wide Fronts places front channels wide at ±45°. High Ceiling raises top corners to 45° elevation for stronger overhead cues." }
+          help: "Changes how the headphone renderer maps virtual positions onto a cube or sphere." },
+        { key: "winBass", label: "Headphone bass", def: "0",
+          options: [["0", "Reference"], ["1", "+1 dB"], ["2", "+2 dB"], ["3", "+3 dB"], ["4", "+4 dB"], ["5", "+5 dB"], ["6", "+6 dB"]] }
     ];
     function stageRead(field) {
         var v = TV.pref(field.key);
@@ -1088,16 +1109,19 @@
         spec: stageSpec, summary: stageSummary,
         canTune: function () {
             if (!TV.WINDOWS || !global.APLAndroid) return false;
-            if ((TV.pref("winAudioMode") || "spatial") !== "objects") return false;
+            var mode = TV.pref("winAudioMode") || "auto";
+            if (mode !== "auto" && mode !== "objects") return false;
             try {
                 var st = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {};
-                return !!(st.objectActive || st.objectPack === "ready");
+                return !!st.objectActive && st.audioObjects !== 0;
             } catch (e) { return false; }
         },
         apply: function (values) {
             if (!TV.WINDOWS || !global.APLAndroid) return false;
             var spec = stageSpec(values);
             try {
+                if (values && values.length > 4 && global.APLAndroid.property)
+                    global.APLAndroid.property("AURA_HEADPHONE_BASS", String(values[4]));
                 if (typeof global.APLAndroid.adjustAudioStage === "function") return !!global.APLAndroid.adjustAudioStage(spec);
                 if (typeof global.APLAndroid.property === "function") { global.APLAndroid.property("AURA_AUDIO_STAGE", spec); return true; }
             } catch (e) {}

@@ -1407,7 +1407,7 @@
     /* ---------- searching in your addons ----------
        Any title, not only the ones of the catalogs APL TV loaded: the addons' catalogs that search (Cinemeta's
        Popular does). Movies and series, 20 of each at most, the ones APL TV has already left out. */
-    function search(q, known, cinemetaOnly) {
+    function search(q, known, cinemetaOnly, type) {
         q = String(q || "").trim();
         var src = account();
         if (q.length < 2 || !src) return Promise.resolve({ movies: [], series: [] });
@@ -1420,6 +1420,8 @@
         if (!pick.length) {
             pick = [{ a: { url: CINEMETA }, c: { type: "movie", id: "top" } }, { a: { url: CINEMETA }, c: { type: "series", id: "top" } }];
         }
+        // The search screen can render one catalog while the other is still loading.
+        if (type) pick = pick.filter(function (j) { return j.c.type === type; });
         return Promise.all(pick.map(function (j) {
             return getJSON(j.a.url + "/catalog/" + j.c.type + "/" + pathId(j.c.id) + "/search=" + encodeURIComponent(q) + ".json", 12000).then(function (r) {
                 return (r && Array.isArray(r.metas) ? r.metas : []).slice(0, 20).filter(function (m) {

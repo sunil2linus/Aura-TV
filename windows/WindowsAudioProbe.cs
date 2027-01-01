@@ -9,7 +9,7 @@ namespace AuraTV;
 /// without external NuGet dependencies, and provisions the managed OpenAL Soft
 /// HRTF configuration for built-in 3D headphone virtualization.
 /// </summary>
-internal static class WindowsAudioProbe
+internal static partial class WindowsAudioProbe
 {
     private const int ERender = 0;
     private const int EMultimedia = 1;
@@ -36,7 +36,7 @@ internal static class WindowsAudioProbe
         bool SpatialActive,
         uint MaxDynamicObjects,
         uint StaticChannelMask,
-        bool HasHeightChannels, string SpatialFormat = "Unknown");
+        bool HasHeightChannels, string SpatialFormat = "Unknown", uint FormFactor = 10, string Bitstreams = "");
 
     // Windows.Media.Audio.SpatialAudioDeviceConfiguration (Windows 10 1809+).
     // Both WinRT interfaces start with IInspectable after IUnknown. Use HSTRING
@@ -95,9 +95,11 @@ internal static class WindowsAudioProbe
         bool initialized = false;
         try
         {
-            initialized = RoInitialize(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA ? 0u : 1u) >= 0;
+            int hr = RoInitialize(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA ? 0u : 1u);
+            initialized = hr >= 0;
             Guid iid = typeof(ISpatialAudioDeviceConfigurationStatics).GUID;
-            if (!initialized || WindowsCreateString(type, type.Length, out name) < 0 ||
+            // RPC_E_CHANGED_MODE means the thread already has an apartment.
+            if ((!initialized && hr != unchecked((int)0x80010106)) || WindowsCreateString(type, type.Length, out name) < 0 ||
                 WindowsCreateString(id, id.Length, out device) < 0 ||
                 RoGetActivationFactory(name, ref iid, out factory) < 0 || factory == null ||
                 factory.GetForDeviceId(device, out config) < 0 || config == null ||
@@ -129,6 +131,7 @@ internal static class WindowsAudioProbe
     {
         [FieldOffset(0)] public ushort Vt;
         [FieldOffset(8)] public IntPtr Ptr;
+        [FieldOffset(8)] public uint Number;
     }
 
     [DllImport("ole32.dll")]
@@ -220,7 +223,7 @@ internal static class WindowsAudioProbe
     /// Probes the active Windows render endpoint (or the specific WASAPI device selected in mpv)
     /// and checks whether Windows Spatial Sound (Dolby Atmos for Headphones / DTS:X / Sonic) is active.
     /// </summary>
-    public static AudioEndpointInfo Probe(string? mpvDeviceSpec = null)
+    public static AudioEndpointInfo Probe(string? mpvDeviceSpec = null, bool queryFormats = false)
     {
         IMMDeviceEnumerator? enumerator = null;
         IMMDevice? device = null;
@@ -261,13 +264,15 @@ internal static class WindowsAudioProbe
                     try { Marshal.ReleaseComObject(spatialObj); } catch { }
             }
 
+            uint form = EndpointForm(device);
             return new AudioEndpointInfo(
                 devId ?? "",
                 friendly,
                 format is not ("Unknown" or "Off"),
                 maxDynamic,
                 staticMask,
-                (staticMask & TopChannelsMask) != 0, format);
+                (staticMask & TopChannelsMask) != 0, format, form,
+                queryFormats && form is 8 or 9 ? SupportedFormats(device, form == 9) : "");
         }
         catch
         {

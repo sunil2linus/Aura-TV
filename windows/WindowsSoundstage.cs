@@ -68,7 +68,7 @@ internal static class WindowsSoundstage
             ? ClampStep(ap) : 40;
         bool sphere = parts.Length >= 4 && parts[3].Trim() is "sphere" or "high" or "elevated" or "1" or "true";
 
-        string resolvedPreset = MatchPreset(preset, width, ambience, sphere);
+        string resolvedPreset = MatchPreset(width, ambience, sphere);
         return FromValues(resolvedPreset, width, ambience, sphere);
     }
 
@@ -80,13 +80,13 @@ internal static class WindowsSoundstage
         _ => FromValues("cinema", 50, 40, false)
     };
 
-    private static string MatchPreset(string requested, int width, int ambience, bool sphere)
+    private static string MatchPreset(int width, int ambience, bool sphere)
     {
         if (width == 0 && ambience == 0 && !sphere) return "direct";
         if (width == 30 && ambience == 20 && !sphere) return "studio";
         if (width == 50 && ambience == 40 && !sphere) return "cinema";
         if (width == 80 && ambience == 60 && sphere) return "wide";
-        return requested is "direct" or "studio" or "cinema" or "wide" ? "custom" : "custom";
+        return "custom";
     }
 
     private static int ClampStep(int value)
