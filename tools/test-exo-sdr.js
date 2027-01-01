@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/../app/js/player.js", "utf8");
 const noop = () => {};
-function trial(preference, live, available, extraPrefs, windows = false) {
+function trial(preference, live, available, extraPrefs, windows = false, brightness = false) {
     let current;
     const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
@@ -20,6 +20,7 @@ function trial(preference, live, available, extraPrefs, windows = false) {
     const TV = {ANDROID:true, WINDOWS:windows, pref:k => prefs[k] === undefined ? null : prefs[k], onPref:noop, load:(k,d)=>d,
         save:noop, log:noop, toast:noop, t:s=>s};
     const window = {TV, webapis:{avplay:av}, APLAndroid: available == null ? {} : {supportsExoSdr:()=>available}};
+    if (brightness) window.APLAndroid.supportsSdrBrightness = () => true;
     if (windows) window.APLAndroid.stats = () => JSON.stringify({
         winPicture:current.AURA_WIN_PICTURE, winBaseLayer:current.AURA_WIN_BASE_LAYER === "1"
     });
@@ -68,6 +69,12 @@ assert.equal(trial("exo_sdr",false,true,{sdrScene:"fixed",sdrWhite:"85",sdrShado
 assert.equal(trial("exo_sdr",false,true,{sdrGamma:"21",sdrMid:"1",sdrTiming:"on"}).opens[0].AURA_SDR_TONE, "auto,75,0,21,1,1");
 assert.equal(trial("exo_sdr",false,true,{sdrGamma:"oops",sdrMid:"77"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 // SDR Cinema Enhancement presets (off / cinema / vivid / custom) append 4 GPU shader parameters.
+const projector = {sdrEnhance:"projector", sdrQuality:"perf", sdrDeband:"100", sdrBrightness:"100"};
+assert.equal(trial("exo_sdr",false,true,projector,false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,90,0,20,0,perf,60");
+assert.equal(trial("exo_sdr",false,true,projector).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
+assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"off",sdrBrightness:"90"},false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
+assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"custom",sdrDetail:"0",sdrContrast:"0",sdrVibrance:"0",sdrDeband:"0",sdrBrightness:"40"},false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,0,0,0,0,auto,40");
+assert.equal(trial("media3",false,true,projector,false,true).opens[0].AURA_SDR_TONE, undefined);
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"off"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,50,40,60");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,80,90,80,80");

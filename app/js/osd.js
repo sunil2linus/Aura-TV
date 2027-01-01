@@ -1349,6 +1349,7 @@
             .replace("R10G10B10A2_UNORM", "10-bit RGB").replace("RGB_FULL_G22_NONE_P", "Full G2.2 · Rec.") : s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
         if (s.sdrQuality) row("SDR Processing", s.sdrQuality);
+        if (s.sdrBrightness) row("SDR Brightness", s.sdrBrightness);
         if (s.sdrPaused) row("Paused for smooth playback", s.sdrPaused);
         if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
         row("Decoder", s.vdec || "");
@@ -1430,6 +1431,7 @@
         if (tMode === "sdr" && TV.tone.presets && TV.tone.presets[before[0]]) {
             var p0 = TV.tone.presets[before[0]];
             before = [before[0], p0[0], p0[1], p0[2], p0[3], before[5] || "auto"];
+            if (fields[6]) before.push(TV.tone.presetBrightness(before[0]));
         }
         pop = { kind:"tone", mode:tMode, session:session, index:0, before:before, values:before.slice(), compare:false };
         pop.canSplit = tMode === "sdr" && TV.tone.canSplit && TV.tone.canSplit();
@@ -1585,7 +1587,8 @@
                 if (i === 0 && TV.tone.presets && TV.tone.presets[pop.values[0]]) {
                     var pr = TV.tone.presets[pop.values[0]];
                     pop.values[1] = pr[0]; pop.values[2] = pr[1]; pop.values[3] = pr[2]; pop.values[4] = pr[3];
-                } else if (i >= 1 && i <= 4) {
+                    if (fields[6]) pop.values[6] = TV.tone.presetBrightness(pop.values[0]);
+                } else if ((i >= 1 && i <= 4) || i === 6) {
                     pop.values[0] = "custom";
                 }
             }
@@ -1597,6 +1600,7 @@
                 var defP = TV.tone.defaultSdrPreset ? TV.tone.defaultSdrPreset() : "cinema";
                 var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["50","50","40","60"];
                 pop.values = [defP, dp[0], dp[1], dp[2], dp[3], "auto"];
+                if (fields[6]) pop.values.push(TV.tone.presetBrightness(defP));
             } else {
                 pop.values = fields.map(function (field) { return field.def; });
             }

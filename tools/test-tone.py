@@ -71,3 +71,18 @@ for level in range(11):
                     assert mapped == peak
                 previous = mapped
 print("132 Android SDR ramps passed with black, white, monotonicity and brightness preserved")
+
+# Projector lift scales the three linear channels together based on the
+# brightest component. Test every slider step across the full 10-bit range.
+assert "0.8 * brightness * (1.0 - max(lin.r, max(lin.g, lin.b)))" in shader
+assert "float brightness = original ? 0.0 : uSdrBrightness" in shader
+for level in range(11):
+    last = -1
+    for code in range(1024):
+        peak = (code / 1023) ** 2.2
+        output = peak * (1 + .8 * (level / 10) * (1 - peak))
+        assert last < output <= 1 and output >= peak
+        if level == 0 or code in (0, 1023):
+            assert output == peak
+        last = output
+print("11 projector brightness curves passed")

@@ -57,6 +57,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
         #endif
         uniform vec2 uTexel;
         uniform vec4 uSdrParams;
+        uniform float uSdrBrightness;
+        uniform int uCrossDetail;
         varying highp vec2 uv;
 
         vec3 safePow(vec3 x, float e) {
@@ -88,7 +90,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
 
         vec3 enhanceSdr(vec3 center) {
             // Source and enhanced halves share the exact same gamut, transfer and dither.
-            vec4 params = (uSplit == 1 && uv.x >= 0.5) ? vec4(0.0) : uSdrParams;
+            bool original = uSplit == 1 && uv.x >= 0.5;
+            vec4 params = original ? vec4(0.0) : uSdrParams;
+            float brightness = original ? 0.0 : uSdrBrightness;
             float detail = params.x;
             float contrast = params.y;
             float vibrance = params.z;
@@ -117,7 +121,10 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     vec3 diff = abs(avg - c);
                     float cDiff = max(lDiff, max(diff.r, max(diff.g, diff.b)));
                     float thresh = mix(0.010, 0.032, deband);
-                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, cDiff);
+                    // Neighbors across a genuine edge can average to the center.
+                    // Keep their span from being mistaken for a flat gradient.
+                    float span = abs(luma709(s0 - s1));
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, max(cDiff, span * 0.5));
                     debandMask = w * deband * 0.85;
                     debandDelta = (avg - c) * debandMask;
                 } else if (uTier == 2) {
@@ -174,7 +181,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             }
 
             // 2. 3-tier luminance-only edge-aware CAS (smooth non-exploding curve, noise coring, skin protection & adaptive anti-ringing):
-            //    - Tier 1 (Performance): 2-tap hardware-bilinear diagonal luma CAS
+            //    - Tier 1 (Performance): diagonal pair or projector cross when de-banding is off
             //    - Tier 2 (High): 5-tap cross luma CAS + compression-noise coring + skin protection + adaptive anti-ringing
             //    - Tier 3 (Cinema Pro): 9-tap 3x3 isotropic luma CAS + edge-coherence noise suppression + adaptive anti-ringing
             float sharpDelta = 0.0;
@@ -200,7 +207,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
             if (detail > 0.001) {
                 float strength = detail * (0.70 + 0.30 * detail);
                 float lc = luma709(c);
-                if (uTier == 1) {
+                // When de-banding is off, use the spare pair of samples for
+                // four full-pixel neighbors instead of the single diagonal.
+                if (uTier == 1 && uCrossDetail == 0) {
                     vec2 halfStep = uTexel * 0.5;
                     float la = luma709(texture2D(uPicture, clamp(uv + halfStep, vec2(0.0), vec2(1.0))).rgb);
                     float lb = luma709(texture2D(uPicture, clamp(uv - halfStep, vec2(0.0), vec2(1.0))).rgb);
@@ -215,7 +224,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     float margin1 = 0.022 * strength * (1.0 - smoothstep(0.16, 0.42, span1));
                     float clamped1 = clamp(lc + rawD, max(0.0, mn1 - margin1), min(1.0, mx1 + margin1));
                     sharpDelta = clamped1 - lc;
-                } else if (uTier == 2) {
+                } else if (uTier <= 2) {
                     float ln = luma709(texture2D(uPicture, clamp(uv + vec2(0.0, -uTexel.y), vec2(0.0), vec2(1.0))).rgb);
                     float ls = luma709(texture2D(uPicture, clamp(uv + vec2(0.0,  uTexel.y), vec2(0.0), vec2(1.0))).rgb);
                     float le = luma709(texture2D(uPicture, clamp(uv + vec2( uTexel.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
@@ -226,7 +235,10 @@ final class RgbToneMap extends BaseGlShaderProgram {
                     float hp = lc - lavg;
                     float ahp = abs(hp);
                     float localSpan = mx - mn;
-                    float core = smoothstep(0.007, 0.026, ahp);
+                    // The projector cross averages both axes. A fine vertical
+                    // or horizontal texture can have half the diagonal residual.
+                    float core = uTier == 1 ? smoothstep(0.006, 0.020, ahp)
+                                            : smoothstep(0.007, 0.026, ahp);
                     float mxS = max(c.r, max(c.g, c.b));
                     float mnS = min(c.r, min(c.g, c.b));
                     float satS = mxS > 1e-4 ? (mxS - mnS) / mxS : 0.0;
@@ -313,6 +325,14 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 y *= gain;
             }
 
+            // Optional projector lift in linear RGB. A common gain preserves hue.
+            // Peak x maps to x + k*x*(1-x), with 0 <= k <= .8, so black and
+            // white are fixed and the slope stays positive even at full strength.
+            if (brightness > 0.0) {
+                float gain = 1.0 + 0.8 * brightness * (1.0 - max(lin.r, max(lin.g, lin.b)));
+                lin *= gain;
+                y *= gain;
+            }
             // 4. Perceptual shadow-safe skin-tone-protected vibrance.
             if (vibrance > 0.001) {
                 float mxC = max(lin.r, max(lin.g, lin.b));
@@ -639,6 +659,10 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.setSamplerTexIdUniform("uScene", scene, 1);
             program.setFloatUniform("uAdaptive", wantMeter ? 1f : 0f);
             program.setFloatUniform("uDitherSteps", ditherSteps);
+            program.setFloatUniform("uSdrBrightness", isSdr ? tone.sdrBrightness * 0.01f : 0f);
+            // A performance suspension must never trigger a more expensive filter.
+            program.setIntUniform("uCrossDetail", isSdr && tone.sdrBrightness > 0
+                    && tone.sdrDeband == 0 && paused == 0 ? 1 : 0);
             // HDR and dynamic mode uniforms are optimized out of the BT.709-only shader.
             if (program != performance) {
                 program.setIntUniform("uSplit", split ? 1 : 0);

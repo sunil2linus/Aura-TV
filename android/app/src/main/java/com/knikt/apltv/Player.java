@@ -557,7 +557,7 @@ final class Player {
         g.controls = next;
         if (prev == null || prev.sdrDeband != next.sdrDeband || prev.sdrQuality != next.sdrQuality
                 || prev.sdrVibrance != next.sdrVibrance || prev.sdrDetail != next.sdrDetail
-                || prev.sdrContrast != next.sdrContrast) {
+                || prev.sdrContrast != next.sdrContrast || prev.sdrBrightness != next.sdrBrightness) {
             g.debandGuard.resetForManualChange(android.os.SystemClock.elapsedRealtime());
         }
         return true;
@@ -2208,6 +2208,9 @@ final class Player {
                             String tierText = tier > 0 ? ToneSettings.qualityName(tier) : req;
                             if ("Auto".equals(req) && tier > 0) tierText = "Auto (" + tierText + ")";
                             o.put("sdrQuality", tierText);
+                            ToneSettings controls = sdrOutput.controls;
+                            if (controls != null && controls.sdrBrightness > 0)
+                                o.put("sdrBrightness", controls.sdrBrightness + "%");
                             String dbStatus = sdrOutput.debandGuard.statusText();
                             if (!dbStatus.isEmpty()) o.put("sdrDebandStatus", dbStatus);
                             String paused = sdrOutput.debandGuard.otherPaused();

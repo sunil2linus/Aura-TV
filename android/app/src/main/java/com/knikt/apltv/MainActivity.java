@@ -823,6 +823,7 @@ public class MainActivity extends Activity {
             return player != null && player.adjustTone(session, values);
         }
         @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
+        @JavascriptInterface public boolean supportsSdrBrightness() { return supportsExoSdr(); }
         @JavascriptInterface public boolean supportsPiP() {
             return canUsePip();
         }

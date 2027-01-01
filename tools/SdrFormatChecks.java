@@ -119,6 +119,14 @@ public final class SdrFormatChecks {
         // SDR Cinema Enhancement ToneSettings parsing & clamping + SDR stream eligibility
         ToneSettings offTone = ToneSettings.parse("auto,75,0,22,0,0");
         assertTrue(!offTone.sdrEnhanceActive(), "6-field tone keeps SDR enhancement off");
+        ToneSettings projector = ToneSettings.parse("fixed,85,2,20,1,0,90,0,20,0,perf,60");
+        assertTrue(projector.sdrBrightness == 60 && projector.sdrQuality == ToneSettings.QUALITY_PERF
+            && projector.sdrDetail == 90 && projector.sdrDeband == 0, "Projector controls reach Performance mode");
+        assertTrue(!projector.adaptive && projector.white == 85 && projector.shadows == 2
+            && projector.gamma == 20 && projector.mid == 1, "Projector control retains separate HDR parameters");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,0,0,0,0,auto,60").sdrEnhanceActive(), "Brightness alone activates SDR");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,0,0,0,0,perf,999").sdrBrightness == 100, "SDR brightness capped");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,100,100,100,100,perf").sdrBrightness == 0, "Legacy custom values retain neutral brightness");
         ToneSettings cinemaTone = ToneSettings.parse("auto,75,0,22,0,0,30,30,20,40");
         assertTrue(cinemaTone.sdrEnhanceActive(), "10-field cinema tone activates SDR enhancement");
         assertTrue(cinemaTone.sdrDetail == 30 && cinemaTone.sdrContrast == 30 && cinemaTone.sdrVibrance == 20 && cinemaTone.sdrDeband == 40, "10-field values parsed");

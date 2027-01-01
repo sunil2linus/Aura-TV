@@ -1029,6 +1029,21 @@
           options:[["auto","Auto (Recommended)"],["perf","Performance"],["high","High"],["pro","Cinema Pro"]],
           help:"Auto selects Performance on lightweight TV GPUs, Cinema Pro (9-tap luminance CAS & dual-threshold de-banding) on Shield TV and flagship GPUs, and High on 4K60. Cinema Pro adds local contrast and multi-scale detail on capable GPUs below 4K. Auto can pause effects during sustained frame drops." }
     ];
+    // Older Android bridges reject unknown tuple lengths, including for HDR.
+    var supportsSdrLight = false;
+    try {
+        supportsSdrLight = !!(TV.ANDROID && !TV.WINDOWS && !TV.IOS && global.APLAndroid &&
+            global.APLAndroid.supportsSdrBrightness && global.APLAndroid.supportsSdrBrightness());
+    } catch (e) {}
+    if (supportsSdrLight) {
+        // Detail, contrast, vibrance, de-banding. Leave quality under user control.
+        SDR_PRESETS.projector = ["90", "0", "20", "0"];
+        sdrFields[0].options.splice(3, 0, ["projector", "Projector"]);
+        sdrFields[0].help = "Projector lifts SDR midtones and keeps fine detail without de-banding. Off uses native SDR video on the next play. HDR conversion stays separate.";
+        sdrFields.push({ key:"sdrBrightness", label:"SDR Brightness", def:"0", options:pctOptions,
+            help:"Lifts SDR shadows and midtones while keeping black and peak white fixed. Start at 60% for a projector." });
+    }
+    function presetBrightness(name) { return name === "projector" ? "60" : "0"; }
     function toneValue(field) {
         var v = TV.pref(field.key);
         if (field.key === "sdrEnhance" && !v) v = defaultSdrPreset();
@@ -1042,21 +1057,25 @@
                 ? sdrValues.slice(1, 5)
                 : [toneValue(sdrFields[1]), toneValue(sdrFields[2]), toneValue(sdrFields[3]), toneValue(sdrFields[4])]);
         var qual = (sdrValues && sdrValues.length >= 6) ? sdrValues[5] : toneValue(sdrFields[5]);
-        return { sliders: sliders, qual: qual || "auto" };
+        var brightness = "0";
+        if (supportsSdrLight) brightness = SDR_PRESETS[preset] ? presetBrightness(preset)
+            : (sdrValues && sdrValues[6] || toneValue(sdrFields[6]));
+        return { sliders: sliders, qual: qual || "auto", brightness:brightness };
     }
     function toneValues(values, mode) {
         var hdr = (mode === "sdr" ? toneFields.map(toneValue) : (values || toneFields.map(toneValue)))
             .concat(TV.pref("sdrTiming") === "on" ? "1" : "0");
         var sdr = sdrTuple(mode === "sdr" ? values : null);
-        var hasSdr = mode === "sdr" || sdr.sliders.some(function (x) { return Number(x) > 0; });
+        var hasSdr = mode === "sdr" || Number(sdr.brightness) > 0 || sdr.sliders.some(function (x) { return Number(x) > 0; });
         if (!hasSdr) return hdr.join(",");
         var out = hdr.concat(sdr.sliders);
-        if (mode === "sdr" || sdr.qual !== "auto") out.push(sdr.qual);
+        if (mode === "sdr" || sdr.qual !== "auto" || Number(sdr.brightness) > 0) out.push(sdr.qual);
+        if (Number(sdr.brightness) > 0) out.push(sdr.brightness);
         return out.join(",");
     }
     TV.tone = {
         fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,
-        defaultSdrPreset:defaultSdrPreset,
+        defaultSdrPreset:defaultSdrPreset, presetBrightness:presetBrightness,
         mode:function () {
             try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneMode ? (global.APLAndroid.toneMode() || "") : ""; }
             catch (e) { return ""; }

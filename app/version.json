@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.182",
+ "version": "1.5.0.183",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Compare Aura SDR with default mpv on Windows, try the HDR10 base on Dolby Vision Profile 7, and preserve Android SDR projector brightness.",
+ "notes": "Android adds an optional Projector preset, an independent SDR brightness control and sharper detail in Performance mode.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.182",
+   "package": "1.5.0.183",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
@@ -108,7 +108,7 @@
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "b693db0859b47ec6e778cf64f9e1af2ee6b8401ab0a6cf4dbf0eb17b855d4f6a",
+  "js/player.js": "af895703f327fc49990fd11319c52b4c7d407fc3216cea73e7a6906d1578eb92",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -133,7 +133,7 @@
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "6802ac2b93ff061ee7d36f06b2881c890f0430fe29a5ef61fa59587caceb9b4b",
+  "js/osd.js": "58096039ca8f479bb5d365e9baf5bf917fff0a4c1d7a93a5f5eb14cc1f42709a",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",
