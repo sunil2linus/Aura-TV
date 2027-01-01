@@ -2218,18 +2218,19 @@
     }
     var inflightVersions = {};
     /* onPart(r): the versions so far, as each addon answers (the title's page fills its Versions as they come) */
-    function versions(url, onPart) {
+    function versions(url, onPart, retryEmpty) {
         var u = parseUrl(url);
         if (!u) return Promise.reject(new Error("bad Stremio address"));
         if (!u.src) return Promise.reject(new Error(T("This playlist is no longer there.")));
         // known by its TMDB id only: Stremio's addons want its IMDb id
         if (/^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5), null, true).then(function (imdb) {
             if (!imdb) return { playable: [], others: [], any: false, showKey: "", noServer: !serverOf(u.src) };
-            return versions("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart);
+            return versions("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart, retryEmpty);
         });
         var keyUrl = "stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(u.id);
         var c = cache[keyUrl];
-        if (c && Date.now() - c.at < (c.ttl || 600000)) return Promise.resolve(c.r);
+        if (c && !(retryEmpty && !c.r.playable.length) && Date.now() - c.at < (c.ttl || 600000)) return Promise.resolve(c.r);
+        if (c) delete cache[keyUrl]; // Playback must join a retry instead of reading the previous miss.
         if (inflightVersions[keyUrl]) {
             var inf = inflightVersions[keyUrl];
             if (onPart) {
@@ -2275,7 +2276,7 @@
                 });
                 if (found) { keepSoon(); told(); }
             }
-            cache[keyUrl] = { at: Date.now(), ttl: r.incomplete ? 60000 : 600000, r: r };
+            cache[keyUrl] = { at: Date.now(), ttl: !r.playable.length ? 15000 : r.incomplete ? 60000 : 600000, r: r };
             return r;
         }, function (err) {
             delete inflightVersions[keyUrl];

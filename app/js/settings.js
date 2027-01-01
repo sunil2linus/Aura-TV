@@ -529,6 +529,13 @@
                 desc: "Aura SDR uses your picture settings. mpv default maps video automatically for the display. Compare both in Stream Info during a movie. Applies on next play.",
                 run: function () { choose("Video output", "winPicture", winPictures, null, winPicture); }
             });
+            var dvMapping = TV.pref("winDvMapping") === "custom" ? "custom" : "display";
+            var dvChoices = [["display", "Automatic (mpv)"], ["custom", "Aura SDR gamut and curve"]];
+            playbackRows.push({
+                label: "Dolby Vision in Aura SDR", value: dvChoices[dvMapping === "custom" ? 1 : 0][1], acc: "chevron",
+                desc: "Automatic uses mpv display mapping with Aura picture adjustments. At 75% paper white, mpv selects the peak brightness. Choose the Aura curve to use your custom gamut. Applies on next play.",
+                run: function () { choose("Dolby Vision in Aura SDR", "winDvMapping", dvChoices, null, dvMapping); }
+            });
             var syncWinTone = function () {
                 try {
                     if (TV.tone && TV.tone.fields) {

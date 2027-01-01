@@ -461,6 +461,7 @@
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
                 if (TV.WINDOWS) {
+                    if (!opts.live) av.setStreamingProperty("AURA_WIN_DV_MAPPING", TV.pref("winDvMapping") === "custom" ? "custom" : "display");
                     if (!opts.live) av.setStreamingProperty("AURA_WIN_PICTURE", (opts._winPicture || TV.pref("winPicture")) === "mpv" ? "mpv" : "aura");
                     try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref("winAudioMode") || "auto"); } catch (e) {}

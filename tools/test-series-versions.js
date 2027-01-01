@@ -232,6 +232,7 @@ function createHarness(cfg) {
     };
     vm.runInNewContext(detailSrc, ctx);
     return {
+        TV,
         detail: windowObj.TV.detail,
         get nav() { return lastBtnNav; },
         menus,
@@ -443,7 +444,48 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         assert.equal(items[5].check, false, "IPTV 4K row must not be checked when 4K DV stream wins");
     }
 
-    console.log("all 9 unified quality-sorted versions & top-row focus checks passed");
+    // A saved link may start before the title has a streams array.
+    {
+        const h = createHarness({ hasNative: true, sources: [], streams: [native4k] });
+        const url = "stremio:aura-debrid:movie:tt1392190";
+        const movie = { id: "saved", name: "Mad Max: Fury Road", kind: "movie", url, _sUrl: url };
+        const vod = { item: movie, url: "https://example.test/resume" };
+        h.detail.openVersionsForVod(vod);
+        await flush();
+        assert.deepEqual(h.versionCalls, [url]);
+        assert.deepEqual(srcBadges(h.menus[0]), ["OD"]);
+        h.detail.openVersionsForVod(vod);
+        assert.equal(h.versionCalls.length, 1);
+        assert.equal(h.menus.length, 2);
+        movie._streams = [];
+        h.TV.stremio.versions = async (_, __, retry) => {
+            assert.equal(retry, true);
+            return { playable: [], others: [] };
+        };
+        h.detail.openVersionsForVod(vod);
+        await flush();
+        assert.equal(h.menus.length, 2, "No empty popup after a genuine miss");
+        assert.match(h.toasts.at(-1), /No results/);
+        h.TV.stremio.versions = async () => { throw new Error("Temporary provider error"); };
+        h.detail.openVersionsForVod(vod);
+        await flush();
+        assert.equal(h.toasts.at(-1), "Temporary provider error");
+        h.TV.stremio.versions = async () => ({ playable: [native4k] });
+        h.TV.osd.activeVod = () => null;
+        h.detail.openVersionsForVod(vod);
+        await flush();
+        assert.equal(h.menus.length, 2, "Late results after Back must not open the menu");
+    }
+    {
+        const h = createHarness({ hasNative: true, sources: [], streams: [native4k] });
+        const ep = { season: 2, episode: 3, fromStremio: true };
+        const series = { id: "series", kind: "series", _imdb: "tt12940504", _epSUrl: "old", _epStreams: [aio4k] };
+        h.detail.openVersionsForVod({ item: series, ep });
+        await flush();
+        assert.deepEqual(h.versionCalls, ["stremio:aura-debrid:series:tt12940504%3A2%3A3"]);
+        assert.deepEqual(srcBadges(h.menus[0]), ["OD"], "Load the playing episode, not the previous one");
+    }
+    console.log("Unified version sorting, movie resume, episode lookup, retry and stale result checks passed");
 })().catch(e => {
     console.error(e);
     process.exit(1);

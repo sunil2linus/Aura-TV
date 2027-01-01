@@ -37,7 +37,7 @@ function makeStremioSandbox() {
     return { ctx, store, setUhd: (v) => { canUhd = v; } };
 }
 
-function run() {
+async function run() {
     // 1. E1 parseBadges: extracts verified res, HDR, detailed audio + channels, language, size, cached; leaves unknown unlabeled
     {
         const s = makeStremioSandbox();
@@ -175,7 +175,33 @@ function run() {
         console.log("OK   E4 service.js preserves iOS phonePage invariants and replaces prompt/confirm with inline modal");
     }
 
+    {
+        const { ctx } = makeStremioSandbox();
+        const S = ctx.TV.stremio;
+        let calls = 0;
+        ctx.TV.WINDOWS = true;
+        ctx.APLAndroid = {
+            debridStatus: () => JSON.stringify({ scrapers: true, tb: true }),
+            scrapeWithStatusAsync(id) {
+                calls++;
+                const streams = calls === 1 ? [] : [{
+                    name: "Aura Scrapers", title: "Mad Max Fury Road 2015 2160p DV",
+                    url: "debrid://tb/test-only"
+                }];
+                ctx.__auraCb(id, JSON.stringify({ streams, incomplete: calls > 1 }));
+            }
+        };
+        S.rememberTitle("tt1392190", "Mad Max: Fury Road", 2015, "", "en");
+        const url = S.urlFor("movie", "tt1392190");
+        assert.equal((await S.versions(url)).playable.length, 0);
+        assert.equal((await S.versions(url)).playable.length, 0);
+        assert.equal(calls, 1, "Passive redraws reuse a recent miss");
+        const results = await Promise.all([S.versions(url, null, true), S.versions(url, null, true)]);
+        assert(results.every(r => r.playable.length === 1), "Keep partial native successes");
+        assert.equal((await S.versions(url, null, true)).playable.length, 1);
+        assert.equal(calls, 2, "Manual retry coalesces and reuses successful lookups");
+    }
     console.log("ALL M5 UNIT TESTS PASS");
 }
 
-run();
+run().catch(e => { console.error(e); process.exitCode = 1; });

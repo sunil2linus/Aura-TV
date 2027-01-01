@@ -169,11 +169,11 @@ internal sealed partial class MpvPlayer
                 _log?.Invoke("MPV", $"SDR guard voDrop={drops} stage={_guard.Sdr} processing={SdrStatus}");
                 return;
             }
-            bool allow709 = _guardMode == "auto" && UsesSignaledColorspaceHint(_sdrGamut);
+            bool allow709 = !_dvDisplayMapping && _guardMode == "auto" && UsesSignaledColorspaceHint(_sdrGamut);
             bool canUseLut = _guard.Current == WindowsDropGuard.Stage.Original &&
                 _sdrGamut != "bt709" && _hdrKind == "HDR10" && SupportsHdrLut();
             if (!_guard.Advance(canUseLut, allow709,
-                canSimplify: !_lutActive, canSkipTrim: _hasTrim)) return;
+                canSimplify: !_dvDisplayMapping && !_lutActive, canSkipTrim: _hasTrim)) return;
             LogRenderStats(now, drops);
             ApplyVideoPipelineInternal();
             ApplyToneString(_pendingTone);

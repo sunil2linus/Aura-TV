@@ -20,7 +20,9 @@ internal sealed class TorrentScraper : IDisposable
     private const int DeadlineMs = 2600;
     private const int FastExitMinMs = 600;
     private const long CacheTtlMs = 10L * 60L * 1000L;
-    private const long EmptyCacheTtlMs = 2L * 60L * 1000L;
+    // Keep Home probes cheap. Give a user-initiated lookup one full HTTP timeout
+    // when no index has supplied candidates by the normal deadline.
+    private const int ForegroundDeadlineMs = 4500;
     private const int CacheMax = 64;
     private const int MaxHitsBg = 15;
     private const long Gb = 1024L * 1024L * 1024L;
@@ -112,7 +114,7 @@ internal sealed class TorrentScraper : IDisposable
         {
             lock (_lock)
             {
-                bool effIncomplete = _hard || (_incomplete && _succeeded == 0);
+                bool effIncomplete = _hard || (_incomplete && (_succeeded == 0 || streams.Count == 0));
                 bool onlyHolds = effIncomplete && !_hard && !_hostErr && _retryAt > 0;
                 return new ScrapeResult(streams, effIncomplete, onlyHolds ? _retryAt : 0L, onlyHolds ? _holdHost : "");
             }
@@ -356,6 +358,8 @@ internal sealed class TorrentScraper : IDisposable
                 {
                     long elapsed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startedAt;
                     long remaining = DeadlineMs - elapsed;
+                    if (!background && remaining <= 0 && deduped.Count == 0)
+                        remaining = ForegroundDeadlineMs - elapsed;
                     if (remaining <= 0) break;
 
                     bool enough = !background && hasRd && !hasTb && EnoughForEarlyExit(deduped);
@@ -420,11 +424,7 @@ internal sealed class TorrentScraper : IDisposable
             }
 
             if (deduped.Count == 0 && !earlyHit)
-            {
-                var res = progress.ToResult(new List<Dictionary<string, object>>());
-                if (!background && !res.Incomplete) PutCache(cacheKey, res, EmptyCacheTtlMs);
-                return res;
-            }
+                return progress.ToResult(new List<Dictionary<string, object>>());
 
             bool preferKnownTb = background && earlyHit && hasTb && tbCachedSoFar.Count > 0;
             var sorted = deduped.Values.ToList();
@@ -514,8 +514,10 @@ internal sealed class TorrentScraper : IDisposable
             }
             var finalRes = progress.ToResult(streams);
             _log?.Invoke("SCRAPE", $"done imdb={cleanImdb} bg={background} hits={deduped.Count} out={streams.Count} incomplete={finalRes.Incomplete} ms={durMs}");
-            if (!background && (streams.Count > 0 || !finalRes.Incomplete))
-                PutCache(cacheKey, finalRes, finalRes.Incomplete ? 60_000L : (streams.Count > 0 ? CacheTtlMs : EmptyCacheTtlMs));
+            // JS coalesces lookups and briefly caches a genuine miss. A second negative
+            // cache here would defeat a manual Versions retry after provider recovery.
+            if (!background && streams.Count > 0)
+                PutCache(cacheKey, finalRes, finalRes.Incomplete ? 60_000L : CacheTtlMs);
             return finalRes;
         }
         catch
@@ -611,7 +613,7 @@ internal sealed class TorrentScraper : IDisposable
                 outHits.Add(new Hit(hash, name, size, seeders, string.IsNullOrEmpty(tracker) ? "Knaben" : tracker));
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (!ct.IsCancellationRequested) progress.Fail(0); }
         catch { progress.Fail(0); }
     }
 
@@ -647,7 +649,7 @@ internal sealed class TorrentScraper : IDisposable
                 outHits.Add(new Hit(hash, name, OptLong(obj, "size"), OptInt(obj, "seeders"), "TPB"));
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (!ct.IsCancellationRequested) progress.Fail(0); }
         catch { progress.Fail(0); }
     }
 
@@ -682,7 +684,7 @@ internal sealed class TorrentScraper : IDisposable
                 hits.Add(new Hit(hash, name, OptLong(obj, "size_bytes"), OptInt(obj, "seeds"), "EZTV"));
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (!ct.IsCancellationRequested) progress.Fail(0); }
         catch { progress.Fail(0); }
         return hits;
     }
@@ -733,7 +735,7 @@ internal sealed class TorrentScraper : IDisposable
                 hits.Add(new Hit(hash, torrent, size, seeders, string.IsNullOrEmpty(tracker) ? name : $"{name}/{tracker}"));
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (!ct.IsCancellationRequested) progress.Fail(0); }
         catch { progress.Fail(0); }
         return hits;
     }

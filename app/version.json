@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.183",
+ "version": "1.5.0.184",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Android adds an optional Projector preset, an independent SDR brightness control and sharper detail in Performance mode.",
+ "notes": "Windows restores Versions during resumed playback, retries empty searches and uses automatic Dolby Vision display mapping in Aura SDR.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.183",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -23,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.182",
+   "package": "1.5.0.184",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -102,13 +101,13 @@
   "js/smart.js": "82ac4af5a23bc1dea2bc6c31f0dad5d20910cd406453fc26ebbcb206f9545b6f",
   "js/stalker.js": "476d6c724e936b116eb7cf5c84e10031d55fdcdc09e0a87335f7518c9b99f49c",
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
-  "js/stremio.js": "afea37248f2d0a7f3da20ddca4b125539d4eaeb34a388c73189ecf02b5b24e2d",
+  "js/stremio.js": "869eb09f1a120c59c709ad3335cf2d47d70fa95d4ac0671083f6503e5fb1fd38",
   "js/freefilms.js": "0f16f66d46d4fa3dd0d0a6424ad23535570da532edb1fc4c6e25b8ad1e291690",
   "js/data.js": "310d2b5f585276bb429a27ba56c36364129d63db8b26c0af74cd1681b300461e",
   "js/epg.js": "475a32adf0152d7580c3a5a120248ff83c6468c50c0aca4491ba48141feeca93",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "af895703f327fc49990fd11319c52b4c7d407fc3216cea73e7a6906d1578eb92",
+  "js/player.js": "78c839d7a560842f6eb8a5c0d6ffb65382e263df10728b8e3e9c22d2ab5628c6",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -126,10 +125,10 @@
   "js/home-engine.js": "14c154fbb819f51194c50446f3b783d0f73d5e85628a87bc62ae29df43fef685",
   "js/vodview.js": "994f55ff0fab4bf8c3945394b2e13a4f2187faac3fa88dfdbb8aa8a16e76c117",
   "js/homevod.js": "5bab01ef00814a913f72bedda41260c960ff22a17524284b8bc7dd5f0e77cd09",
-  "js/detail.js": "ec34af527c1e171038bc53982daeb8e7d42a81df94c1afaf01bfcc83719facad",
+  "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "af224009d915232124c1ee8dd42982dc3a59e9427829bc816646570b2de55ac6",
+  "js/settings.js": "21565af797a1f5f9b41b957d4609022933bc11f3bca32c3651dd627e7363e6b1",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

@@ -54,6 +54,8 @@ internal sealed partial class MpvPlayer : IDisposable
     private volatile bool _sessionHasTone;
     private volatile bool _isHdrSource;
     private volatile bool _mpvPicture;
+    private volatile bool _customDvMapping;
+    private volatile bool _dvDisplayMapping;
     private volatile bool _baseLayer;
     private volatile string _hdrKind = "";
     private volatile string _activeMethod = "fit";
@@ -233,6 +235,7 @@ internal sealed partial class MpvPlayer : IDisposable
             _api.mpv_observe_property(_mpv, 6, "video-params/gamma", MpvNative.FormatString);
             _api.mpv_observe_property(_mpv, 7, "video-params/colormatrix", MpvNative.FormatString);
             _api.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
+            _api.mpv_observe_property(_mpv, 9, "current-tracks/video/dolby-vision-profile", MpvNative.FormatInt64);
             _api.mpv_request_log_messages(_mpv, "v");
 
             _unavailableReason = "";
@@ -270,7 +273,7 @@ internal sealed partial class MpvPlayer : IDisposable
             _startMs = 0;
             _pendingHeaders.Clear();
             _isLive = false;
-            _mpvPicture = _baseLayer = false;
+            _mpvPicture = _baseLayer = _dvDisplayMapping = _customDvMapping = false;
             _sessionHasTone = false;
             _pendingTone = DefaultToneString;
             _isHdrSource = false;
@@ -307,6 +310,11 @@ internal sealed partial class MpvPlayer : IDisposable
             else if (key.Equals("AURA_IS_LIVE", StringComparison.OrdinalIgnoreCase))
             {
                 _isLive = value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (key == "AURA_WIN_DV_MAPPING" && !_isLive)
+            {
+                _customDvMapping = value == "custom";
+                if (_prepared && _hdrKind == "Dolby Vision") RestoreRequestedPicture();
             }
             else if (key == "AURA_WIN_PICTURE" && !_isLive)
             {
@@ -431,6 +439,11 @@ internal sealed partial class MpvPlayer : IDisposable
         return Math.Clamp((int)Math.Round(peak), 75, 220);
     }
 
+    // Zero is the mpv automatic peak. Scale manual adjustments around SDR reference white.
+    internal static int OutputPeak(int white, bool dvDisplayMapping) => !dvDisplayMapping
+        ? TargetPeakForPaperWhite(white)
+        : white == 75 ? 0 : (int)Math.Round(100.0 * TargetPeakForPaperWhite(white) / TargetPeakForPaperWhite(75));
+
     public void SetSdrGamut(string? gamut)
     {
         using var access = new EngineAccess(_engineGate);
@@ -508,7 +521,11 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return;
         try
         {
-            if (_mpvPicture && !_isLive)
+            // DV carries its own dynamic metadata. Start from the same display
+            // transform as mpv default and apply only the requested Aura trims.
+            _dvDisplayMapping = !_mpvPicture && !_isLive && !_customDvMapping &&
+                !_baseLayer && _hdrKind == "Dolby Vision";
+            if ((_mpvPicture || _dvDisplayMapping) && !_isLive)
             {
                 // Reset only color/tone controls. Keep the same decoder, surface,
                 // audio clock and tracks so a paused frame can be compared in place.
@@ -523,11 +540,11 @@ internal sealed partial class MpvPlayer : IDisposable
                     if (string.IsNullOrEmpty(original) || _api.mpv_set_property_string(_mpv, key, original) < 0)
                     {
                         _log?.Invoke("MPV", "Cannot restore default " + key);
-                        _mpvPicture = false;
+                        _mpvPicture = _dvDisplayMapping = false;
                         break;
                     }
                 }
-                if (_mpvPicture) return;
+                if (_mpvPicture || _dvDisplayMapping) return;
             }
             _api.mpv_set_property_string(_mpv, "hdr-peak-percentile", "99.8");
             string gamut = EffectiveGamut;
@@ -1208,14 +1225,15 @@ internal sealed partial class MpvPlayer : IDisposable
                 int gamma10 = v.Length >= 4 && int.TryParse(v[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int gp) ? Math.Clamp(gp, 18, 25) : 22;
                 int mid = v.Length >= 5 && int.TryParse(v[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out int mp) ? Math.Clamp(mp, -3, 3) : 0;
 
-                int peak = TargetPeakForPaperWhite(white);
+                int peak = OutputPeak(white, _dvDisplayMapping);
                 bool computePeak = ShouldUseHdrComputePeak(adaptive, _hdrKind, _gpuInfo.IsLowPowerIntegrated);
                 _activeAdaptive = adaptive;
                 _activeComputePeak = computePeak;
                 _activeTargetPeak = peak;
 
-                _api.mpv_set_property_string(_mpv, "hdr-compute-peak", computePeak ? "yes" : "no");
-                _api.mpv_set_property_string(_mpv, "target-peak", peak.ToString(CultureInfo.InvariantCulture));
+                _api.mpv_set_property_string(_mpv, "hdr-compute-peak",
+                    _dvDisplayMapping && adaptive ? "auto" : computePeak ? "yes" : "no");
+                _api.mpv_set_property_string(_mpv, "target-peak", peak == 0 ? "auto" : peak.ToString(CultureInfo.InvariantCulture));
                 _api.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
                 _hasTrim = shadows != 0 || mid != 0 || gamma10 != 22;
                 if (_trimLutActive && (_guard.Current == WindowsDropGuard.Stage.WideLut ||
@@ -1302,6 +1320,9 @@ internal sealed partial class MpvPlayer : IDisposable
             string afrTag = swHz > 0 ? $" · {swHz} Hz" : "";
             string toneModeTag = _activeComputePeak ? "Adaptive" : "Fixed";
             string sdrOutput = _mpvPicture && !_isLive ? "mpv default · automatic display mapping"
+                : _dvDisplayMapping ? "Dolby Vision → SDR · mpv display mapping" +
+                    (_activeTargetPeak > 0 ? $" · {_activeTargetPeak} nit" : "") +
+                    (_activeAdaptive ? "" : " · Fixed") + afrTag
                 : string.IsNullOrEmpty(hdr)
                 ? $"libmpv D3D11 ({gamutShort} SDR{afrTag})"
                 : _lutActive ? $"HDR10 → {gamutShort} · 3D LUT · {_activeTargetPeak} nit"
@@ -1353,7 +1374,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["voDelayed"] = voDelayed,
                 ["buffered"] = Math.Round(buffered, 1),
                 ["sdrOutput"] = sdrOutput,
-                ["sdrColor"] = _mpvPicture && !_isLive ? "Automatic (mpv)" : _guard.Temporary709
+                ["sdrColor"] = (_mpvPicture || _dvDisplayMapping) && !_isLive ? "Automatic (mpv)" : _guard.Temporary709
                     ? "Rec.709 · temporary" : $"Requested: {GamutDisplayLabel(activeGamut)}",
                 ["videoSync"] = _api.GetString(_mpv, "video-sync") ?? "",
                 ["hdrGuard"] = _lutActive ? "Wide gamut · 3D LUT" :
@@ -1712,7 +1733,7 @@ internal sealed partial class MpvPlayer : IDisposable
                         _emit("subtitle", JsonSerializer.Serialize(txt), sess);
                     }
                     else if ((name == "video-params/gamma" || name == "video-params/colormatrix" ||
-                        name == "video-params/primaries") && _prepared && !_isLive)
+                        name == "video-params/primaries" || name == "current-tracks/video/dolby-vision-profile") && _prepared && !_isLive)
                     {
                         string g = _api.GetString(_mpv, "video-params/gamma") ?? "";
                         string m = _api.GetString(_mpv, "video-params/colormatrix") ?? "";

@@ -499,6 +499,10 @@ internal static class SelfTests
         Assert(scFmt == "R10G10B10A2_UNORM" && scCsp == "RGB_FULL_G22_NONE_P2020", "Swapchain hint format & colorspace parsed");
         Assert(MpvPlayer.FormatConfirmedSwapchain("", "") == "Swapchain unverified", "Unverified swapchain reported honestly");
 
+        Assert(MpvPlayer.OutputPeak(75, true) == 0, "Neutral DV leaves peak selection to mpv");
+        Assert(MpvPlayer.OutputPeak(60, true) > 100 && MpvPlayer.OutputPeak(85, true) < 100,
+            "Manual DV paper white works on both sides of neutral");
+        Assert(MpvPlayer.OutputPeak(75, false) == 135, "Custom curve retains projector target");
         // Paper White -> libplacebo target-peak curve (brighter SDR for 0.6-gain screens)
         Assert(MpvPlayer.TargetPeakForPaperWhite(60) == 203, "60% paper white maps to 203 nits");
         Assert(MpvPlayer.TargetPeakForPaperWhite(75) == 135, "75% paper white maps to 135 nits");

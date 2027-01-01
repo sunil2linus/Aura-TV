@@ -98,7 +98,7 @@
         if (!cachedMeta && (it.tmdb || (it._ref && it._ref.id)) && TV.stremio && TV.stremio.imdbOf && TV.stremio.account && TV.stremio.account()) {
             var earlyTid = (it._ref && it._ref.id) || it.tmdb;
             TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", earlyTid).then(function (imdb) {
-                if (my !== token || !imdb || it._sUrl) return;
+                if (my !== token || !imdb || it._sPending || (it._streams && it._streams.length)) return;
                 stremioFor(it, {
                     imdbId: imdb,
                     title: (it._ref && it._ref.t) || it.title || it.name || "",
@@ -460,39 +460,17 @@
             : (!!it._sUrl && !it._streams);
         var stUpdating = !!activeSUrl && (stWait || (isSeries ? !!it._epSPending : !!it._sPending));
         function openVersions() {
-            if (isSeries) {
-                if (!first) { TV.toast(T("Loading…")); return; }
-                if (epSUrl) {
-                    if (stWait) {
-                        TV.toast(T("Loading…"));
-                        var p = (it._epSUrl === epSUrl && it._epSPromise) ? it._epSPromise : TV.stremio.versions(epSUrl);
-                        p.then(function (res) {
-                            if (!isOpen || item !== it) return;
-                            var playable = (res && res.playable) || (it._epSUrl === epSUrl && it._epStreams) || [];
-                            var others = (res && res.others) || (it._epSUrl === epSUrl && it._epOthers) || [];
-                            epVersions(first, epSUrl, playable, others, plVers);
-                        }, function (e) {
-                            if (!isOpen || item !== it) return;
-                            if (plVers.length) epVersions(first, epSUrl, [], [], plVers);
-                            else TV.toast((e && e.message) || T("Your Stremio addons found nothing that plays on a TV for this title."));
-                        });
-                        return;
-                    }
-                    epVersions(first, epSUrl, stVers, stOthers, plVers);
-                    return;
-                }
-                if (plVers.length > 1) { epVersions(first, "", [], [], plVers); return; }
-                TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title."));
-                return;
-            }
-            if (stWait) { TV.toast(T("Loading…")); return; }
-            if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
-            versionsMenu(it, plVers, stVers, stOthers);
+            if (isSeries && !first) { TV.toast(T("Loading…")); return; }
+            var page = token;
+            showVersions(it, isSeries ? first : null, activeSUrl, plVers, function () {
+                return isOpen && item === it && token === page && (!isSeries || it._epSUrl === epSUrl || !epSUrl);
+            });
         }
         if (plVers.length + stVers.length + stOthers.length > 1 || !!activeSUrl) {
             var vCount = plVers.length + stVers.length + stOthers.length;
             var shownCount = Math.min(99, vCount);
-            var cntStr = "(" + shownCount + ")";
+            var failed = isSeries ? it._epFailed : it._sFailed;
+            var cntStr = !vCount && stUpdating ? "(…)" : !vCount && failed ? "(!)" : "(" + shownCount + ")";
             var vCls = "btn--versions" + (stUpdating ? " is-updating" : "");
             var existingV = pg.btnEls.versions;
             if (existingV && existingV.querySelector && existingV.querySelector(".btn__vcnt")) {
@@ -842,16 +820,15 @@
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
         if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function () {
-            TV.toast(T("Loading…"));
-            TV.stremio.versions(sUrl).then(function (r) { epVersions(ep, sUrl, r.playable, r.others || [], playlistVersions(item)); }, function (e) { TV.toast(e.message); });
+            var page = token;
+            showVersions(item, ep, sUrl, playlistVersions(item), function () { return isOpen && token === page; });
         } });
         TV.menu(T("S{s} E{e}", { s: ep.season, e: ep.episode }) + " · " + (ep._name || ep.title || ""), items);
     }
-    function epVersions(ep, sUrl, st, others, plVers) {
+    function epVersions(ep, sUrl, st, others, plVers, owner) {
         others = others || [];
-        var it = item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it);
+        var it = owner || item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it);
         var pl = fromPl ? (plVers && plVers.length ? plVers : playlistVersions(it)) : [];
-        if (!st.length && !others.length && !pl.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
         var cur = sUrl && TV.stremio ? TV.stremio.chosen(sUrl) : "";
         var preferBetterSt = false;
         if (!pref && !seriesPrefersIptv(it) && st.length && pl.length) {
@@ -899,7 +876,8 @@
             entries[0].item.check = true;
         }
         var items = entries.map(function (e) { return e.item; }).concat(othersItems(byQuality(others)));
-        if (items.length) items[0].focus = true;
+        if (!items.length) { TV.toast(T("No results for “{q}”", { q: it.title || it.name || T("Versions") })); return; }
+        items[0].focus = true;
         TV.menu(T("Versions"), items);
     }
     function hide(it) {
@@ -942,11 +920,13 @@
             return;
         }
         var vs = it.versions || [], own = isStremio(it) ? it : vs.filter(isStremio)[0];
-        var url = own ? own.url : m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "";
-        if (!url || (it._sUrl === url && (it._streams !== null || it._sPending))) return;
+        var url = own ? own.url : m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : it._sUrl;
+        if (!url || (it._sUrl === url && (it._sPending || (it._streams && it._streams.length) || it._sPage === my))) return;
+        it._sPage = my; it._sFailed = false;
         it._sUrl = url; it._streams = null; it._others = null; it._sPending = true;
         // Always persist results onto `it` even if the user backed out mid-flight, so reopening never gets stuck on Loading
         function got(r) {
+            if (it._sUrl !== url) return;
             it._streams = (r && r.playable) || [];
             it._others = (r && r.others) || [];
             if (it._onStreamsPart) it._onStreamsPart(it._streams);
@@ -954,14 +934,16 @@
             if (isOpen && item === it) drawSoon();
         }
         it._sPromise = TV.stremio.versions(url, got).then(function (r) {
+            if (it._sUrl !== url) return;
             it._sPending = false;
             got(r);
         }, function (e) {
+            if (it._sUrl !== url) return;
             it._sPending = false;
             TV.log("stremio versions: " + e.message);
-            it._streams = []; it._others = [];
+            it._streams = []; it._others = []; it._sFailed = true;
             if (e.temporary) {
-                it._sUrl = url; it._sPromise = null; it._streams = null;
+                it._sPromise = null;
                 if (isOpen && item === it) TV.toast(e.message);
             }
             if (isOpen && item === it) drawSoon();
@@ -1175,7 +1157,8 @@
             (bestEntry || entries[0]).item.check = true;
         }
         var items = entries.map(function (e) { return e.item; }).concat(othersItems(byQuality(others)));
-        if (items.length) items[0].focus = true;
+        if (!items.length) { TV.toast(T("No results for “{q}”", { q: it.title || it.name || T("Versions") })); return; }
+        items[0].focus = true;
         TV.menu(T("Versions"), items);
     }
     /* Quality rank helper: prefer higher-resolution / HDR / DV scraper stream over lower-quality IPTV copy */
@@ -1213,15 +1196,17 @@
         return D.vodUrl(it);
     }
     /* A series of the playlist: an episode's Stremio address, prefetch, and whether Stremio or IPTV was chosen */
-    function epStremioUrl(ep) {
+    function epStremioUrl(ep, owner) {
+        owner = owner || item;
         if (isStremio(ep)) return ep.url;
-        return item && item._imdb && TV.stremio ? TV.stremio.urlFor("series", item._imdb + ":" + ep.season + ":" + ep.episode) : "";
+        return owner && owner._imdb && TV.stremio ? TV.stremio.urlFor("series", owner._imdb + ":" + ep.season + ":" + ep.episode) : "";
     }
     function prefetchEp(it, ep, my) {
         if (!it || it.kind !== "series" || !ep || it !== item || !TV.stremio || !TV.stremio.account()) return "";
         var epSUrl = epStremioUrl(ep);
         if (!epSUrl) return "";
-        if (it._epSUrl === epSUrl && (it._epStreams !== null || it._epSPending)) return epSUrl;
+        if (it._epSUrl === epSUrl && (it._epSPending || (it._epStreams && it._epStreams.length) || it._epPage === my)) return epSUrl;
+        it._epPage = my; it._epFailed = false;
         it._epSUrl = epSUrl;
         it._epStreams = null;
         it._epOthers = null;
@@ -1241,9 +1226,9 @@
             if (it._epSUrl !== epSUrl) throw e;
             it._epSPending = false;
             TV.log("stremio ep versions: " + (e && e.message || e));
-            it._epStreams = []; it._epOthers = [];
+            it._epStreams = []; it._epOthers = []; it._epFailed = true;
             if (e && e.temporary) {
-                it._epSPromise = null; it._epStreams = null;
+                it._epSPromise = null;
             }
             if (isOpen && item === it) drawSoon();
             throw e;
@@ -1321,7 +1306,8 @@
                 var title = (meta && meta.title) || it.title || it.name;
                 if (!it._sUrl && TV.stremio && TV.stremio.account && TV.stremio.account()) {
                     var rImdb = (meta && meta.imdbId) || "", rTid = (it._ref && it._ref.id) || it.tmdb || "";
-                    if (rImdb) it._sUrl = TV.stremio.urlFor("movie", rImdb);
+                    if (isStremio(it)) it._sUrl = it.url;
+                    else if (rImdb) it._sUrl = TV.stremio.urlFor("movie", rImdb);
                     else if (rTid) it._sUrl = TV.stremio.urlFor("movie", "tmdb:" + rTid);
                 }
                 var fbUrl = playUrl(it);
@@ -1494,13 +1480,13 @@
         var it = vodObj.item;
         var pl = playlistVersions(it);
         if (pl.length > 1) return true;
-        if (it._sUrl || it._imdb || (it._streams && it._streams.length) || (it._epStreams && it._epStreams.length)) return true;
+        if (isStremio(it) || isStremio(vodObj.ep) || isStremio(vodObj) || it._sUrl || it._imdb || (it._streams && it._streams.length) || (it._epStreams && it._epStreams.length)) return true;
         return !!(vodObj.alts && vodObj.alts.length);
     }
     function nextRecoveryCandidate(vodObj, failedMap) {
         if (!vodObj || !vodObj.item) return null;
         failedMap = failedMap || {};
-        var it = vodObj.item, sUrl = vodObj.ep ? epStremioUrl(vodObj.ep) : it._sUrl;
+        var it = vodObj.item, sUrl = vodObj.ep ? epStremioUrl(vodObj.ep, it) : it._sUrl;
         if (sUrl && TV.stremio && TV.stremio.rankedCandidates) {
             var cands = TV.stremio.rankedCandidates(sUrl, failedMap);
             if (cands && cands.length) return { url: sUrl, stream: cands[0], label: cands[0].label || "Next Version" };
@@ -1516,15 +1502,56 @@
         }
         return null;
     }
+    // Resume can start from a saved link before the detail page has asked for versions.
+    // Join the same in-flight lookup as the page. Only an explicit click retries an empty result.
+    var versionsRequest = 0;
+    function showVersions(it, ep, url, pl, current) {
+        var request = ++versionsRequest;
+        var same = !ep || it._epSUrl === url;
+        var streams = (ep ? same && it._epStreams : it._streams) || [];
+        var others = (ep ? same && it._epOthers : it._others) || [];
+        function show(rows, extra) {
+            if (ep) epVersions(ep, url, rows, extra, pl, it);
+            else versionsMenu(it, pl, rows, extra);
+        }
+        if (streams.length || !url || !TV.stremio || !TV.stremio.versions) {
+            show(streams, others);
+            return;
+        }
+        TV.toast(T("Loading…"));
+        TV.stremio.versions(url, null, true).then(function (r) {
+            if (request !== versionsRequest || !current()) return;
+            var rows = r.playable || [], extra = r.others || [];
+            if (ep && it._epSUrl === url) {
+                it._epStreams = rows; it._epOthers = extra; it._epFailed = false;
+            } else if (!ep && it._sUrl === url) {
+                it._streams = rows; it._others = extra; it._sFailed = false;
+            }
+            if (isOpen && item === it) drawSoon();
+            show(rows, extra);
+        }, function (e) {
+            if (request !== versionsRequest || !current()) return;
+            if (ep && it._epSUrl === url) it._epFailed = true;
+            if (!ep && it._sUrl === url) it._sFailed = true;
+            if (isOpen && item === it) drawSoon();
+            if (pl.length || others.length) show([], others);
+            TV.toast((e && e.message) || T("Not available right now. Try again"));
+        });
+    }
     function openVersionsForVod(vodObj) {
         if (!vodObj || !vodObj.item) return;
-        var it = vodObj.item, pl = playlistVersions(it);
-        if (vodObj.ep) {
-            var epSUrl = epStremioUrl(vodObj.ep);
-            epVersions(vodObj.ep, epSUrl, (it._epSUrl === epSUrl && it._epStreams) || [], (it._epSUrl === epSUrl && it._epOthers) || [], pl);
-        } else {
-            versionsMenu(it, pl, it._streams || [], it._others || []);
+        var it = vodObj.item, ep = vodObj.ep;
+        var url = ep ? epStremioUrl(ep, it) : it._sUrl || (isStremio(it) && it.url);
+        if (!url && isStremio(vodObj)) url = vodObj.url;
+        if (!url && !ep && TV.stremio) {
+            var tid = (it._ref && it._ref.id) || it.tmdb;
+            var id = it._imdb || it.imdb || (tid && "tmdb:" + tid);
+            if (id) url = TV.stremio.urlFor("movie", id);
         }
+        if (!ep && url) it._sUrl = url;
+        showVersions(it, ep, url, playlistVersions(it), function () {
+            return (!TV.osd.activeVod || TV.osd.activeVod() === vodObj) && (ep || !url || it._sUrl === url);
+        });
     }
 
     TV.detail = { open: open, close: close, dismiss: dismiss, isOpen: function () { return isOpen; },

@@ -332,8 +332,9 @@ internal sealed class DebridClient : IDisposable
                 }
                 if (background && hits.Count > 0) return hits;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                // An HTTP timeout in a later batch must not discard verified earlier hits.
                 if (hits.Count > 0) throw new PartialCacheException(ex.Message, hits);
                 throw;
             }
