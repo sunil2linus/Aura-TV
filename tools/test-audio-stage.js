@@ -66,11 +66,47 @@ assert.equal(st.canTune(), false, 'A channel track is not an object stream');
 const withBass = ['wide', '80', '60', 'sphere', '3'];
 assert.equal(st.apply(withBass), true);
 assert.deepEqual(calls.slice(-2), [['prop','AURA_HEADPHONE_BASS','3'], ['adjust','wide,80,60,sphere']]);
+
+// Dialogue Focus (Dry Center), Diffuse-Field EQ, and Studio BRIR room
+mockStatus = { objectPack: 'ready', brirPack: 'ready', objectActive: true, audioObjects: 15 };
+assert.equal(st.brirReady(), true, 'brirReady true when brirPack ready');
+const dryCenter = ['custom', '80', '20', 'sphere', '2', 'dry', '1', 'virtual'];
+assert.equal(st.spec(dryCenter), 'custom,80,20,sphere,dry,1,virtual', 'extended spec encodes Dry Center + DF-EQ');
+assert.equal(st.summary(dryCenter), 'Custom · 80% width · 20% ambience · High Ceiling · Dry Center · DF-EQ', 'summary displays Dry Center and DF-EQ');
+assert.equal(st.apply(dryCenter), true);
+assert.deepEqual(calls.slice(-2), [['prop','AURA_HEADPHONE_BASS','2'], ['adjust','custom,80,20,sphere,dry,1,virtual']]);
+
+const brirRoom = ['cinema', '50', '40', 'cube', '0', 'dry', '0', 'brir'];
+assert.equal(st.spec(brirRoom), 'cinema,50,40,cube,dry,0,brir', 'extended spec encodes Studio BRIR room');
+assert.equal(st.summary(brirRoom), 'Studio BRIR · BBC KU100 · Dry Center', 'BRIR summary displays BBC KU100 + Dry Center');
+
+prefs.winAudioStageDialogue = 'dry';
+prefs.winAudioStageDfEq = '1';
+prefs.winAudioStageRoom = 'brir';
+assert.equal(st.spec(), 'cinema,50,40,cube,dry,1,brir', 'saved prefs produce extended 7-part spec when BRIR ready');
+mockStatus = { objectPack: 'ready', brirPack: 'available', objectActive: true, audioObjects: 15 };
+assert.equal(st.brirReady(), false, 'brirReady false before BRIR download');
+assert.equal(st.spec(), 'cinema,50,40,cube,dry,1,virtual', 'saved brir pref falls back cleanly to virtual until BRIR is installed');
+
 // Disabled when not in objects mode or pack unavailable
 prefs.winAudioMode = 'spatial';
 assert.equal(st.canTune(), false, 'canTune false outside objects mode');
 prefs.winAudioMode = 'objects';
 mockStatus = { objectPack: 'available', objectActive: false };
 assert.equal(st.canTune(), false, 'canTune false when pack not installed');
+
+// Android Shield object-audio support when objectPack is ready
+ctx.TV.WINDOWS = false;
+ctx.TV.ANDROID = true;
+ctx.TV.IOS = false;
+prefs.androidAudioMode = 'auto';
+mockStatus = { objectPack: 'ready', brirPack: '', objectActive: true, audioObjects: 11 };
+assert.equal(st.packReady(), true, 'Android packReady true when objectPack ready');
+assert.equal(st.canTune(), true, 'Android Shield can tune live when object renderer active');
+assert.equal(st.brirReady(), false, 'Android Shield has no BRIR pack');
+assert.equal(st.apply(['custom', '80', '20', 'sphere', '2', 'dry', '1', 'virtual']), true, 'Android Shield applies live stage + bass');
+assert.deepEqual(calls.slice(-2), [['prop','AURA_HEADPHONE_BASS','2'], ['adjust','custom,80,20,sphere,dry,1,virtual']]);
+mockStatus = { objectPack: 'unavailable', objectActive: false, audioObjects: 0 };
+assert.equal(st.canTune(), false, 'Standard Android without object pack hides Soundstage controls');
 
 console.log('Windows Atmos Soundstage JS checks passed');

@@ -67,6 +67,9 @@ final class Player {
     private double[] lastRect = {0, 0, 1920, 1080};
     private Object audioListener = null;
     private boolean lastIsHeadphones = false;
+    private String lastRouteKind = "";
+    private int objUnderrunBase = -1;
+    private long objUnderrunWindowStart = 0L;
     private volatile java.lang.ref.WeakReference<android.media.AudioTrack> audioTrack =
             new java.lang.ref.WeakReference<>(null);
 
@@ -110,11 +113,24 @@ final class Player {
 
     private void audioStats(JSONObject o, Format source) {
         try {
+            ObjectAudioRenderer obj = activeObjectRenderer;
+            boolean objActive = obj != null && obj.isActive();
+            int objCount = objActive ? obj.getObjectCount() : 0;
             boolean atmos = MimeTypes.AUDIO_E_AC3_JOC.equals(source.sampleMimeType) ||
-                (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos"));
+                (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos")) ||
+                (objActive && objCount > 0);
             if (atmos) o.put("audioAtmos", true);
-            o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
-                "pcm".equals(audioMode) ? "Manual · PCM" : "Automatic") + (forcePcmDecode ? " · PCM retry" : ""));
+            if (objActive) {
+                o.put("audioObjects", objCount);
+                o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects") : "Binaural · Channel bed");
+                o.put("objectStage", AndroidSoundstage.displayLabel(audioStage));
+                o.put("audioBass", headphoneBass > 0 ? ("+" + headphoneBass + " dB at 90 Hz") : "Reference");
+                o.put("audioProcessing", ("objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic · Atmos objects"));
+            } else {
+                o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
+                    "pcm".equals(audioMode) ? "Manual · PCM" :
+                    "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (forcePcmDecode ? " · PCM retry" : ""));
+            }
             android.media.AudioTrack track = audioTrack.get();
             if (track == null || track.getState() != android.media.AudioTrack.STATE_INITIALIZED) return;
             android.media.AudioDeviceInfo route = track.getRoutedDevice();
@@ -123,7 +139,10 @@ final class Player {
             boolean pcm = format.startsWith("PCM");
             o.put("audioOutput", format + (pcm ? " · " + track.getChannelCount() + " ch" : "") +
                 " · " + track.getSampleRate() + " Hz");
-            if (pcm) {
+            if (objActive) {
+                o.put("audioDelivery", "Object render → headphone PCM");
+                o.put("audioMetadata", objCount > 0 ? "Rendered in Aura" : (atmos ? "Bed binauralized in Aura" : ""));
+            } else if (pcm) {
                 o.put("audioDelivery", source.channelCount > track.getChannelCount() ? "PCM downmix" : "PCM");
                 if (atmos) o.put("audioMetadata", "PCM · Object delivery unverified");
             } else if (vadPassthrough) {
@@ -133,16 +152,52 @@ final class Player {
         } catch (RuntimeException | org.json.JSONException ignored) { /* Route may be changing. */ }
     }
 
+    private long lastCpuSampleWallMs = 0L;
+    private long lastCpuSampleProcMs = 0L;
+    private long nextAudioPerfTrace = Long.MAX_VALUE;
+
+    private String sampleProcCpuPct() {
+        long nowWall = android.os.SystemClock.elapsedRealtime();
+        long nowCpu = android.os.Process.getElapsedCpuTime();
+        String pct = "na";
+        if (lastCpuSampleWallMs > 0L && nowWall > lastCpuSampleWallMs) {
+            double p = ((nowCpu - lastCpuSampleProcMs) * 100.0) / (double) (nowWall - lastCpuSampleWallMs);
+            pct = String.format(java.util.Locale.US, "%.1f%%", Math.max(0.0, p));
+        }
+        lastCpuSampleWallMs = nowWall;
+        lastCpuSampleProcMs = nowCpu;
+        return pct;
+    }
+
     private void traceAudio(String when) {
         try {
             android.media.AudioTrack track = audioTrack.get();
             android.media.AudioManager manager = act.getSystemService(android.media.AudioManager.class);
             int music = android.media.AudioManager.STREAM_MUSIC;
+            ObjectAudioRenderer obj = activeObjectRenderer;
+            boolean objActive = obj != null && obj.isActive();
+            int xruns = -1;
+            if (android.os.Build.VERSION.SDK_INT >= 24 && track != null
+                    && track.getState() == android.media.AudioTrack.STATE_INITIALIZED) {
+                xruns = track.getUnderrunCount();
+            }
+            DecoderCounters dc = exo != null ? exo.getVideoDecoderCounters() : null;
+            if (dc != null) dc.ensureUpdated();
+            int vRendered = dc != null ? dc.renderedOutputBufferCount : 0;
+            int vDrops = dc != null ? dc.droppedBufferCount : 0;
+            AudioRouter.Profile prof = AudioRouter.getCached(act);
+            long objSyncUs = objActive ? ObjectAudioRenderer.defaultSyncOffsetUs(isShieldDevice(), prof.routeKind) : 0L;
             VodTrace.log("AUDIO", when + (track == null ? " no_track" :
-                    " route=" + routeType(track.getRoutedDevice()) + " playState=" + track.getPlayState()
+                    " route=" + routeType(track.getRoutedDevice()) + "(" + prof.routeKind + ") playState=" + track.getPlayState()
                     + " head=" + Integer.toUnsignedLong(track.getPlaybackHeadPosition())
                     + " ch=" + track.getChannelCount() + " hz=" + track.getSampleRate()
-                    + " encoding=" + track.getAudioFormat())
+                    + " encoding=" + track.getAudioFormat()
+                    + " xruns=" + xruns)
+                    + " objActive=" + objActive + " objs=" + (objActive ? obj.getObjectCount() : 0)
+                    + " bass=" + headphoneBass + " syncMs=" + ((audioOffsetUs + objSyncUs) / 1000L)
+                    + " sdr=" + isSdrActive()
+                    + " vFrames=" + vRendered + " vDrops=" + vDrops
+                    + " procCpu=" + sampleProcCpuPct()
                     + " playerVolume=" + (exo == null ? -1 : exo.getVolume())
                     + " musicMute=" + manager.isStreamMute(music) + " musicVolume="
                     + manager.getStreamVolume(music) + "/" + manager.getStreamMaxVolume(music));
@@ -160,11 +215,83 @@ final class Player {
     private volatile boolean forcePcmDecode = false;
     private volatile String requestedAudioMode = "auto";
     private volatile String audioMode = "auto";
+    private volatile boolean requestedIsLive = false;
+    private volatile boolean isLiveStream = false;
+    private volatile AndroidSoundstage.StageProfile audioStage = AndroidSoundstage.DEFAULT;
+    private volatile int headphoneBass = 0;
+    private volatile ObjectAudioRenderer activeObjectRenderer = null;
+    private boolean engineUsedObjects = false;
+
     void setAudioMode(String mode) {
-        requestedAudioMode = "pcm".equals(mode) || "stereo".equals(mode) ? mode : "auto";
+        if ("objects".equals(mode) && ObjectAudioRenderer.isAvailable(act)) requestedAudioMode = "objects";
+        else requestedAudioMode = "pcm".equals(mode) || "stereo".equals(mode) ? mode : "auto";
+    }
+    void setIsLive(boolean live) { requestedIsLive = live; }
+    void setAudioStage(String spec) {
+        AndroidSoundstage.StageProfile next = AndroidSoundstage.parse(spec);
+        audioStage = next;
+        ObjectAudioRenderer obj = activeObjectRenderer;
+        if (obj != null) obj.updateStage(next);
+    }
+    boolean adjustAudioStage(String spec) {
+        setAudioStage(spec);
+        return true;
+    }
+    void setHeadphoneBass(int db) {
+        int clamped = Math.max(0, Math.min(6, db));
+        headphoneBass = clamped;
+        ObjectAudioRenderer obj = activeObjectRenderer;
+        if (obj != null) obj.updateBass(clamped);
+    }
+    private boolean useObjectAudio() {
+        if (forcePcmDecode || !ObjectAudioRenderer.isAvailable(act)) return false;
+        if ("objects".equals(audioMode)) return true;
+        return "auto".equals(audioMode)
+            && !isLiveStream
+            && AudioRouter.getCached(act).isHeadphones
+            && ObjectAudioRenderer.isAutoCapable(act, sdrRequested);
     }
     private boolean pcmOnly() {
-        return forcePcmDecode || !"auto".equals(audioMode) || AudioRouter.getCached(act).isHeadphones;
+        return forcePcmDecode || !"auto".equals(audioMode) || AudioRouter.getCached(act).isHeadphones || useObjectAudio();
+    }
+    // Only treat genuine audio/object-renderer errors as object-audio fallback triggers;
+    // never intercept video decoder errors (e.g. Dolby Vision Profile 7 init failure).
+    static boolean isObjectAudioFallbackError(
+            boolean engineUsedObjects, boolean forcePcmDecode, String codeName,
+            boolean isRendererError, String rendererName, String rendererMime) {
+        if (!engineUsedObjects || forcePcmDecode || !isRendererError) return false;
+        if ("AuraObjectAudio".equals(rendererName)) return true;
+        return rendererMime != null && rendererMime.startsWith("audio/")
+            && codeName != null && (codeName.contains("DECOD") || codeName.contains("AUDIO_TRACK"));
+    }
+    String audioStatusJson() {
+        try {
+            ObjectAudioRenderer.Capability cap = ObjectAudioRenderer.probeCapability(act);
+            boolean avail = cap.librariesReady;
+            AudioRouter.Profile prof = AudioRouter.getCached(act);
+            ObjectAudioRenderer obj = activeObjectRenderer;
+            boolean objActive = obj != null && obj.isActive();
+            long autoSyncUs = objActive ? ObjectAudioRenderer.defaultSyncOffsetUs(isShieldDevice(), prof.routeKind) : 0L;
+            JSONObject o = new JSONObject();
+            o.put("mode", requestedAudioMode);
+            o.put("endpointName", prof.deviceName);
+            o.put("routeKind", prof.routeKind);
+            o.put("isHeadphones", prof.isHeadphones);
+            o.put("objectPack", avail ? "ready" : "unavailable");
+            o.put("autoCapable", cap.objectCapable);
+            o.put("combinedCapable", cap.combinedSdrAndObjectCapable);
+            o.put("capabilityReason", cap.reason);
+            o.put("brirPack", "");
+            o.put("activeMode", objActive ? "objects" : audioMode);
+            o.put("objectActive", objActive);
+            o.put("audioObjects", objActive ? obj.getObjectCount() : 0);
+            o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
+            o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
+            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage));
+            return o.toString();
+        } catch (Throwable ignored) {
+            return "{\"objectPack\":\"unavailable\"}";
+        }
     }
     private volatile boolean dvP7Fallback = false;
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
@@ -999,11 +1126,32 @@ final class Player {
                 }
             }
         }
+        @Override protected void buildAudioRenderers(
+            android.content.Context context,
+            int extensionRendererMode,
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+            boolean enableDecoderFallback,
+            androidx.media3.exoplayer.audio.AudioSink audioSink,
+            Handler eventHandler,
+            androidx.media3.exoplayer.audio.AudioRendererEventListener eventListener,
+            ArrayList<androidx.media3.exoplayer.Renderer> out) {
+            if (useObjectAudio()) {
+                ObjectAudioRenderer obj = new ObjectAudioRenderer(
+                    context, eventHandler, eventListener, audioSink, audioStage, headphoneBass);
+                activeObjectRenderer = obj;
+                out.add(obj);
+            } else {
+                activeObjectRenderer = null;
+            }
+            super.buildAudioRenderers(
+                context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                audioSink, eventHandler, eventListener, out);
+        }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             AudioRouter.Profile prof = AudioRouter.getCached(ctx);
             boolean stereo = "stereo".equals(audioMode) || (forcePcmDecode && prof.maxChannels <= 2);
-            boolean needStereoDownmix = prof.isHeadphones || stereo;
+            boolean needStereoDownmix = prof.isHeadphones || stereo || useObjectAudio();
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = needStereoDownmix
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
@@ -1050,7 +1198,12 @@ final class Player {
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
                     long p = super.getCurrentPositionUs(sourceEnded);
-                    return p == androidx.media3.exoplayer.audio.AudioSink.CURRENT_POSITION_NOT_SET ? p : Math.max(0, p + audioOffsetUs);
+                    if (p == androidx.media3.exoplayer.audio.AudioSink.CURRENT_POSITION_NOT_SET) return p;
+                    ObjectAudioRenderer obj = activeObjectRenderer;
+                    long objSyncUs = (obj != null && obj.isActive())
+                        ? ObjectAudioRenderer.defaultSyncOffsetUs(isShieldDevice(), AudioRouter.getCached(ctx).routeKind)
+                        : 0L;
+                    return Math.max(0L, p + audioOffsetUs + objSyncUs);
                 }
             };
         }
@@ -1154,6 +1307,10 @@ final class Player {
         if (exo != null) return;
         AudioRouter.Profile prof = AudioRouter.getCached(act);
         lastIsHeadphones = prof.isHeadphones;
+        lastRouteKind = prof.routeKind;
+        engineUsedObjects = useObjectAudio();
+        objUnderrunBase = -1;
+        objUnderrunWindowStart = 0L;
         audioTrack.clear();
         if (audioListener == null) {
             audioListener = AudioRouter.registerListener(act, () -> ui.post(this::onAudioRouteChanged));
@@ -1303,7 +1460,18 @@ final class Player {
                         if (detail != null) VodTrace.log("SDR", cause.getClass().getSimpleName() + " " + VodTrace.sanitize(detail));
                     }
                 }
-                if (!forcePcmDecode && url != null && exo != null && codeName.contains("AUDIO_TRACK")) {
+                boolean isRendererErr = false;
+                String errRendererName = null;
+                String errRendererMime = null;
+                if (e instanceof androidx.media3.exoplayer.ExoPlaybackException) {
+                    androidx.media3.exoplayer.ExoPlaybackException exoErr = (androidx.media3.exoplayer.ExoPlaybackException) e;
+                    isRendererErr = exoErr.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER;
+                    errRendererName = exoErr.rendererName;
+                    errRendererMime = exoErr.rendererFormat != null ? exoErr.rendererFormat.sampleMimeType : null;
+                }
+                boolean objDecodeErr = isObjectAudioFallbackError(
+                    engineUsedObjects, forcePcmDecode, codeName, isRendererErr, errRendererName, errRendererMime);
+                if (!forcePcmDecode && url != null && exo != null && (codeName.contains("AUDIO_TRACK") || objDecodeErr)) {
                     forcePcmDecode = true;
                     boolean isLive = exo.isCurrentMediaItemLive();
                     long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
@@ -1311,8 +1479,8 @@ final class Player {
                     boolean resumePlay = wantPlay;
                     boolean wasPrepared = prepared;
                     AudioRouter.Profile prof = AudioRouter.getCached(act);
-                    if (!prof.isHeadphones && prof.maxChannels <= 2) {
-                        // Rebuild sink with SafeStereoDownmixer for 2ch HDMI/ARC/TV sinks
+                    if (objDecodeErr || (!prof.isHeadphones && prof.maxChannels <= 2)) {
+                        // Rebuild sink/renderers cleanly (drops object renderer or adds SafeStereoDownmixer)
                         discardPlaybackEngine();
                         ensure();
                         url = resumeUrl;
@@ -1407,6 +1575,47 @@ final class Player {
                                 && surface.isShown() && surface.getHolder().getSurface().isValid(),
                             () -> event("error", JSONObject.quote("SDR_BLANK_OUTPUT")));
                     }
+                    // Runtime underrun guard for Automatic object rendering on borderline devices:
+                    // if >= 8 new AudioTrack underruns happen within 10s after warmup with healthy buffer, fall back cleanly to PCM.
+                    ObjectAudioRenderer liveObj = activeObjectRenderer;
+                    if (android.os.Build.VERSION.SDK_INT >= 24 && liveObj != null && liveObj.isActive()
+                            && "auto".equals(audioMode) && !forcePcmDecode && prepared && readyMonoMs > 0L) {
+                        long nowU = android.os.SystemClock.elapsedRealtime();
+                        android.media.AudioTrack tr = audioTrack.get();
+                        if (nowU - readyMonoMs >= 5000L && exo.getTotalBufferedDuration() >= 4000L
+                                && tr != null && tr.getState() == android.media.AudioTrack.STATE_INITIALIZED) {
+                            int xruns = tr.getUnderrunCount();
+                            if (objUnderrunBase < 0 || nowU - objUnderrunWindowStart > 10000L) {
+                                objUnderrunBase = xruns;
+                                objUnderrunWindowStart = nowU;
+                            } else if (xruns - objUnderrunBase >= 8) {
+                                VodTrace.log("AUDIO", "object_perf_fallback xruns=" + (xruns - objUnderrunBase) + " windowMs=" + (nowU - objUnderrunWindowStart));
+                                forcePcmDecode = true;
+                                objUnderrunBase = -1;
+                                String resumeUrl = url;
+                                boolean isLive = exo.isCurrentMediaItemLive();
+                                long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
+                                boolean resumePlay = wantPlay;
+                                boolean wasPrepared = prepared;
+                                discardPlaybackEngine();
+                                if (resumeUrl != null) {
+                                    ensure();
+                                    url = resumeUrl;
+                                    prepared = wasPrepared;
+                                    wantPlay = resumePlay;
+                                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
+                                    String l = resumeUrl.toLowerCase();
+                                    if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
+                                    else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+                                    if (resumePos > 0L) exo.setMediaItem(b.build(), resumePos);
+                                    else exo.setMediaItem(b.build());
+                                    applyPlayback();
+                                    exo.prepare();
+                                }
+                                return;
+                            }
+                        }
+                    }
                     event("time", String.valueOf((long) positionMs));
                     DecoderCounters dc = exo.getVideoFormat() != null ? exo.getVideoDecoderCounters() : null;
                     if (dc != null) {
@@ -1447,8 +1656,14 @@ final class Player {
                     traceAudio("stats_3s");
                     traceOutput("stats_3s");
                     nextOutputTrace = android.os.SystemClock.elapsedRealtime() + 12000L;
+                    nextAudioPerfTrace = android.os.SystemClock.elapsedRealtime() + 15000L;
                     readStats();
                     VodTrace.log("EXO", "t+" + elapsedMs() + "ms stats_3s " + statsJson + " display=" + displayBrief());
+                }
+                if (prepared && loggedPostReadyStats && exo.isPlaying()
+                        && android.os.SystemClock.elapsedRealtime() >= nextAudioPerfTrace) {
+                    traceAudio("perf_15s");
+                    nextAudioPerfTrace = android.os.SystemClock.elapsedRealtime() + 15000L;
                 }
                 if (sdrRequested && prepared && loggedPostReadyStats && exo.isPlaying()
                         && android.os.SystemClock.elapsedRealtime() >= nextOutputTrace) {
@@ -1479,6 +1694,8 @@ final class Player {
     private void discardPlaybackEngine() {
         ui.removeCallbacks(ticker);
         sdrOutput = null;
+        activeObjectRenderer = null;
+        engineUsedObjects = false;
         sdrFirstFrame = false;
         lastRendered = -1;
         lastFrameAt = 0;
@@ -1492,9 +1709,10 @@ final class Player {
 
     private void onAudioRouteChanged() {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
-        if (prof.isHeadphones == lastIsHeadphones && !forcePcmDecode) return;
+        if (prof.isHeadphones == lastIsHeadphones && prof.routeKind.equals(lastRouteKind) && !forcePcmDecode) return;
         forcePcmDecode = false;
         lastIsHeadphones = prof.isHeadphones;
+        lastRouteKind = prof.routeKind;
         if (exo == null) return;
         String resumeUrl = url;
         boolean isLive = exo.isCurrentMediaItemLive();
@@ -1657,9 +1875,14 @@ final class Player {
                 + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
+            boolean nextUseObjects = ObjectAudioRenderer.isAvailable(act)
+                && ("objects".equals(requestedAudioMode)
+                    || ("auto".equals(requestedAudioMode) && !requestedIsLive && prof.isHeadphones
+                        && ObjectAudioRenderer.isAutoCapable(act, requestSdr)));
             // A graph retains output and stream state. Never reuse it for another title or Live TV.
             if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones ||
-                    forcePcmDecode || !audioMode.equals(requestedAudioMode))) {
+                    !prof.routeKind.equals(lastRouteKind) || forcePcmDecode ||
+                    !audioMode.equals(requestedAudioMode) || nextUseObjects != engineUsedObjects)) {
                 discardPlaybackEngine();
             }
             bypassReason = "";
@@ -1672,11 +1895,15 @@ final class Player {
             requestWide = wide;
             requestWcgWin = wide && wcgWin;
             traceFrames = traceDrops = 0;
+            lastCpuSampleWallMs = 0L;
+            lastCpuSampleProcMs = 0L;
             nextOutputTrace = Long.MAX_VALUE;
+            nextAudioPerfTrace = Long.MAX_VALUE;
             sdrFirstFrame = false;
             sdrOutput = null;
             lastVideoAspect = 0f;
             audioMode = requestedAudioMode;
+            isLiveStream = requestedIsLive;
             forcePcmDecode = false;
             ensure();
             vadReset();

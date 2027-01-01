@@ -14,16 +14,22 @@ internal static class WindowsObjectAudio
     private const string BridgeUrl = "https://github.com/harletty/harletty-bridge/releases/download/v0.10.0/harletty-bridge-v0.10.0-windows-x86_64.zip";
     private const string BridgeSha = "81F6A40FC6338C8ADC3BC11436FF151396775B3F290F4847B378D9F3017D2903";
     private const string ManifestSha = "02496CD1C9AD1BE0E531FD8559FB79238FBF60C2627AB686B6A82B523046B2B2";
+    // BBC R&D Listening Room (ITU-R BS.1116, System G 4+9+0, Neumann KU100, CC BY-SA 4.0)
+    private const string BrirUrl = "https://data.bbcarp.org.uk/bbcrd-brirs/sofa/bbcrdlr_systemG.sofa";
+    private const string BrirSha = "8F71FB79FD7E3F23A2AAF026EC1273204E67106650CB582008BB31F2F5470B2A";
     private const string Config = "render:\n  binaural:\n    output_mode: binaural\n";
     private const string Decoder = "harletty_dolby_bridge.dll";
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "AuraTV", "ObjectAudio");
     private static readonly string Folder = Path.Combine(Root, "0.8.0-0.10.0");
+    private static readonly string BrirDir = Path.Combine(Root, "Rooms");
+    private static readonly string BrirFile = Path.Combine(BrirDir, "bbcrdlr_systemG.sofa");
     private static readonly string StageConfigPath = Path.Combine(Root, "binaural-stage.yaml");
     private static readonly string StageSidecarPath = Path.Combine(Root, "binaural-stage.live.yaml");
     private static readonly object Gate = new();
-    private static int _busy;
-    private static volatile string? _failure;
+    private static int _busy, _brirBusy;
+    private static volatile string? _failure, _brirFailure;
+    private static string? _verifiedBrirSig;
     private static MpvNative? _engine;
     private static readonly string RendererPath = Path.Combine(Folder, "orender.dll");
     private static IntPtr _renderer;
@@ -109,12 +115,43 @@ internal static class WindowsObjectAudio
         }
     }
 
+    internal static string BrirState
+    {
+        get
+        {
+            if (Volatile.Read(ref _brirBusy) != 0) return "installing";
+            lock (Gate)
+            {
+                if (_brirFailure != null) return _brirFailure;
+                if (!File.Exists(BrirFile)) return "available";
+                try
+                {
+                    var fi = new FileInfo(BrirFile);
+                    string sig = $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}";
+                    if (_verifiedBrirSig != sig) VerifyBrir(BrirFile);
+                    _verifiedBrirSig = sig;
+                    return "ready";
+                }
+                catch { return "verification failed"; }
+            }
+        }
+    }
+
+    internal static string? BrirPath => BrirState == "ready" ? BrirFile.Replace('\\', '/') : null;
+
+    internal static void VerifyBrir(string path)
+    {
+        if (!File.Exists(path) || Hash(path) != BrirSha)
+            throw new InvalidDataException("Studio BRIR checksum failed");
+    }
+
     internal static string WriteStageConfig(WindowsSoundstage.StageProfile profile)
     {
+        string? brirPath = BrirPath;
         lock (Gate)
         {
             if (_oscPort == 0) _oscPort = WindowsSoundstage.AllocateLoopbackPort();
-            string yaml = WindowsSoundstage.BuildYaml(profile, _oscPort);
+            string yaml = WindowsSoundstage.BuildYaml(profile, _oscPort, brirPath);
             try
             {
                 Directory.CreateDirectory(Root);
@@ -140,7 +177,7 @@ internal static class WindowsObjectAudio
     {
         int port;
         lock (Gate) port = _oscPort;
-        return port > 0 && WindowsSoundstage.SendLiveOsc(port, profile);
+        return port > 0 && WindowsSoundstage.SendLiveOsc(port, profile, BrirPath);
     }
 
     internal static bool ApplyStage(WindowsSoundstage.StageProfile profile, bool sendLive)
@@ -188,12 +225,12 @@ internal static class WindowsObjectAudio
             throw new InvalidDataException("Unexpected object audio files");
     }
 
-    private static async Task Download(HttpClient client, string url, string dest, long limit)
+    private static async Task Download(HttpClient client, string url, string dest, long limit, int timeoutMinutes = 5)
     {
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         if (response.RequestMessage?.RequestUri?.Scheme != "https") throw new InvalidDataException();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
         await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
         await using var file = File.Open(dest, FileMode.CreateNew);
         byte[] buffer = new byte[81920];
@@ -267,6 +304,38 @@ internal static class WindowsObjectAudio
             {
                 try { if (temp.Length > 0) Directory.Delete(temp, true); } catch { }
                 Volatile.Write(ref _busy, 0);
+            }
+        });
+    }
+
+    internal static void InstallBrir()
+    {
+        if (BrirState == "ready" || Interlocked.CompareExchange(ref _brirBusy, 1, 0) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            string temp = Path.Combine(Root, "brir-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(temp);
+                Directory.CreateDirectory(BrirDir);
+                using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("AuraTV-Windows");
+                string staged = Path.Combine(temp, "bbcrdlr_systemG.sofa");
+                await Download(client, BrirUrl, staged, 290_000_000, timeoutMinutes: 10);
+                VerifyBrir(staged);
+                lock (Gate)
+                {
+                    File.Move(staged, BrirFile, overwrite: true);
+                    _verifiedBrirSig = null;
+                    _brirFailure = null;
+                }
+            }
+            catch (InvalidDataException) { _brirFailure = "verification failed"; }
+            catch (Exception) { _brirFailure = "download failed"; }
+            finally
+            {
+                try { Directory.Delete(temp, true); } catch { }
+                Volatile.Write(ref _brirBusy, 0);
             }
         });
     }

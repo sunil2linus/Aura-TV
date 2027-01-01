@@ -1,6 +1,9 @@
 package com.knikt.apltv;
 
 import android.annotation.TargetApi;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothDevice;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -30,12 +33,18 @@ final class AudioRouter {
         final String deviceName;
         final String audioSpdif;
         final int maxChannels;
+        final String routeKind;
 
         Profile(boolean isHeadphones, String deviceName, String audioSpdif, int maxChannels) {
+            this(isHeadphones, deviceName, audioSpdif, maxChannels, isHeadphones ? "other" : "speaker");
+        }
+
+        Profile(boolean isHeadphones, String deviceName, String audioSpdif, int maxChannels, String routeKind) {
             this.isHeadphones = isHeadphones;
             this.deviceName = deviceName != null ? deviceName : "Default";
             this.audioSpdif = audioSpdif != null ? audioSpdif : "";
             this.maxChannels = maxChannels;
+            this.routeKind = routeKind != null ? routeKind : "other";
         }
 
         boolean sameRoute(Profile other) {
@@ -43,8 +52,60 @@ final class AudioRouter {
             return isHeadphones == other.isHeadphones
                     && maxChannels == other.maxChannels
                     && audioSpdif.equals(other.audioSpdif)
-                    && deviceName.equals(other.deviceName);
+                    && deviceName.equals(other.deviceName)
+                    && routeKind.equals(other.routeKind);
         }
+    }
+
+    // Classifies standard Bluetooth Class-of-Device constants:
+    // +1 = headphones/headset, -1 = speaker/soundbar/car/hi-fi, 0 = unknown/ambiguous.
+    static int classifyBluetoothDeviceClass(int deviceClass) {
+        if (deviceClass == BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES
+                || deviceClass == BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET
+                || deviceClass == BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE) {
+            return 1;
+        }
+        if (deviceClass == BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER
+                || deviceClass == BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO
+                || deviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+                || deviceClass == BluetoothClass.Device.AUDIO_VIDEO_PORTABLE_AUDIO) {
+            return -1;
+        }
+        return 0;
+    }
+
+    // Fallback when Bluetooth Class-of-Device is unavailable (e.g. API 31+ without BLUETOOTH_CONNECT).
+    // Uses unambiguous speaker/model keywords only — never bare brand names that also make headphones
+    // (such as Marshall Major/Monitor or Sonos Ace).
+    static boolean isLikelyBluetoothSpeakerName(CharSequence productName) {
+        if (productName == null) return false;
+        String lower = productName.toString().trim().toLowerCase(java.util.Locale.US);
+        if (lower.isEmpty()) return false;
+        String padded = " " + lower.replaceAll("[^a-z0-9]+", " ") + " ";
+        if (padded.contains(" headphone ") || padded.contains(" headphones ")
+                || padded.contains(" headset ") || padded.contains(" earbud ")
+                || padded.contains(" earbuds ") || padded.contains(" earphone ")
+                || padded.contains(" earphones ") || padded.contains(" airpods ")
+                || padded.contains(" buds ") || padded.contains(" pods ")) {
+            return false;
+        }
+        String[] speakerHints = {
+            " speaker ", " speakers ", " soundbar ", " sound bar ", " boombox ",
+            " homepod ", " echo ", " nest audio ", " google home ",
+            " sonos roam ", " sonos move ", " sonos era ", " sonos beam ", " sonos arc ",
+            " sonos ray ", " sonos one ", " sonos five ",
+            " marshall emberton ", " marshall acton ", " marshall stanmore ",
+            " marshall woburn ", " marshall kilburn ", " marshall stockwell ",
+            " marshall middleton ", " marshall willen ",
+            " soundlink ", " partybox ", " megaboom ", " wonderboom ", " ue boom ",
+            " jbl flip ", " jbl charge ", " jbl xtreme ", " jbl pulse ", " jbl go ", " jbl clip ",
+            " srs xb", " srs xg", " nakamichi ", " subwoofer ", " avr ", " receiver ",
+            " car audio ", " stereo system ", " tv "
+        };
+        for (String h : speakerHints) {
+            if (padded.contains(h)) return true;
+        }
+        return false;
     }
 
     private static volatile Profile cached;
@@ -52,7 +113,7 @@ final class AudioRouter {
     private static final Object REFRESH_LOCK = new Object();
 
     private static Profile defaultProfile() {
-        return new Profile(false, "Default", "ac3,eac3,dts", 6);
+        return new Profile(false, "Default", "ac3,eac3,dts", 6, "hdmi");
     }
 
     /** Fast non-allocating read of the last detected audio route; probes once if uninitialized. */
@@ -218,10 +279,10 @@ final class AudioRouter {
     @SuppressWarnings("deprecation")
     private static Profile detectLegacy(Context ctx, AudioManager am) {
         if (am.isBluetoothA2dpOn()) {
-            return new Profile(true, "Bluetooth Audio", "", 2);
+            return new Profile(true, "Bluetooth Audio", "", 2, "bluetooth");
         }
         if (am.isWiredHeadsetOn()) {
-            return new Profile(true, "Wired Headset", "", 2);
+            return new Profile(true, "Wired Headset", "", 2, "wired");
         }
 
         Intent hdmi = getHdmiPlugIntent(ctx);
@@ -231,9 +292,9 @@ final class AudioRouter {
                 int[] encodings = hdmi.getIntArrayExtra(AudioManager.EXTRA_ENCODINGS);
                 String spdif = buildSpdifList(encodings, null);
                 int maxChannels = spdif.isEmpty() ? 2 : 8;
-                return new Profile(false, "HDMI", spdif, maxChannels);
+                return new Profile(false, "HDMI", spdif, maxChannels, "hdmi");
             }
-            return new Profile(false, "Speaker", "", 2);
+            return new Profile(false, "Speaker", "", 2, "speaker");
         }
 
         return defaultProfile();
@@ -368,9 +429,14 @@ final class AudioRouter {
         static Profile classifyDevice(Context ctx, AudioDeviceInfo device) {
             int type = device.getType();
             String name = deviceDisplayName(device, type);
+            String kind = routeKindForType(type);
 
             if (isHeadphoneDevice(device, type)) {
-                return new Profile(true, name, "", 2);
+                return new Profile(true, name, "", 2, kind);
+            }
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                // Bluetooth speaker / soundbar: stereo PCM without headphone binaural processing
+                return new Profile(false, name, "", 2, "bluetooth_speaker");
             }
 
             int[] deviceEncodings = device.getEncodings();
@@ -384,16 +450,43 @@ final class AudioRouter {
 
             String spdif = buildSpdifList(deviceEncodings, hdmiEncodings);
             int maxChannels = spdif.isEmpty() ? 2 : 8;
-            return new Profile(false, name, spdif, maxChannels);
+            return new Profile(false, name, spdif, maxChannels, kind);
+        }
+
+        private static String routeKindForType(int type) {
+            if (type == AudioDeviceInfo.TYPE_USB_HEADSET
+                    || type == AudioDeviceInfo.TYPE_USB_DEVICE
+                    || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+                return "usb";
+            }
+            if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                return "wired";
+            }
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                return "bluetooth";
+            }
+            if (isHdmiType(type)) return "hdmi";
+            if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                return "speaker";
+            }
+            return "other";
         }
 
         private static boolean isHeadphoneDevice(AudioDeviceInfo device, int type) {
             if (type == AudioDeviceInfo.TYPE_USB_HEADSET
-                    || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                     || type == AudioDeviceInfo.TYPE_BLE_HEADSET
                     || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
                     || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
                 return true;
+            }
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                int btClassVerdict = probeBluetoothHeadphoneClass(device);
+                if (btClassVerdict > 0) return true;
+                if (btClassVerdict < 0) return false;
+                return !isLikelyBluetoothSpeakerName(device.getProductName());
             }
             if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
                 int[] counts = device.getChannelCounts();
@@ -405,6 +498,34 @@ final class AudioRouter {
                 return true;
             }
             return false;
+        }
+
+        @SuppressWarnings("MissingPermission")
+        private static int probeBluetoothHeadphoneClass(AudioDeviceInfo device) {
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || !adapter.isEnabled()) return 0;
+                String addr = Build.VERSION.SDK_INT >= 28 ? device.getAddress() : null;
+                String prod = device.getProductName() != null ? device.getProductName().toString().trim() : "";
+                java.util.Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded == null) return 0;
+                BluetoothDevice nameMatch = null;
+                for (BluetoothDevice bd : bonded) {
+                    if (bd == null) continue;
+                    if (addr != null && !addr.isEmpty() && addr.equalsIgnoreCase(bd.getAddress())) {
+                        BluetoothClass bc = bd.getBluetoothClass();
+                        return bc != null ? classifyBluetoothDeviceClass(bc.getDeviceClass()) : 0;
+                    }
+                    if (!prod.isEmpty() && prod.equalsIgnoreCase(bd.getName())) {
+                        nameMatch = bd;
+                    }
+                }
+                if (nameMatch != null) {
+                    BluetoothClass bc = nameMatch.getBluetoothClass();
+                    return bc != null ? classifyBluetoothDeviceClass(bc.getDeviceClass()) : 0;
+                }
+            } catch (Throwable ignored) {}
+            return 0;
         }
 
         private static boolean isHdmiType(int type) {

@@ -334,6 +334,10 @@ internal sealed partial class MpvPlayer : IDisposable
             {
                 if (value == "install") WindowsObjectAudio.Install();
             }
+            else if (key.Equals("AURA_INSTALL_BRIR", StringComparison.OrdinalIgnoreCase))
+            {
+                if (value == "install") WindowsObjectAudio.InstallBrir();
+            }
             else if (key.Equals("AURA_HEADPHONE_BASS", StringComparison.OrdinalIgnoreCase))
             {
                 _bass = int.TryParse(value, out var gain) ? Math.Clamp(gain, 0, 6) : 0;
@@ -666,11 +670,12 @@ internal sealed partial class MpvPlayer : IDisposable
             spatialActive = probe.SpatialActive,
             spatialFormat = probe.SpatialFormat,
             objectPack = WindowsObjectAudio.State,
+            brirPack = WindowsObjectAudio.BrirState,
             activeMode = _playingOutput,
             objectActive = _prepared && _objectEngine && _available,
             audioObjects = _prepared && _objectEngine && _available ? ActiveObjects() : 0,
             audioStage = WindowsSoundstage.FormatSpec(stage),
-            audioStageLabel = WindowsSoundstage.DisplayLabel(stage),
+            audioStageLabel = WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready"),
             maxDynamicObjects = probe.MaxDynamicObjects,
             hasHeightChannels = probe.HasHeightChannels,
             currentAo,
@@ -1315,7 +1320,8 @@ internal sealed partial class MpvPlayer : IDisposable
                     : mode != "objects" ? "" : objects > 0 ? "Binaural · " + objects + " objects" :
                     _isLive ? "Live TV · Standard audio" : !_objectEngine ? "Pack unavailable · Standard audio" :
                     "Standard audio · No objects detected",
-                ["objectStage"] = mode == "objects" && objects > 0 ? WindowsSoundstage.DisplayLabel(stage) : "",
+                ["objectStage"] = mode == "objects" && objects > 0
+                    ? WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready") : "",
                 ["audioDelivery"] = objects > 0 ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);

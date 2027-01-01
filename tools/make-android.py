@@ -29,8 +29,12 @@ AND = os.path.join(ROOT, "android")
 MAIN = os.path.join(AND, "app", "src", "main")
 
 release = "--release" in sys.argv
-# Aura TV: single unified Android TV app (installs beside legacy APL TV / APL TV World)
-VARIANTS = {"": ("com.sunil2linus.auratv", "Aura TV", "")}
+# Aura TV: single unified Android TV app (installs beside legacy APL TV / APL TV World);
+# --variant shield installs side-by-side for local Shield Atmos object-audio testing.
+VARIANTS = {
+    "": ("com.sunil2linus.auratv", "Aura TV", ""),
+    "shield": ("com.sunil2linus.auratv.shield", "Aura TV Atmos", ""),
+}
 variant = sys.argv[sys.argv.index("--variant") + 1] if "--variant" in sys.argv else ""
 if variant not in VARIANTS:
     sys.exit("--variant: one of " + ", ".join(v for v in VARIANTS if v))
@@ -39,6 +43,32 @@ app_id, app_label, banner_sub = VARIANTS[variant]
 if not os.environ.get("ANDROID_NDK_HOME"):
     os.environ["ANDROID_NDK_HOME"] = os.path.join(os.environ.get("ANDROID_HOME", "E:/Android/Sdk"), "ndk", "28.2.13676358")
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-sdr-window.py")], check=True)
+obj_libs_dir = os.path.join(AND, "app", "build", "object-libs")
+shutil.rmtree(obj_libs_dir, ignore_errors=True)
+shield_obj_src = sys.argv[sys.argv.index("--shield-objects") + 1] if "--shield-objects" in sys.argv else ""
+omniphony_inc = sys.argv[sys.argv.index("--omniphony-include") + 1] if "--omniphony-include" in sys.argv else ""
+if shield_obj_src:
+    if release:
+        sys.exit("--shield-objects is for local sideload builds only and cannot be combined with --release")
+    arm_out = os.path.join(obj_libs_dir, "arm64-v8a")
+    os.makedirs(arm_out, exist_ok=True)
+    for lib_name in ("liborender.so", "libharletty_dolby_bridge.so"):
+        src_lib = os.path.join(shield_obj_src, lib_name)
+        if not os.path.isfile(src_lib):
+            sys.exit("Missing required ARM64 library: " + src_lib)
+        shutil.copy2(src_lib, os.path.join(arm_out, lib_name))
+    if not omniphony_inc:
+        sys.exit("--omniphony-include <path-to-orender_ffi/include> is required with --shield-objects")
+    host_tag = {"win32": "windows", "linux": "linux", "darwin": "darwin"}[sys.platform] + "-x86_64"
+    clang = os.path.join(os.environ["ANDROID_NDK_HOME"], "toolchains", "llvm", "prebuilt", host_tag, "bin", "clang.exe" if os.name == "nt" else "clang")
+    subprocess.run([
+        clang, "--target=aarch64-linux-android28", "-Wall", "-Werror", "-shared", "-fPIC", "-O2",
+        "-Wl,-z,max-page-size=16384,-z,relro,-z,now,-soname,libauraobjects.so",
+        "-I" + omniphony_inc,
+        os.path.join(AND, "app", "src", "main", "cpp", "aura_objects.c"),
+        "-L" + arm_out, "-lorender", "-lm",
+        "-o", os.path.join(arm_out, "libauraobjects.so")
+    ], check=True)
 dev = "--dev" in sys.argv and not release
 out = os.path.join(ROOT, "dist")
 
@@ -138,8 +168,11 @@ keytool = os.path.join(java, "bin", "keytool") if java else "keytool"
 # ---- the signing key: always the same one (see the top of this file). A key made by mistake would
 # sign packages that cannot update the installed app, so a new key is only made with --new-key.
 unsigned = "--unsigned" in sys.argv
-args = [gradle, "-p", AND, "--no-daemon", "-q", "assembleRelease", "-PaplVersion=" + version, "-PaplAppId=" + app_id, "-PaplLabel=" + app_label] + (["-PaplDebuggable=1"] if dev else [])
-if not unsigned:
+debug_sign = "--debug-sign" in sys.argv and not release
+args = [gradle, "-p", AND, "--no-daemon", "-q", "assembleDebug" if debug_sign else "assembleRelease",
+        "-PaplVersion=" + version, "-PaplAppId=" + app_id, "-PaplLabel=" + app_label] + \
+       (["-PaplDebuggable=1"] if dev else []) + (["-PaplShieldObjects=1"] if shield_obj_src else [])
+if not unsigned and not debug_sign:
     jks, pw = os.environ.get("APL_KEYSTORE_FILE"), os.environ.get("APL_KEYSTORE_PASS")
     if not jks:
         if os.environ.get("APL_KEYSTORE_DIR"):
@@ -177,9 +210,11 @@ if not unsigned:
 print(app_label, version, "for Android:", "release" if release else ("dev" if dev else "personal"), "(unsigned)" if unsigned else "")
 if subprocess.call(args, env=env, shell=False) != 0:
     sys.exit("the Android build failed (see above)")
-apk = os.path.join(AND, "app", "build", "outputs", "apk", "release", "app-release-unsigned.apk" if unsigned else "app-release.apk")
+apk = os.path.join(AND, "app", "build", "outputs", "apk", "debug", "app-debug.apk") if debug_sign else \
+      os.path.join(AND, "app", "build", "outputs", "apk", "release", "app-release-unsigned.apk" if unsigned else "app-release.apk")
 os.makedirs(out, exist_ok=True)
-final = os.path.join(out, "aura-tv-%sv%s%s.apk" % (variant + "-" if variant else "", version, ("-android" if release else ("-dev" if dev else "-personal")) + ("-unsigned" if unsigned else "")))
+final = os.path.join(out, "aura-tv-%sv%s%s.apk" % (variant + "-" if variant else "", version,
+        ("-android" if release else ("-debug" if debug_sign else ("-dev" if dev else "-personal"))) + ("-unsigned" if unsigned and not debug_sign else "")))
 shutil.copy2(apk, final)
 print("package:", final, os.path.getsize(final), "bytes")
 if release and not unsigned:

@@ -1148,7 +1148,7 @@
                 TV.player.selectTrack("AUDIO", a.index); TV.log("audio track " + a.index + " (" + a.lang + ")"); closePop();
             } };
         });
-        if (TV.WINDOWS && mode === "vod" && TV.audioStage && TV.audioStage.canTune()) {
+        if ((TV.WINDOWS || (TV.ANDROID && !TV.IOS)) && mode === "vod" && TV.audioStage && TV.audioStage.canTune()) {
             items.unshift({
                 label: "Atmos Soundstage",
                 sub: TV.audioStage.summary() + " · Adjust live",
@@ -1356,10 +1356,10 @@
         if (TV.WINDOWS && s.audioSpatialFormat) {
             row("Windows spatial sound", s.audioSpatialFormat);
         }
-        if (TV.WINDOWS && s.objectStatus) {
+        if ((TV.WINDOWS || (TV.ANDROID && !TV.IOS)) && s.objectStatus) {
             row("Headphone rendering", s.objectStatus);
             if (s.objectStage) row("Headphone soundstage", s.objectStage);
-            if (+s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
+            if (TV.WINDOWS && +s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
         row("Audio delivery", s.audioDelivery);
@@ -1458,10 +1458,10 @@
         if (typeof hideCast === "function") hideCast();
         if (!TV.audioStage || !TV.audioStage.canTune()) { closePop(); return; }
         clearInterval(lineTimer);
-        var fields = TV.audioStage.fields;
-        var before = TV.audioStage.values();
-        before.push(TV.audioStage.read(fields[4]));
-        pop = { kind: "stage", index: 1, before: before, values: before.slice(), compare: false };
+        var brirReady = !!(TV.audioStage.brirReady && TV.audioStage.brirReady());
+        var fields = brirReady ? TV.audioStage.fields : TV.audioStage.fields.slice(0, 7);
+        var before = (TV.audioStage.allValues ? TV.audioStage.allValues() : TV.audioStage.values().concat(TV.audioStage.read(fields[4]))).slice(0, fields.length);
+        pop = { kind: "stage", index: 1, fields: fields, before: before, values: before.slice(), compare: false };
         var actions = ["Compare with saved", "Reset to defaults", "Save and close"];
         root.classList.add("is-tuning");
         popEl.className = "osd__pop is-on is-tone is-stage";
@@ -1479,7 +1479,7 @@
     function updateStagePanel() {
         if (!pop || pop.kind !== "stage" || !TV.audioStage) return;
         var listBox = popEl.querySelector(".osd__poplist"), rows = listBox.children;
-        var fields = TV.audioStage.fields, values = pop.compare ? pop.before : pop.values;
+        var fields = pop.fields || TV.audioStage.fields, values = pop.compare ? pop.before : pop.values;
         for (var i = 0; i < rows.length; i++) {
             rows[i].classList.toggle("is-focused", i === pop.index);
             if (i < fields.length) {
@@ -1491,8 +1491,11 @@
         }
         rows[fields.length].querySelector("b").textContent = pop.compare ? "Show adjustments" : "Compare with saved";
         rows[rows.length - 1].querySelector("b").textContent = pop.compare ? "Keep saved soundstage" : "Save and close";
+        var brirActive = values.length > 7 && values[7] === "brir";
         popEl.querySelector(".osd__pophint").textContent = pop.compare ? "Comparing with saved soundstage" :
-            (TV.player.state() === "PAUSED" ? "Resume playback to hear changes live" : (touchUi() ? "Tap arrows to adjust live · Back cancels" : "◀ ▶ Adjust live  ·  Back cancels"));
+            (TV.player.state() === "PAUSED" ? "Resume playback to hear changes live" :
+            (brirActive ? "Studio BRIR uses measured BBC room acoustics · Width/Ambience/DF-EQ apply in Virtual Room" :
+            (touchUi() ? "Tap arrows to adjust live · Back cancels" : "◀ ▶ Adjust live  ·  Back cancels")));
         var row = rows[pop.index];
         if (row.offsetTop < listBox.scrollTop) listBox.scrollTop = row.offsetTop;
         else if (row.offsetTop + row.offsetHeight > listBox.scrollTop + listBox.clientHeight)
@@ -1501,7 +1504,7 @@
 
     function stageAction(i, step) {
         if (!pop || pop.kind !== "stage" || !TV.audioStage) return;
-        var fields = TV.audioStage.fields;
+        var fields = pop.fields || TV.audioStage.fields;
         if (i < 0 || i >= fields.length + 3) return;
         pop.index = i;
         var wasComparing = pop.compare;
@@ -1527,7 +1530,7 @@
             pop.compare = !pop.compare;
         } else if (i === fields.length + 1) {
             var dp = TV.audioStage.presets.cinema;
-            pop.values = ["cinema", dp[0], dp[1], dp[2], "0"];
+            pop.values = ["cinema", dp[0], dp[1], dp[2], "0", "natural", "0", "virtual"].slice(0, fields.length);
             pop.compare = false;
         } else if (pop.compare) {
             closePop(); return;
@@ -1713,7 +1716,7 @@
         if (pop.split) { toneAction(pop.index, 0); return; }
         if (pop.kind === "stage") {
             if (TV.isBack(code)) { closePop(); return; }
-            var sFields = TV.audioStage.fields;
+            var sFields = pop.fields || TV.audioStage.fields;
             if (code === K.UP || code === K.DOWN) {
                 var sNext = pop.index + (code === K.DOWN ? 1 : -1);
                 if (sNext < 0 || sNext >= sFields.length + 3) { TV.sound.edge(); return; }

@@ -455,6 +455,10 @@
                     try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
                 } else if (TV.ANDROID) {
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", TV.pref(TV.IOS ? "iosAudioMode" : "androidAudioMode") || "auto"); } catch (e) {}
+                    if (!TV.IOS && TV.audioStage && TV.audioStage.packReady && TV.audioStage.packReady()) {
+                        try { av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
+                    }
                 }
                 if (opts && opts.title) { try { av.setStreamingProperty("AURA_TITLE", String(opts.title)); } catch (e) {} }
             }
@@ -1071,18 +1075,41 @@
           options: [["direct", "Direct (Dry)"], ["studio", "Studio"], ["cinema", "Cinema"], ["wide", "Wide Theater"], ["custom", "Custom"]],
           help: "Direct uses dry headphone rendering. Cinema and Wide Theater add early reflections and room ambience." },
         { key: "winAudioStageWidth", label: "Soundstage Width", def: "50", options: pctOptions,
-          help: "Changes simulated room size, distance and early reflections. Try higher width with lower ambience for clearer separation." },
+          help: "Changes simulated room size, distance and early reflections. Distance-compensated so widening the stage does not boost reverb on voices." },
         { key: "winAudioStageAmbience", label: "Room Ambience", def: "40", options: pctOptions,
-          help: "Controls room reverb. Lower it if dialogue sounds too distant." },
+          help: "Controls room reverb tail. Lower it for tighter, cleaner dialogue." },
         { key: "winAudioStageGeometry", label: "Ceiling & Fronts", def: "cube",
           options: [["cube", "Wide Fronts"], ["sphere", "High Ceiling"]],
           help: "Changes how the headphone renderer maps virtual positions onto a cube or sphere." },
         { key: "winBass", label: "Headphone bass", def: "0",
-          options: [["0", "Reference"], ["1", "+1 dB"], ["2", "+2 dB"], ["3", "+3 dB"], ["4", "+4 dB"], ["5", "+5 dB"], ["6", "+6 dB"]] }
+          options: [["0", "Reference"], ["1", "+1 dB"], ["2", "+2 dB"], ["3", "+3 dB"], ["4", "+4 dB"], ["5", "+5 dB"], ["6", "+6 dB"]] },
+        { key: "winAudioStageDialogue", label: "Dialogue Focus", def: "natural",
+          options: [["natural", "Natural"], ["dry", "Dry Center"]],
+          help: "Dry Center routes the center dialogue channel straight to both ears with zero room reverb or reflections while surrounds, heights and Atmos objects keep the full soundstage." },
+        { key: "winAudioStageDfEq", label: "Diffuse-Field EQ", def: "0",
+          options: [["0", "Off"], ["1", "On"]],
+          help: "Equalizes the KEMAR HRTF diffuse-field response for more neutral timbre while keeping spatial cues. Applies in Virtual Room mode." },
+        { key: "winAudioStageRoom", label: "Acoustic Room", def: "virtual",
+          options: [["virtual", "Virtual Room (KEMAR)"], ["brir", "Studio BRIR · BBC KU100"]],
+          help: "Virtual Room renders objects through a tunable synthetic room. Studio BRIR renders through the measured BBC R&D 9.1.4 listening room (install in Audio settings)." }
     ];
     function stageRead(field) {
         var v = TV.pref(field.key);
         return field.options.some(function (o) { return o[0] === v; }) ? v : field.def;
+    }
+    function stagePackReady() {
+        try {
+            if (!global.APLAndroid || !global.APLAndroid.audioStatus) return false;
+            var st = JSON.parse(global.APLAndroid.audioStatus() || "{}") || {};
+            return st.objectPack === "ready";
+        } catch (e) { return false; }
+    }
+    function stageBrirReady() {
+        try {
+            if (!TV.WINDOWS || !global.APLAndroid || !global.APLAndroid.audioStatus) return false;
+            var st = JSON.parse(global.APLAndroid.audioStatus() || "{}") || {};
+            return st.brirPack === "ready";
+        } catch (e) { return false; }
     }
     function stageValues(values) {
         var preset = values ? values[0] : stageRead(stageFields[0]);
@@ -1095,21 +1122,50 @@
         var g = values && values.length >= 4 ? values[3] : stageRead(stageFields[3]);
         return ["custom", w, a, g];
     }
+    function stageExtras(values) {
+        if (values && values.length >= 6) {
+            return [
+                values[5] === "dry" ? "dry" : "natural",
+                values[6] === "1" ? "1" : "0",
+                values[7] === "brir" ? "brir" : "virtual"
+            ];
+        }
+        if (values) return ["natural", "0", "virtual"];
+        return [
+            stageRead(stageFields[5]),
+            stageRead(stageFields[6]),
+            stageBrirReady() ? stageRead(stageFields[7]) : "virtual"
+        ];
+    }
+    function stageAllValues() {
+        var base = stageValues();
+        var ex = stageExtras();
+        return [base[0], base[1], base[2], base[3], stageRead(stageFields[4]), ex[0], ex[1], ex[2]];
+    }
     function stageSpec(values) {
-        return stageValues(values).join(",");
+        var base = stageValues(values);
+        var ex = stageExtras(values);
+        if (ex[0] === "natural" && ex[1] === "0" && ex[2] === "virtual") return base.join(",");
+        return base.concat(ex).join(",");
     }
     function stageSummary(values) {
         var v = stageValues(values);
-        if (v[1] === "0" && v[2] === "0" && v[3] !== "sphere") return "Direct (Dry)";
+        var ex = stageExtras(values);
+        if (ex[2] === "brir") return "Studio BRIR · BBC KU100" + (ex[0] === "dry" ? " · Dry Center" : "");
+        if (v[1] === "0" && v[2] === "0" && v[3] !== "sphere" && ex[0] !== "dry" && ex[1] !== "1") return "Direct (Dry)";
         var names = { direct: "Direct", studio: "Studio", cinema: "Cinema", wide: "Wide Theater", custom: "Custom" };
-        return (names[v[0]] || "Custom") + " · " + v[1] + "% width · " + v[2] + "% ambience" + (v[3] === "sphere" ? " · High Ceiling" : "");
+        return (names[v[0]] || "Custom") + " · " + v[1] + "% width · " + v[2] + "% ambience" +
+            (v[3] === "sphere" ? " · High Ceiling" : "") +
+            (ex[0] === "dry" ? " · Dry Center" : "") +
+            (ex[1] === "1" ? " · DF-EQ" : "");
     }
     TV.audioStage = {
         fields: stageFields, presets: STAGE_PRESETS, read: stageRead, values: stageValues,
+        allValues: stageAllValues, packReady: stagePackReady, brirReady: stageBrirReady,
         spec: stageSpec, summary: stageSummary,
         canTune: function () {
-            if (!TV.WINDOWS || !global.APLAndroid) return false;
-            var mode = TV.pref("winAudioMode") || "auto";
+            if ((!TV.WINDOWS && (!TV.ANDROID || TV.IOS)) || !global.APLAndroid) return false;
+            var mode = TV.pref(TV.WINDOWS ? "winAudioMode" : "androidAudioMode") || "auto";
             if (mode !== "auto" && mode !== "objects") return false;
             try {
                 var st = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {};
@@ -1117,7 +1173,7 @@
             } catch (e) { return false; }
         },
         apply: function (values) {
-            if (!TV.WINDOWS || !global.APLAndroid) return false;
+            if ((!TV.WINDOWS && (!TV.ANDROID || TV.IOS)) || !global.APLAndroid) return false;
             var spec = stageSpec(values);
             try {
                 if (values && values.length > 4 && global.APLAndroid.property)

@@ -929,8 +929,22 @@ public class MainActivity extends Activity {
             if ("AURA_LIVE".equals(key)) {
                 return;
             }
+            if ("AURA_IS_LIVE".equals(key)) {
+                if (player != null) player.setIsLive("1".equals(value));
+                return;
+            }
             if ("AURA_AUDIO_MODE".equals(key)) {
                 if (player != null) player.setAudioMode(value);
+                return;
+            }
+            if ("AURA_AUDIO_STAGE".equals(key)) {
+                if (player != null) player.setAudioStage(value);
+                return;
+            }
+            if ("AURA_HEADPHONE_BASS".equals(key)) {
+                int gain = 0;
+                try { gain = Integer.parseInt(value != null ? value.trim() : "0"); } catch (Throwable ignored) {}
+                if (player != null) player.setHeadphoneBass(gain);
                 return;
             }
             if ("AURA_AFR".equals(key)) {
@@ -946,6 +960,8 @@ public class MainActivity extends Activity {
         }
         /* 1.0.11: Stream Info and the Quality button */
         @JavascriptInterface public String stats() { return player != null ? player.stats() : "{}"; }
+        @JavascriptInterface public String audioStatus() { return player != null ? player.audioStatusJson() : "{\"objectPack\":\"unavailable\"}"; }
+        @JavascriptInterface public boolean adjustAudioStage(String spec) { return player != null && player.adjustAudioStage(spec); }
         @JavascriptInterface public String audioVad() { return player != null ? player.audioVadJson() : "{}"; }
         @JavascriptInterface public String videoTracks() { return player != null ? player.videoJson() : "{}"; }
         @JavascriptInterface public void selectVideo(int index) { if (player != null) player.selectVideo(index); }

@@ -101,6 +101,9 @@ internal static class SelfTests
                         player.SetProperty("AURA_HEADPHONE_BASS", "3");
                         Assert(player.AdjustAudioStage("wide,80,60,sphere"), "Live OSC wide soundstage update");
                         Assert(player.StatsJson().Contains("Wide Theater"), "Stats show updated Wide Theater soundstage");
+                        Assert(player.AdjustAudioStage("custom,80,20,sphere,dry,1,virtual"), "Live OSC Dry Center + DF-EQ soundstage update");
+                        string dryStats = player.StatsJson();
+                        Assert(dryStats.Contains("Dry Center") && dryStats.Contains("DF-EQ"), "Stats show Dry Center + DF-EQ");
                         Assert(player.AdjustAudioStage("direct,0,0,cube"), "Live OSC direct soundstage update");
                         Assert(player.StatsJson().Contains("Direct (Dry)"), "Stats show Direct soundstage");
                     }
@@ -295,6 +298,11 @@ internal static class SelfTests
             try { WindowsObjectAudio.Extract(untrusted, untrusted, untrusted); }
             catch (InvalidDataException) { rejected = true; }
             Assert(rejected, "Reject unverified object packs before extraction");
+
+            bool brirRejected = false;
+            try { WindowsObjectAudio.VerifyBrir(untrusted); }
+            catch (InvalidDataException) { brirRejected = true; }
+            Assert(brirRejected, "Reject unverified Studio BRIR SOFA files");
         }
         finally { File.Delete(untrusted); }
 
@@ -351,9 +359,10 @@ internal static class SelfTests
         string s6 = MpvPlayer.FormatAudioOutputSummary("spatial", "wasapi", "", "", 0);
         Assert(!s6.Contains("7.1") && s6.Contains("Format pending"), "Unavailable audio channel layout is never fabricated as 7.1");
 
-        // Headphone Atmos Soundstage profiles, Omniphony v0.8.0 YAML, and loopback OSC 1.0 #bundle
+        // Headphone Atmos Soundstage profiles, Omniphony v0.8.0 YAML, Dry Center, DF-EQ, BRIR, and loopback OSC 1.0
         var defStage = WindowsSoundstage.Parse(null);
-        Assert(defStage.Preset == "cinema" && defStage.WidthPct == 50 && defStage.AmbiencePct == 40 && !defStage.Sphere,
+        Assert(defStage.Preset == "cinema" && defStage.WidthPct == 50 && defStage.AmbiencePct == 40 && !defStage.Sphere &&
+            !defStage.DryDialogue && !defStage.DiffuseFieldEq && !defStage.BrirRoom,
             "Default Soundstage is Cinema 50%/40% Wide Fronts");
         Assert(defStage.ReflectionsEnabled && defStage.ReverbEnabled && defStage.UnitScaleM is >= 3.0f and <= 4.0f,
             "Cinema Soundstage enables externalization in Omniphony's 3-4m room stage");
@@ -369,9 +378,30 @@ internal static class SelfTests
         Assert(wide.UnitScaleM > defStage.UnitScaleM && wide.ReverbLevel > defStage.ReverbLevel,
             "Stage scale and ambience grow monotonically across presets");
 
+        // Distance-compensated reverb keeps effective reverb constant when widening stage at fixed Ambience
+        var narrow20 = WindowsSoundstage.Parse("custom,30,20,cube");
+        var wide20 = WindowsSoundstage.Parse("custom,80,20,sphere");
+        float effNarrow = narrow20.ReverbLevel * Math.Clamp(narrow20.UnitScaleM / 1.5f, 1f, 4f);
+        float effWide = wide20.ReverbLevel * Math.Clamp(wide20.UnitScaleM / 1.5f, 1f, 4f);
+        Assert(Math.Abs(effNarrow - effWide) < 0.01f && wide20.ReverbLevel < narrow20.ReverbLevel,
+            "Reverb level compensates for unit_scale_m so wide soundstage does not amplify vocal reverb");
+
         var dryWide = WindowsSoundstage.Parse("custom,100,0,cube");
         Assert(dryWide.Preset == "custom" && dryWide.ReflectionsEnabled && !dryWide.ReverbEnabled && dryWide.RoomWidthM == 14.0f,
             "Custom 100% width / 0% ambience allows wide reflections with bone-dry dialogue");
+
+        var sweetSpot = WindowsSoundstage.Parse("custom,80,20,sphere,dry,1,virtual");
+        Assert(sweetSpot.DryDialogue && sweetSpot.DiffuseFieldEq && !sweetSpot.BrirRoom &&
+            WindowsSoundstage.FormatSpec(sweetSpot) == "custom,80,20,sphere,dry,1,virtual" &&
+            WindowsSoundstage.DisplayLabel(sweetSpot).Contains("Dry Center") &&
+            WindowsSoundstage.DisplayLabel(sweetSpot).Contains("DF-EQ"),
+            "Extended Soundstage spec parses and formats Dry Center + Diffuse-Field EQ");
+
+        var brirProf = WindowsSoundstage.Parse("cinema,50,40,cube,dry,0,brir");
+        Assert(brirProf.BrirRoom && brirProf.DryDialogue &&
+            WindowsSoundstage.DisplayLabel(brirProf, brirAvailable: true) == "Studio BRIR · BBC KU100 · Dry Center" &&
+            !WindowsSoundstage.DisplayLabel(brirProf, brirAvailable: false).Contains("BRIR"),
+            "Studio BRIR label only reports BRIR when the verified SOFA room is installed");
 
         var clamped = WindowsSoundstage.Parse("custom,999,-25,sphere");
         Assert(clamped.WidthPct == 100 && clamped.AmbiencePct == 0 && clamped.Sphere &&
@@ -380,14 +410,22 @@ internal static class SelfTests
             clamped.ReverbRt60S is >= 0.1f and <= 3f && clamped.ReverbSize is >= 0.5f and <= 2f,
             "Soundstage parameters always stay inside Omniphony v0.8.0 bounds");
 
-        string yaml = WindowsSoundstage.BuildYaml(wide, 51234);
+        string yaml = WindowsSoundstage.BuildYaml(sweetSpot, 51234, "C:\\Rooms\\bbcrdlr_systemG.sofa");
         Assert(yaml.Contains("osc: true") && yaml.Contains("osc_bind: \"127.0.0.1\"") && yaml.Contains("osc_rx_port: 51234") &&
-            yaml.Contains("output_mode: binaural") && yaml.Contains("sphere_coordinates: true") &&
-            yaml.Contains("room_width_m: 12") && yaml.Contains("wall_cutoff_hz: 5500") &&
-            yaml.Contains("rt60_low_ratio: 1.35") && yaml.Contains("rt60_high_ratio: 0.5"),
-            "Generated Omniphony YAML matches v0.8.0 schema with loopback-only OSC");
+            yaml.Contains("output_mode: binaural") && yaml.Contains("hrir_source: saf") &&
+            yaml.Contains("brir_sofa_path: \"C:/Rooms/bbcrdlr_systemG.sofa\"") &&
+            yaml.Contains("current_layout:") && yaml.Contains("name: TBR") &&
+            yaml.Contains("sphere_coordinates: true") && yaml.Contains("diffuse_field_eq: true") &&
+            yaml.Contains("room_width_m: 12") && yaml.Contains("wall_cutoff_hz: 3960") &&
+            yaml.Contains("rt60_low_ratio: 1.35") && yaml.Contains("rt60_high_ratio: 0.45") &&
+            yaml.Contains("placement:") && yaml.Contains("name: C,") && yaml.Contains("spatialize: false"),
+            "Generated Omniphony YAML matches v0.8.0 schema with Dry Center, DF-EQ, and 14-speaker BRIR layout");
 
-        byte[] oscPacket = WindowsSoundstage.EncodeOscOptions(wide);
+        string brirYaml = WindowsSoundstage.BuildYaml(brirProf, 51234, "C:/Rooms/bbcrdlr_systemG.sofa");
+        Assert(brirYaml.Contains("hrir_source: brir") && brirYaml.Contains("brir_sofa_path: \"C:/Rooms/bbcrdlr_systemG.sofa\""),
+            "BRIR profile enables hrir_source: brir with verified SOFA path");
+
+        byte[] oscPacket = WindowsSoundstage.EncodeOscOptions(sweetSpot);
         Assert((oscPacket.Length & 3) == 0 && oscPacket.Length > 128, "OSC options packet is 4-byte aligned");
         int addrNul = Array.IndexOf(oscPacket, (byte)0);
         Assert(Encoding.UTF8.GetString(oscPacket, 0, addrNul) == "/omniphony/control/options",
@@ -395,8 +433,8 @@ internal static class SelfTests
         int tagStart = ((addrNul + 1) + 3) & ~3;
         int tagNul = Array.IndexOf(oscPacket, (byte)0, tagStart);
         string typeTags = Encoding.ASCII.GetString(oscPacket, tagStart, tagNul - tagStart);
-        Assert(typeTags.StartsWith(",") && typeTags.Length == 1 + 30,
-            "OSC options packet carries 15 (key, value) pairs");
+        Assert(typeTags.StartsWith(",") && typeTags.Length == 1 + 32,
+            "OSC options packet carries 16 (key, value) pairs");
         int argOff = ((tagNul + 1) + 3) & ~3;
         var parsedKeys = new Dictionary<string, double>();
         for (int ti = 1; ti < typeTags.Length; ti += 2)
@@ -411,24 +449,29 @@ internal static class SelfTests
             argOff += 4;
             parsedKeys[k] = v;
         }
-        Assert(argOff == oscPacket.Length && parsedKeys.Count == 15 &&
-            Math.Abs(parsedKeys["binaural_unit_scale_m"] - wide.UnitScaleM) < 0.001 &&
+        Assert(argOff == oscPacket.Length && parsedKeys.Count == 16 &&
+            Math.Abs(parsedKeys["binaural_unit_scale_m"] - sweetSpot.UnitScaleM) < 0.001 &&
             parsedKeys["binaural_sphere_coordinates"] == 1 &&
-            Math.Abs(parsedKeys["reflections_room_width_m"] - wide.RoomWidthM) < 0.001 &&
+            parsedKeys["binaural_diffuse_field_eq"] == 1 &&
+            Math.Abs(parsedKeys["reflections_room_width_m"] - sweetSpot.RoomWidthM) < 0.001 &&
             parsedKeys["reflections_enabled"] == 1 &&
-            Math.Abs(parsedKeys["reverb_rt60_s"] - wide.ReverbRt60S) < 0.001 &&
+            Math.Abs(parsedKeys["reverb_rt60_s"] - sweetSpot.ReverbRt60S) < 0.001 &&
             parsedKeys["reverb_enabled"] == 1,
-            "OSC options packet decodes all 15 Omniphony v0.8.0 binaural keys and values accurately");
+            "OSC options packet decodes all 16 Omniphony v0.8.0 binaural keys and values accurately");
 
-        // Real loopback UDP round-trip test for live Soundstage OSC delivery
+        // Real loopback UDP round-trip test for live Soundstage, Dry Center placement, and HRIR/BRIR OSC delivery
         using (var rx = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
         {
             rx.Client.ReceiveTimeout = 1000;
             int port = ((IPEndPoint)rx.Client.LocalEndPoint!).Port;
-            Assert(WindowsSoundstage.SendLiveOsc(port, wide), "Loopback OSC SendLiveOsc succeeds");
+            Assert(WindowsSoundstage.SendLiveOsc(port, sweetSpot, "C:/Rooms/bbcrdlr_systemG.sofa"), "Loopback OSC SendLiveOsc succeeds");
             IPEndPoint? from = null;
-            byte[] got = rx.Receive(ref from);
-            Assert(got.SequenceEqual(oscPacket), "Loopback UDP listener receives exact /omniphony/control/options packet");
+            byte[] got1 = rx.Receive(ref from);
+            byte[] got2 = rx.Receive(ref from);
+            byte[] got3 = rx.Receive(ref from);
+            Assert(got1.SequenceEqual(oscPacket), "Loopback UDP receives exact /omniphony/control/options packet");
+            Assert(got2.SequenceEqual(WindowsSoundstage.EncodeOscPlacementLayout(true)), "Loopback UDP receives Dry Center placement packet");
+            Assert(got3.SequenceEqual(WindowsSoundstage.EncodeOscHrirSource(false, "C:/Rooms/bbcrdlr_systemG.sofa")), "Loopback UDP receives HRIR source packet");
         }
     }
 

@@ -10,7 +10,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    var objectAudioTimer = null;
+    var objectAudioTimer = null, brirTimer = null;
     function watchObjectPack() {
         if (objectAudioTimer) return;
         objectAudioTimer = setTimeout(function checkPack() {
@@ -26,6 +26,22 @@
                 : "Headphone pack unavailable. Retry in Audio settings.");
             if (visible && pages.length) redraw();
         }, 1500);
+    }
+    function watchBrirPack() {
+        if (brirTimer) return;
+        brirTimer = setTimeout(function checkBrir() {
+            brirTimer = null;
+            var status = {};
+            try { status = JSON.parse(global.APLAndroid.audioStatus()); } catch (e) {}
+            if (status.brirPack === "installing") {
+                brirTimer = setTimeout(checkBrir, 2000);
+                return;
+            }
+            TV.toast(status.brirPack === "ready"
+                ? "BBC Studio BRIR room installed. Switch Acoustic Room in Audio settings or live during playback."
+                : "Studio BRIR download failed. Retry in Audio settings.");
+            if (visible && pages.length) redraw();
+        }, 2000);
     }
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
     var pane = "left", catIdx = 0, catEls = [], catIds = [], catDescEl = null, rightHeadEl = null, mobileDrill = false;
@@ -838,6 +854,48 @@
                         }
                     });
                 });
+                [5, 6].forEach(function (fi) {
+                    var f = stFields[fi];
+                    if (!f) return;
+                    audioRows.push({
+                        label: f.label,
+                        acc: "chevron",
+                        value: optLabel(f, TV.audioStage.read(f)),
+                        desc: f.help,
+                        run: function () {
+                            choose(f.label, f.key, f.options, applyStagePref);
+                        }
+                    });
+                });
+                if (aStatus.brirPack === "ready" && stFields[7]) {
+                    var rf = stFields[7];
+                    audioRows.push({
+                        label: rf.label,
+                        acc: "chevron",
+                        value: optLabel(rf, TV.audioStage.read(rf)),
+                        desc: rf.help,
+                        run: function () {
+                            choose(rf.label, rf.key, rf.options, applyStagePref);
+                        }
+                    });
+                } else if (aStatus.brirPack && aStatus.brirPack !== "ready") {
+                    var brirInstalling = aStatus.brirPack === "installing";
+                    if (brirInstalling) watchBrirPack();
+                    audioRows.push({
+                        label: "Studio BRIR room (BBC R&D)",
+                        value: brirInstalling ? "Downloading…" : aStatus.brirPack === "available" ? "Install · 262 MB" : "Retry · " + aStatus.brirPack,
+                        acc: "chevron",
+                        desc: "Optional measured ITU-R BS.1116 9.1.4 studio listening room (Neumann KU100, CC BY-SA 4.0) from BBC R&D. Renders Atmos through 13 real measured studio loudspeakers for true outside-the-head acoustics.",
+                        run: function () {
+                            if (brirInstalling) return;
+                            try {
+                                global.APLAndroid.property("AURA_INSTALL_BRIR", "install");
+                                watchBrirPack();
+                                redraw();
+                            } catch (e) { TV.toast("Could not start Studio BRIR download."); }
+                        }
+                    });
+                }
             }
             if (objectReady && (winMode === "objects" || winMode === "auto")) {
                 var bass = +TV.pref("winBass") || 0;
@@ -891,15 +949,94 @@
         }
         if (TV.ANDROID && !TV.WINDOWS) {
             var modeKey = TV.IOS ? "iosAudioMode" : "androidAudioMode";
+            var andStatus = {};
+            if (!TV.IOS && global.APLAndroid && global.APLAndroid.audioStatus) {
+                try { andStatus = JSON.parse(global.APLAndroid.audioStatus() || "{}") || {}; } catch (e) {}
+            }
+            var andObjReady = !TV.IOS && andStatus.objectPack === "ready";
+            var andMode = TV.pref(modeKey) || "auto";
             var outputChoices = [["auto", "Automatic (Recommended)"], ["stereo", TV.IOS ? "Prefer stereo" : "Stereo PCM"]];
             if (!TV.IOS) outputChoices.push(["pcm", "Decode to PCM"]);
-            var outputChoice = outputChoices.filter(function (x) { return x[0] === TV.pref(modeKey); })[0] || outputChoices[0];
+            if (andObjReady) outputChoices.splice(1, 0, ["objects", "Atmos objects (Headphones · Binaural)"]);
+            var outputChoice = outputChoices.filter(function (x) { return x[0] === andMode; })[0] || outputChoices[0];
             audioRows.push({
                 label: "Audio Output", value: outputChoice[1], acc: "chevron",
                 desc: TV.IOS ? "iOS chooses the route and channel count. Stereo requests two channels where supported. Applies on next play." :
+                    andObjReady ? "Automatic uses Atmos object binaural rendering on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to force binaural rendering on any output, or PCM/Stereo for standard decoding." :
                     "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
-                run: function () { choose("Audio Output", modeKey, outputChoices); }
+                run: function () {
+                    choose("Audio Output", modeKey, outputChoices, function () {
+                        try { global.APLAndroid.property("AURA_AUDIO_MODE", TV.pref(modeKey) || "auto"); } catch (e) {}
+                    });
+                }
             });
+            if (andObjReady && (andMode === "auto" || andMode === "objects") && TV.audioStage) {
+                var aStFields = TV.audioStage.fields;
+                var aStVals = TV.audioStage.values();
+                var aApplyStage = function () { try { TV.audioStage.apply(); } catch (e) {} };
+                var aOptLabel = function (field, val) {
+                    var hit = field.options.filter(function (o) { return o[0] === val; })[0];
+                    return hit ? hit[1] : val;
+                };
+                audioRows.push({
+                    label: "Atmos Soundstage",
+                    acc: "chevron",
+                    value: aOptLabel(aStFields[0], aStVals[0]),
+                    desc: aStFields[0].help + " Also adjustable live during playback from the Audio menu.",
+                    run: function () {
+                        choose("Atmos Soundstage", aStFields[0].key, aStFields[0].options.slice(0, 4), function () {
+                            var pk = TV.pref(aStFields[0].key) || "cinema";
+                            var pr = TV.audioStage.presets[pk];
+                            if (pr) {
+                                TV.setPref(aStFields[1].key, pr[0]);
+                                TV.setPref(aStFields[2].key, pr[1]);
+                                TV.setPref(aStFields[3].key, pr[2]);
+                            }
+                            aApplyStage();
+                        });
+                    }
+                });
+                [1, 2, 3].forEach(function (fi) {
+                    var f = aStFields[fi];
+                    audioRows.push({
+                        label: f.label, acc: "chevron", value: aOptLabel(f, aStVals[fi]), desc: f.help,
+                        run: function () {
+                            choose(f.label, f.key, f.options, function () {
+                                var curW = TV.audioStage.read(aStFields[1]);
+                                var curA = TV.audioStage.read(aStFields[2]);
+                                var curG = TV.audioStage.read(aStFields[3]);
+                                var matched = "custom";
+                                Object.keys(TV.audioStage.presets).forEach(function (pk) {
+                                    var pv = TV.audioStage.presets[pk];
+                                    if (pv[0] === curW && pv[1] === curA && pv[2] === curG) matched = pk;
+                                });
+                                TV.setPref(aStFields[0].key, matched);
+                                aApplyStage();
+                            });
+                        }
+                    });
+                });
+                [5, 6].forEach(function (fi) {
+                    var f = aStFields[fi];
+                    if (!f) return;
+                    audioRows.push({
+                        label: f.label, acc: "chevron", value: aOptLabel(f, TV.audioStage.read(f)), desc: f.help,
+                        run: function () { choose(f.label, f.key, f.options, aApplyStage); }
+                    });
+                });
+                var aBass = +TV.pref("winBass") || 0;
+                audioRows.push({
+                    label: "Atmos headphone bass",
+                    value: aBass ? "+" + aBass + " dB" : "Reference",
+                    acc: "chevron",
+                    desc: "90 Hz low shelf for rendered Atmos objects only. Both ears use the same filter with matched headroom.",
+                    run: function () {
+                        choose("Atmos headphone bass", "winBass", aStFields[4].options, function () {
+                            try { global.APLAndroid.property("AURA_HEADPHONE_BASS", String(TV.pref("winBass"))); } catch (e) {}
+                        });
+                    }
+                });
+            }
         }
         audioRows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),
             run: function () { choose(T("Audio Language"), "audioLang", [["auto", T("Screen Language")], ["orig", T("Original Version")]].concat(langChoices())); } });
