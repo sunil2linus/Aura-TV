@@ -77,6 +77,8 @@ internal static class SelfTests
                     if (!output.StartsWith("WASAPI Shared") || output.Contains("pending") ||
                         player.PositionMs() < 250) continue;
                     if (mode == "objects" && (count.GetInt32() == 0 || !output.Contains("stereo"))) continue;
+                    if (mode == "objects")
+                        Assert(WindowsObjectAudio.OverlayIsHidden(), "Atmos renderer must not draw over the movie");
                     Assert(mode == "objects" || count.GetInt32() == 0, "No stale objects after changing engine");
                     Console.WriteLine($"{mode} · {count.GetInt32()} objects · {output}");
                     readyAudio = true;

@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -22,6 +23,23 @@ internal static class WindowsObjectAudio
     private static int _busy;
     private static volatile string? _failure;
     private static MpvNative? _engine;
+    private static readonly string RendererPath = Path.Combine(Folder, "orender.dll");
+    private static IntPtr _renderer;
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void SetOverlayEnabled(int enabled);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate nuint RenderOverlay(uint width, uint height, IntPtr buffer, nuint capacity);
+
+    // The renderer reports the required drawing size even with no output buffer.
+    internal static bool OverlayIsHidden()
+    {
+        if (_renderer == IntPtr.Zero) return false;
+        var render = Marshal.GetDelegateForFunctionPointer<RenderOverlay>(
+            NativeLibrary.GetExport(_renderer, "orender_overlay_ass"));
+        return render(1280, 720, IntPtr.Zero, 0) == 0;
+    }
 
     internal static string State => Volatile.Read(ref _busy) != 0 ? "installing" :
         _failure ?? (File.Exists(Path.Combine(Folder, Decoder)) ? "ready" : "available");
@@ -36,6 +54,10 @@ internal static class WindowsObjectAudio
             try
             {
                 Verify(Folder);
+                // Keep the verified module loaded alongside libmpv. Its overlay
+                // state belongs to the process and is shared across sessions.
+                _renderer = NativeLibrary.Load(RendererPath, typeof(WindowsObjectAudio).Assembly,
+                    DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
                 return _engine = new MpvNative(Path.Combine(Folder, "libmpv-2.dll"));
             }
             catch (Exception) { _failure = "unavailable"; return null; }
@@ -49,7 +71,12 @@ internal static class WindowsObjectAudio
             if (api.mpv_set_option_string(ctx, name, value) < 0)
                 throw new InvalidOperationException("Unsupported object renderer option " + name);
         }
-        Option("ad-orender-library", Path.Combine(Folder, "orender.dll"));
+        // Disable only Omniphony's room, labels and trails before mpv starts.
+        // Set the master flag explicitly so reopening a file cannot toggle it on.
+        var setOverlay = Marshal.GetDelegateForFunctionPointer<SetOverlayEnabled>(
+            NativeLibrary.GetExport(_renderer, "orender_overlay_set_enabled"));
+        setOverlay(0);
+        Option("ad-orender-library", RendererPath);
         Option("ad-orender-config", Path.Combine(Folder, "headphones.yaml"));
         Option("ad-orender-bridge-path", Path.Combine(Folder, Decoder));
         Option("ad-orender-osc", "no");
