@@ -968,6 +968,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String stats() { return player != null ? player.stats() : "{}"; }
         // The app alone knows the address and the hashes: the page can only ask for the install.
         @JavascriptInterface public boolean installObjectPack() { return ObjectAudioRenderer.installPack(getApplicationContext()); }
+        @JavascriptInterface public boolean installStudioRoom() { return StudioRoom.install(getApplicationContext()); }
         @JavascriptInterface public String audioStatus() { return player != null ? player.audioStatusJson() : "{\"objectPack\":\"unavailable\"}"; }
         // True: changed in place. False: the page opens the file again.
         @JavascriptInterface public boolean setAuraAtmos(boolean on) { return player != null && player.setAuraAtmos(on); }

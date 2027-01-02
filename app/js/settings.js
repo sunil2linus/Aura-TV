@@ -53,7 +53,8 @@
                 return;
             }
             TV.toast(status.brirPack === "ready"
-                ? "BBC Studio BRIR room installed. Switch Acoustic Room in Audio settings or live during playback."
+                ? TV.WINDOWS ? "BBC Studio BRIR room installed. Switch Acoustic Room in Audio settings or live during playback."
+                    : "BBC studio room installed. Choose it under Acoustic Room. It is there from the next video on."
                 : "Studio BRIR download failed. Retry in Audio settings.");
             if (visible && pages.length) redraw();
         }, 2000);
@@ -1068,6 +1069,22 @@
                         run: function () { choose(f.label, f.key, f.options, aApplyStage); }
                     });
                 });
+                var roomState = andStatus.brirPack, roomField = aStFields[7];
+                if (roomState === "ready") audioRows.push({
+                    label: roomField.label, acc: "chevron", value: aOptLabel(roomField, TV.audioStage.read(roomField)), desc: roomField.help,
+                    run: function () { choose(roomField.label, roomField.key, roomField.options, aApplyStage); }
+                });
+                else if (roomState && global.APLAndroid.installStudioRoom) {
+                    if (roomState === "installing") watchBrirPack();
+                    audioRows.push({
+                        label: "Studio BRIR room (BBC R&D)", acc: "chevron",
+                        value: roomState === "installing" ? "Downloading…" : roomState === "available" ? "Install · 2 MB" : "Retry · " + roomState,
+                        desc: "Optional measured studio listening room with 13 loudspeakers, recorded by BBC R&D with a Neumann KU100 head. Licensed CC BY-SA 4.0 and changed for Aura TV: only the head position facing forward is kept. Starts with the next video.",
+                        run: function () {
+                            if (roomState !== "installing" && global.APLAndroid.installStudioRoom()) { watchBrirPack(); redraw(); }
+                        }
+                    });
+                }
                 var aBass = +TV.pref("winBass") || 0;
                 audioRows.push({
                     label: "Atmos headphone bass",

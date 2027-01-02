@@ -1210,7 +1210,7 @@
     }
     function stageBrirReady() {
         try {
-            if (!TV.WINDOWS || !global.APLAndroid || !global.APLAndroid.audioStatus) return false;
+            if (TV.IOS || !global.APLAndroid || !global.APLAndroid.audioStatus) return false;
             var st = JSON.parse(global.APLAndroid.audioStatus() || "{}") || {};
             return st.brirPack === "ready";
         } catch (e) { return false; }

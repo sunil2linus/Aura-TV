@@ -1,7 +1,8 @@
 name: Aura TV Android APK
 
 # Builds the unified Aura TV Android TV / Fire TV / Google TV APK (arm64-v8a + armeabi-v7a)
-# and publishes it to the "aura-tv-latest" GitHub Release when signed.
+# and publishes it to the "aura-tv-latest" GitHub Release when signed. Started by hand on another branch, it goes to
+# the "aura-tv-test" pre-release instead, which no app looks at.
 on:
   workflow_dispatch:
   push:
@@ -17,7 +18,7 @@ on:
       - ".github/workflows/build-android-apk.yml"
 
 concurrency:
-  group: aura-android-release
+  group: aura-android-release-${{ github.ref == 'refs/heads/aura-tv' && 'live' || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -80,7 +81,7 @@ jobs:
             dist/SHA256SUMS-apk.txt
 
       - name: GitHub Release "aura-tv-latest"
-        if: env.APL_KEYSTORE_FILE != ''
+        if: env.APL_KEYSTORE_FILE != '' && github.ref == 'refs/heads/aura-tv'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -91,3 +92,15 @@ jobs:
           # Publish the matching asset before clients can see the new version in the notes.
           gh release upload aura-tv-latest dist/aura-tv-android.apk dist/SHA256SUMS-apk.txt --clobber
           gh release edit aura-tv-latest --notes "Aura TV $version for Android TV / Shield TV / Fire TV / Mi Box (arm64-v8a + armeabi-v7a). Built from $GITHUB_SHA."
+
+      - name: Test build, on its own pre-release
+        if: env.APL_KEYSTORE_FILE != '' && github.ref != 'refs/heads/aura-tv'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml).$(cat app/fork-version.txt)"
+          cp dist/aura-tv-android.apk dist/aura-tv-android-test.apk
+          gh release view aura-tv-test > /dev/null 2>&1 || gh release create aura-tv-test --prerelease --target "$GITHUB_SHA" \
+            --title "Aura TV test build for Android" --notes "Not released yet."
+          gh release upload aura-tv-test dist/aura-tv-android-test.apk --clobber
+          gh release edit aura-tv-test --notes "Test build of Aura TV $version for Android. Not released yet. Built from $GITHUB_SHA."

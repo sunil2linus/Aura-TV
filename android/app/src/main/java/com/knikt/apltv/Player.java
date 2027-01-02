@@ -123,7 +123,7 @@ final class Player {
             if (objActive) {
                 o.put("audioObjects", objCount);
                 o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects") : "Binaural · Channel bed");
-                o.put("objectStage", AndroidSoundstage.displayLabel(audioStage));
+                o.put("objectStage", AndroidSoundstage.displayLabel(audioStage, obj.roomPath()));
                 o.put("audioBass", headphoneBass > 0 ? ("+" + headphoneBass + " dB at 90 Hz") : "Reference");
                 o.put("audioProcessing", ("objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic · Atmos objects"));
             } else {
@@ -299,7 +299,8 @@ final class Player {
             o.put("autoCapable", cap.objectCapable);
             o.put("combinedCapable", cap.combinedSdrAndObjectCapable);
             o.put("capabilityReason", cap.reason);
-            o.put("brirPack", "");
+            o.put("brirPack", StudioRoom.status());
+            o.put("brirActive", obj != null && !obj.roomPath().isEmpty());
             o.put("activeMode", objActive ? "objects" : audioMode);
             o.put("objectActive", objActive);
             o.put("atmosSwitch", obj != null);
@@ -307,7 +308,7 @@ final class Player {
             o.put("audioObjects", objActive ? obj.getObjectCount() : 0);
             o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
             o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
-            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage));
+            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, StudioRoom.path()));
             return o.toString();
         } catch (Throwable ignored) {
             return "{\"objectPack\":\"unavailable\"}";

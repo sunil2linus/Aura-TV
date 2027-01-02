@@ -163,6 +163,10 @@ public final class AtmosTracksChecks {
             for (File f : dir.listFiles()) f.delete();
             dir.delete();
         }
+        refused = false;
+        try { StudioRoom.save(root, new ByteArrayInputStream(new byte[StudioRoom.BYTES])); }
+        catch (ObjectAudioPack.InvalidPack e) { refused = true; }
+        check(refused && root.list().length == 0, "another room file is refused and leaves nothing behind");
         root.delete();
         System.out.println(passed + " Atmos track and headphone pack checks passed");
     }
