@@ -23,6 +23,34 @@
             }
         };
     }
+    /* Aura Surround, in Windows and Android alike: the setting, and its details only where they do something */
+    function surroundRows(rows) {
+        var s = TV.surround.status();
+        if (!s) return;
+        var on = TV.pref("auraSurround") === "auto", labels = function (key, all) {
+            return (all.filter(function (o) { return o[0] === TV.pref(key); })[0] || all[0])[1];
+        };
+        rows.push({
+            label: T("Aura Surround"), value: on ? T("Automatic") : T("Off"), acc: "chevron",
+            desc: T("Plays ordinary 5.1 and 7.1 films on headphones as if speakers stood around you. Stereo, HDMI receivers and Atmos tracks played by Aura Atmos stay as they are.") +
+                (on && TV.surround.why(s) ? " " + TV.surround.why(s) : ""),
+            run: function () { choose(T("Aura Surround"), "auraSurround", [["off", T("Off")], ["auto", T("Automatic")]]); }
+        });
+        if (!on) return;
+        if (s.output && (s.reason === "spatial_unknown" || TV.pref("surroundOutput") === s.output)) rows.push({
+            label: T("Use Aura Surround with {name}", { name: s.output }), value: TV.pref("surroundOutput") === s.output ? T("On") : T("Off"),
+            desc: T("Turn this on only if the system's own 3D sound is off for these headphones. Both together sound wrong."),
+            run: function () { TV.setPref("surroundOutput", TV.pref("surroundOutput") === s.output ? "" : s.output); redraw(); }
+        });
+        var width = [["normal", T("Normal")], ["wide", T("Wide")]], center = [["front", T("In Front")], ["direct", T("Direct")]];
+        var bass = [["same", T("Same as Atmos")]].concat(["0", "1", "2", "3", "4", "5", "6"].map(function (n) { return [n, n === "0" ? T("Off") : "+" + n + " dB"]; }));
+        rows.push({ label: T("Surround Width"), value: labels("surroundWidth", width), acc: "chevron", desc: T("How far apart the two front speakers stand."),
+            run: function () { choose(T("Surround Width"), "surroundWidth", width); } });
+        rows.push({ label: T("Surround Dialogue"), value: labels("surroundCenter", center), acc: "chevron", desc: T("In Front places voices before you. Direct plays them without any change, in the middle."),
+            run: function () { choose(T("Surround Dialogue"), "surroundCenter", center); } });
+        rows.push({ label: T("Surround Bass"), value: labels("surroundBass", bass), acc: "chevron", desc: T("Stronger bass. The rest of the sound is lowered as much, so nothing distorts."),
+            run: function () { choose(T("Surround Bass"), "surroundBass", bass); } });
+    }
     function watchObjectPack() {
         if (objectAudioTimer) return;
         objectAudioTimer = setTimeout(function checkPack() {
@@ -1079,6 +1107,7 @@
                 });
             }
         }
+        surroundRows(audioRows);
         audioRows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),
             run: function () { choose(T("Audio Language"), "audioLang", [["auto", T("Screen Language")], ["orig", T("Original Version")]].concat(langChoices())); } });
         audioRows.push({ label: T("Second Audio Language"), value: langLabel(TV.pref("audioLang2")), acc: "chevron", desc: T("Used when the first language is not in the video."),

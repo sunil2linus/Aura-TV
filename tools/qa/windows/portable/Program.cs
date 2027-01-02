@@ -32,6 +32,7 @@ try
     UpdateTests.Run(Assert);
     SdrTests.Run(Assert);
     ObjectEvidenceTests.Run(Assert);
+    SurroundTests.Run(Assert);
     Console.WriteLine($"Portable Windows checks passed ({passed} assertions)");
     return 0;
 }

@@ -386,6 +386,15 @@ internal sealed partial class MpvPlayer : IDisposable
                 _bass = int.TryParse(value, out var gain) ? Math.Clamp(gain, 0, 6) : 0;
                 if (_prepared) UpdateBass();
             }
+            else if (key.Equals("AURA_SURROUND", StringComparison.OrdinalIgnoreCase))
+            {
+                SetSurround(value);
+            }
+            else if (key.Equals("AURA_SURROUND_OUTPUT", StringComparison.OrdinalIgnoreCase))
+            {
+                _surroundAllowed = value;
+                UpdateSurround();
+            }
             else if (key.Equals("AURA_ATMOS", StringComparison.OrdinalIgnoreCase))
             {
                 _auraAtmos = value != "off";
@@ -758,6 +767,13 @@ internal sealed partial class MpvPlayer : IDisposable
             catch { }
         }
         var heard = ObjectState();
+        if (!_prepared) lock (_lock)
+        {
+            // With nothing open, what Settings may promise for the next film on this output
+            ReadSurroundRoute(probe);
+            _surroundNow = WindowsSurround.Decide(new() { On = _surroundSettings.On, Mode = _audioMode, Route = _surroundRoute,
+                Spatial = _surroundSpatial, Allowed = _surroundEndpoint == _surroundAllowed });
+        }
         WindowsSoundstage.StageProfile stage;
         lock (_lock) stage = _audioStage;
         bool passthroughActive = outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase);
@@ -782,6 +798,7 @@ internal sealed partial class MpvPlayer : IDisposable
             audioObjects = heard.Count,
             bassRequested = _bass,
             bassApplied = _activeBass,
+            surround = SurroundStatus(),
             audioStage = WindowsSoundstage.FormatSpec(stage),
             audioStageLabel = WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready"),
             maxDynamicObjects = probe.MaxDynamicObjects,
@@ -806,6 +823,7 @@ internal sealed partial class MpvPlayer : IDisposable
         _eventThread = null;
         _mpv = IntPtr.Zero;
         _activeBass = 0;
+        _activeSurround = "";
         _confirmedSwapchainFormat = _confirmedSwapchainColorspace = _lastShaderError = "";
         _api.mpv_terminate_destroy(handle);
     }
@@ -884,6 +902,7 @@ internal sealed partial class MpvPlayer : IDisposable
             ApplyVideoPipelineInternal();
             ApplyAfrInternal();
             if (_activeBass != 0) SetBassFilter(0);
+            lock (_lock) { RemoveSurround(); _surroundFailure = ""; _surroundNow = new("ordinary", _surroundSettings.On ? "waiting" : "off"); }
             ApplyAudioSettingsInternal();
             ApplyAtmosDecoder();
             if (_objectEngine)
@@ -955,7 +974,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             _api.Command(_mpv, "stop");
-            lock (_lock) SetBassFilter(0);
+            lock (_lock) { SetBassFilter(0); RemoveSurround(); }
         }
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
@@ -982,7 +1001,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             _api.Command(_mpv, "stop");
-            lock (_lock) SetBassFilter(0);
+            lock (_lock) { SetBassFilter(0); RemoveSurround(); }
         }
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
@@ -1093,7 +1112,11 @@ internal sealed partial class MpvPlayer : IDisposable
         if (!_available || _mpv == IntPtr.Zero) return;
         string t = (type ?? "").ToUpperInvariant();
         if (t == "AUDIO")
+        {
+            // Made for the old track's channels; the new track says what it has in a moment
+            lock (_lock) RemoveSurround();
             _api.mpv_set_property_string(_mpv, "aid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
+        }
         else if (t == "TEXT")
         {
             if (index > 0)
@@ -1398,8 +1421,10 @@ internal sealed partial class MpvPlayer : IDisposable
             }
             WindowsSoundstage.StageProfile stage;
             lock (_lock) stage = _audioStage;
+            bool surrounds = _activeSurround.Length > 0;
             var o = new Dictionary<string, object>
             {
+                ["surround"] = SurroundStatus(),
                 ["w"] = w,
                 ["h"] = h,
                 ["fps"] = Math.Round(fps, 2),
@@ -1429,12 +1454,13 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
                 ["audioProcessing"] = (_playingMode == "auto" ? "Automatic" : "Manual") + " · " +
-                    (mode == "passthrough" ? "Bitstream preferred" : mode == "objects" ? (_auraAtmos ? "Headphone renderer requested" : "Aura Atmos off") :
+                    (surrounds ? "Aura Surround" + (trackAtmos ? " · Atmos bed" : "") : mode == "passthrough" ? "Bitstream preferred" : mode == "objects" ? (_auraAtmos ? "Headphone renderer requested" : "Aura Atmos off") :
                     mode == "hrtf" ? "HRTF requested" : mode == "stereo" ? "Stereo" : "Windows shared PCM"),
                 ["audioMetadata"] = rendered ? "Rendered in Aura" :
+                    surrounds && trackAtmos ? "Channel bed only, without the Atmos objects" :
                     !trackAtmos ? "" : outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? "Bitstream · Receiver unverified" :
                     outFmt.Length == 0 ? "Pending" : "Original objects not sent",
-                ["audioBass"] = rendered ? (_activeBass > 0 ? $"+{_activeBass} dB at 90 Hz" : "Reference") : "",
+                ["audioBass"] = surrounds ? (_surroundSettings.BassDb > 0 ? $"+{_surroundSettings.BassDb} dB at 90 Hz" : "Reference") : rendered ? (_activeBass > 0 ? $"+{_activeBass} dB at 90 Hz" : "Reference") : "",
                 ["audioSpatial"] = probe.SpatialActive,
                 ["audioEndpoint"] = probe.FriendlyName,
                 ["audioSpatialFormat"] = (mode is "spatial" or "objects") && currentAo == "wasapi" &&
@@ -1450,7 +1476,7 @@ internal sealed partial class MpvPlayer : IDisposable
                     "Standard audio · No objects detected",
                 ["objectStage"] = mode == "objects" && rendered
                     ? WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready") : "",
-                ["audioDelivery"] = rendered ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
+                ["audioDelivery"] = rendered ? "Object render → headphone PCM" : surrounds ? "Aura Surround → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);
             if (surface.Length > 0) o["videoSurface"] = surface;
@@ -1655,6 +1681,8 @@ internal sealed partial class MpvPlayer : IDisposable
                     {
                         var lm = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(ev.Data);
                         string pfx = lm.Prefix != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Prefix) ?? "") : "";
+                        if (_activeSurround.Length > 0)
+                            WatchSurround(lm.Text != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Text) ?? "") : "");
                         if (pfx.Contains("d3d11", StringComparison.OrdinalIgnoreCase)
                             || pfx.Contains("libplacebo", StringComparison.OrdinalIgnoreCase))
                         {
@@ -1690,7 +1718,7 @@ internal sealed partial class MpvPlayer : IDisposable
                     Volatile.Write(ref _lastVideoFps, fps);
                     _toneSessionId = _isLive ? 0 : sess;
                     _prepared = true;
-                    UpdateBass();
+                    UpdateAudioFilters();
                     ApplyVideoPipelineInternal();
                     ApplyToneString(_isLive ? "" : (_sessionHasTone ? _pendingTone : DefaultToneString));
                     ApplyAfrInternal();
@@ -1715,11 +1743,11 @@ internal sealed partial class MpvPlayer : IDisposable
                     break;
 
                 case MpvNative.EventAudioReconfig:
-                    if (_prepared) UpdateBass();
+                    if (_prepared) UpdateAudioFilters();
                     break;
 
                 case MpvNative.EventPlaybackRestart:
-                    UpdateBass();
+                    UpdateAudioFilters();
                     lock (_lock) { _guard.RestartSampling(); }
                     if (_pendingSeekId != 0)
                     {
@@ -1746,7 +1774,7 @@ internal sealed partial class MpvPlayer : IDisposable
                     break;
 
                 case MpvNative.EventPropertyChange:
-                    if (ev.ReplyUserdata is >= 11 and < 15) { if (_prepared) UpdateBass(); break; }
+                    if (ev.ReplyUserdata >= 11 && ev.ReplyUserdata < 11 + (ulong)ObjectProperties.Length) { if (_prepared) UpdateAudioFilters(); break; }
                     if (ev.Data == IntPtr.Zero) break;
                     var prop = Marshal.PtrToStructure<MpvNative.MpvEventProperty>(ev.Data);
                     string name = Marshal.PtrToStringUTF8(prop.Name) ?? "";

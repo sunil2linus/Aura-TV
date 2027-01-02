@@ -1128,6 +1128,35 @@
     }
     var auraAt = 0;
     var ATMOS_STOPPED = { damaged_audio: "the Atmos sound is damaged", underruns: "this device could not keep up" };
+    /* Aura Surround while a film plays: only where it can do something for this track on these headphones */
+    function surroundItems() {
+        var s = TV.surround && TV.surround.status();
+        if (!s) return [];
+        var on = TV.pref("auraSurround") === "auto", many = +(TV.player.stats() || {}).channels > 2;
+        if (/^(objects|explicit_output|unknown_output|not_headphones|live|stereo|waiting)$/.test(s.reason) || (s.reason === "off" && !many)) return [];
+        function again() { setTimeout(function () { if (pop && pop.kind === "audio") refreshPop(); }, 400); }
+        function step(key, values) {
+            return function () { TV.setPref(key, values[(values.indexOf(TV.pref(key)) + 1) % values.length]); refreshPop(); };
+        }
+        var list = [{
+            label: T("Aura Surround"), value: on ? T("On") : T("Off"), keep: true, wrap: true,
+            sub: !on ? T("Ordinary sound. Turn on to hear the speakers around you.") : TV.surround.why(s) || T("Speakers around you, made by Aura TV. Turn off to compare."),
+            run: function () { TV.setPref("auraSurround", on ? "off" : "auto"); refreshPop(); again(); }
+        }];
+        if (on && s.reason === "spatial_unknown" && s.output) list.push({
+            label: T("Use Aura Surround with {name}", { name: s.output }), keep: true, wrap: true,
+            sub: T("Turn this on only if the system's own 3D sound is off for these headphones. Both together sound wrong."),
+            run: function () { TV.setPref("surroundOutput", s.output); refreshPop(); again(); }
+        });
+        if (on && s.eligible) {
+            var bass = TV.surround.bass();
+            list.push({ label: T("Surround Width"), value: TV.pref("surroundWidth") === "wide" ? T("Wide") : T("Normal"), keep: true, run: step("surroundWidth", ["normal", "wide"]) });
+            list.push({ label: T("Surround Dialogue"), value: TV.pref("surroundCenter") === "direct" ? T("Direct") : T("In Front"), keep: true, run: step("surroundCenter", ["front", "direct"]) });
+            list.push({ label: T("Surround Bass"), value: bass === "0" ? T("Off") : "+" + bass + " dB", keep: true,
+                run: function () { TV.setPref("surroundBass", String((+bass + 1) % 7)); refreshPop(); } });
+        }
+        return list;
+    }
     function audioItems() {
         var tr = TV.player.tracks(), audio = tr.filter(function (t) { return t.type === "AUDIO"; }), curA = TV.player.currentTrack("AUDIO");
         var codecs = { "audio/x-ac3": "Dolby Digital", "audio/ac3": "Dolby Digital", "audio/x-eac3": "Dolby Digital Plus", "audio/eac3": "Dolby Digital Plus", "audio/mpeg": "MPEG",
@@ -1180,6 +1209,7 @@
                 }
             });
         }
+        if (mode === "vod" && !tsh) surroundItems().reverse().forEach(function (x) { items.unshift(x); });
         // the language you hear now, for the next movies and episodes
         var now = null;
         audio.forEach(function (a) { if (a.index === curA) now = a; });
@@ -1408,6 +1438,9 @@
             if (TV.WINDOWS && (s.objectsConfirmed || +s.audioObjects > 0) && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
+        if (s.surround && s.surround.running) row(T("Aura Surround"), [acLabel, +s.surround.channels === 8 ? "7.1" : "5.1"].filter(Boolean).join(" ") +
+            (s.surround.channels && s.audioAtmos ? " (" + T("without the Atmos objects") + ")" : "") + " → Aura Surround → " + T("Headphones") + " 2.0");
+        else if (s.surround && s.surround.requested) row(T("Aura Surround"), TV.surround.why(s.surround));
         row("Audio delivery", s.audioDelivery);
         row("Atmos metadata", s.audioMetadata || (s.audioAtmos ? "Output unverified" : ""));
         row("Headphone bass", s.audioBass);
@@ -1776,7 +1809,7 @@
         items.forEach(function (it, i) {
             if (it.head) { html += "<div class='osd__popsec'>" + esc(it.head) + "</div>"; return; }
             html += "<div class='osd__popitem" + (i === pop.index ? " is-focused" : "") + "' data-i='" + i + "'><span class='osd__popcheck'>" + (it.check ? TV.icon("check", 24) : "") + "</span>" +
-                "<span class='osd__poptxt'><b>" + esc(it.label) + "</b>" + (it.sub ? "<small>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.value ? "<em>" + esc(it.value) + "</em>" : "") + "</div>";
+                "<span class='osd__poptxt'><b>" + esc(it.label) + "</b>" + (it.sub ? "<small" + (it.wrap ? " class='is-wrap'" : "") + ">" + esc(it.sub) + "</small>" : "") + "</span>" + (it.value ? "<em>" + esc(it.value) + "</em>" : "") + "</div>";
         });
         popEl.innerHTML = html + "</div>";
         popEl.className = "osd__pop is-on" + (pop.kind === "info" ? " is-info" : "");

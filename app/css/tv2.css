@@ -320,6 +320,7 @@ body.is-mobile .detail__btns .btn--versions { width: 248px; min-width: 248px; ma
 .osd__poptxt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .osd__poptxt small { font-size: 18px; color: rgba(255,255,255,0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .osd__popitem.is-focused small { color: #6e6e73; }
+.osd__poptxt small.is-wrap { white-space: normal; line-height: 1.3; }
 .osd__popitem em { font-style: normal; font-size: 23px; color: rgba(255,255,255,0.6); flex: none; }
 .osd__popitem.is-focused em { color: #6e6e73; }
 /* Stream Info: a small table that stays current */

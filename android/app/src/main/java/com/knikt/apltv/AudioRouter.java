@@ -136,6 +136,17 @@ final class AudioRouter {
         }
     }
 
+    /* Would Android's own spatial audio work on the two channels Aura sends to headphones? "on" only then: the feature
+       switched on for this output is not enough, as most of it only takes tracks with more channels. */
+    static String stereoSpatializer(Context ctx) {
+        if (Build.VERSION.SDK_INT < 32) return "off";
+        try {
+            return Api32.takesStereo(ctx.getApplicationContext()) ? "on" : "off";
+        } catch (Throwable e) {
+            return "unknown";
+        }
+    }
+
     static Profile detect(Context ctx) {
         try {
             if (ctx == null) return defaultProfile();
@@ -349,6 +360,17 @@ final class AudioRouter {
     private static void appendCodec(StringBuilder sb, String codec) {
         if (sb.length() > 0) sb.append(',');
         sb.append(codec);
+    }
+
+    @TargetApi(32)
+    private static final class Api32 {
+        static boolean takesStereo(Context ctx) {
+            android.media.Spatializer s = ((AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE)).getSpatializer();
+            return s.isAvailable() && s.isEnabled() && s.canBeSpatialized(
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build(),
+                new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build());
+        }
     }
 
     @TargetApi(33)
