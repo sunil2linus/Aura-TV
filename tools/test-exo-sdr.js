@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/../app/js/player.js", "utf8");
 const noop = () => {};
-function trial(preference, live, available, extraPrefs, windows = false, brightness = false, shield = false) {
+function trial(preference, live, available, extraPrefs, windows = false, brightness = false, shield = false, features = null) {
     let current;
     const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
@@ -24,6 +24,7 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     const window = {TV, webapis:{avplay:av}, APLAndroid: available == null ? {} : {supportsExoSdr:()=>available}};
     if (shield) window.APLAndroid.isShield = () => true;
     if (brightness) window.APLAndroid.supportsSdrBrightness = () => true;
+    if (features !== null) window.APLAndroid.sdrFeatures = () => features;
     if (windows) window.APLAndroid.stats = () => JSON.stringify({
         winPicture:current.AURA_WIN_PICTURE, winBaseLayer:current.AURA_WIN_BASE_LAYER === "1"
     });
@@ -34,7 +35,7 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     assert.deepEqual(errors, []);
     assert.equal(opens[0].AURA_LIVE, "1");
     assert.ok(opens[0].fail);
-    return {opens, errors, timers, pending, prefs, player: TV.player};
+    return {opens, errors, timers, pending, prefs, TV, player: TV.player};
 }
 for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,true],
                     ["exo_sdr",true,true],["exo_sdr",false,false],["exo_sdr",false,null]]) {
@@ -99,6 +100,48 @@ assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid",sdrQuality:"pro"}).o
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema",sdrQuality:"perf"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,50,40,60,perf");
 assert.equal(trial("exo_sdr",false,true).opens[0].AURA_SDR_UHD_MODE, "native");
 assert.equal(trial("exo_sdr",false,true,{sdr4kSdrMode:"supersample"}).opens[0].AURA_SDR_UHD_MODE, "supersample");
+// SDR scene adaptation is its own choice. The HDR one in front never decides it, and a player that does not know the
+// 13th value never gets it.
+const toneOf = (prefs, windows, features) => trial("exo_sdr", false, true, prefs, windows, true, false, features).opens[0].AURA_SDR_TONE;
+for (const windows of [false, true]) {
+    const features = windows ? "scene" : "scene,uhdhdr";
+    assert.equal(toneOf({sdrEnhance:"cinema"}, windows, features), "auto,75,0,22,0,0,50,50,40,60");
+    assert.equal(toneOf({sdrEnhance:"cinema",sdrScene:"fixed"}, windows, features), "fixed,75,0,22,0,0,50,50,40,60", "a fixed HDR curve keeps SDR on Auto");
+    assert.equal(toneOf({sdrEnhance:"cinema",sdrAdapt:"fixed"}, windows, features), "auto,75,0,22,0,0,50,50,40,60,auto,0,fixed");
+    assert.equal(toneOf({sdrEnhance:"cinema",sdrAdapt:"fixed"}, windows, null), "auto,75,0,22,0,0,50,50,40,60", "older player");
+    assert.equal(toneOf({sdrEnhance:"cinema",sdrAdapt:"fixed"}, windows, ""), "auto,75,0,22,0,0,50,50,40,60", "player without the feature");
+    assert.equal(toneOf({sdrEnhance:"projector",sdrAdapt:"fixed"}, windows, features), "auto,75,0,22,0,0,90,0,20,0,auto,60", "nothing to hold without contrast");
+    assert.equal(toneOf({sdrEnhance:"off",sdrAdapt:"fixed"}, windows, features), "auto,75,0,22,0,0");
+}
+// 4K on 1080p TVs: the old shared choice is taken over for HDR once, after that the two are independent.
+{
+    const open = (prefs, features = "scene,uhdhdr") => trial("exo_sdr", false, true, prefs, false, true, false, features);
+    const modes = t => [t.opens[0].AURA_SDR_UHD_MODE, t.opens[0].AURA_SDR_UHD_HDR_MODE];
+    const fresh = open({});
+    assert.deepEqual(modes(fresh), ["native", "native"]);
+    assert.deepEqual(modes(open(Object.assign({}, fresh.prefs, {sdr4kSdrMode:"supersample"}))), ["supersample", "native"], "a later SDR choice leaves HDR native");
+    const old = open({sdr4kSdrMode:"supersample"});
+    assert.deepEqual(modes(old), ["supersample", "supersample"]);
+    assert.deepEqual(modes(open(Object.assign({}, old.prefs, {sdr4kSdrMode:"native"}))), ["native", "supersample"], "an explicit HDR choice is kept");
+    const before = open({sdr4kSdrMode:"supersample"}, null);
+    assert.deepEqual(modes(before), ["supersample", undefined], "older player");
+    assert.equal(before.prefs.sdr4kHdrMode, undefined);
+}
+// The Projector preset can be undone.
+{
+    const t = trial("exo_sdr", false, true, {sdrEnhance:"custom",sdrDetail:"20",sdrContrast:"30",sdrVibrance:"10",sdrDeband:"0",sdrBrightness:"10",sdrQuality:"high"}, false, true, false, "scene");
+    const saved = {}, tone = t.TV.tone;
+    t.TV.save = (k, v) => { saved[k] = v; }; t.TV.load = (k, d) => saved[k] === undefined ? d : saved[k];
+    const before = tone.sdrFields.map(tone.read);
+    assert.equal(tone.beforeProjector(), null);
+    tone.keepBeforeProjector(before);
+    t.prefs.sdrEnhance = "projector";
+    tone.keepBeforeProjector(tone.sdrFields.map(tone.read));
+    assert.deepEqual(Array.from(tone.beforeProjector()), Array.from(before), "choosing it twice keeps the first picture");
+    assert.deepEqual(Array.from(tone.restoreBeforeProjector()), Array.from(before));
+    assert.equal(t.prefs.sdrBrightness, "10");
+    assert.equal(tone.beforeProjector(), null);
+}
 // 4K rendering is automatic on Shield. A saved choice always wins.
 for (const [shield, pref, want] of [[true, undefined, "1"], [true, "auto", "1"], [true, "layout", "0"],
         [false, undefined, "0"], [false, "auto", "0"], [false, "4k", "1"]]) {
@@ -225,6 +268,26 @@ for (const pref of ["media3", "exo_sdr"]) {
     player.play("https://example.invalid/next.mkv",{live:false});
     assert.equal(opens[3].method, fill);
     assert.equal(opens[3].AURA_EXO_SDR,opens[0].AURA_EXO_SDR);
+}
+// Five switches back and forth with seeks, paused and playing: the picture keeps its own shape and the same settings.
+for (const paused of [true, false]) {
+    const {player, opens, prefs} = trial("exo_sdr", false, true, {pictureMode:"fill", sdrEnhance:"cinema"}, false, true, false, "scene");
+    for (let n = 0; n < 5; n++) {
+        const now = opens[opens.length - 1];
+        now.listener.oncurrentplaytime(60000 + n * 10000);
+        if (paused) player.pause();
+        assert.equal(player.comparePlayer(player.comparisonEngine(), false), true);
+        const next = opens[opens.length - 1];
+        next.ready();
+        assert.equal(opens.length, n + 2);
+        assert.equal(next.method, original, "switch " + n);
+        assert.deepEqual(next.rect, [0, 0, 1920, 1080]);
+        assert.equal(next.AURA_START_MS, String(60000 + n * 10000));
+        assert.equal(next.AURA_EXO_SDR, n % 2 ? "1" : undefined);
+        assert.equal(next.AURA_SDR_TONE, n % 2 ? opens[0].AURA_SDR_TONE : undefined);
+        player.seekTo(30 + n);
+    }
+    assert.equal(prefs.pictureMode, "fill");
 }
 const compareFail = trial("media3",false,true,{pictureMode:"fill"});
 compareFail.opens[0].listener.oncurrentplaytime(12000);

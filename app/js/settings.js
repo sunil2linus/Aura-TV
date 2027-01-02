@@ -605,18 +605,7 @@
                 playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
                     run: function () { choose(field.label, field.key, field.options, syncWinTone, v); } });
             });
-            if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
-                var winSdrPreset = TV.tone.read(TV.tone.sdrFields[0]);
-                TV.tone.sdrFields.forEach(function (field, idx) {
-                    var isQuality = field.key === "sdrQuality";
-                    if (idx > 0 && !isQuality && winSdrPreset !== "custom") return;
-                    if (isQuality && winSdrPreset === "off") return;
-                    var v = TV.tone.read(field), text = "";
-                    field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
-                    playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
-                        run: function () { choose(field.label, field.key, field.options, syncWinTone, v); } });
-                });
-            }
+            sdrRows(playbackRows, syncWinTone);
             playbackRows.push({
                 label: "Match Content Frame Rate",
                 value: { off: T("Off"), seamless: "Seamless", always: "Always (Switch Fullscreen Hz)" }[winAfr] || "Automatic",
@@ -659,31 +648,22 @@
                     playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
                         run: function () { choose(field.label, field.key, field.options, null, v); } });
                 });
-                if (TV.tone.sdrFields && TV.tone.sdrFields.length) {
-                    var sdrPresetVal = TV.tone.read(TV.tone.sdrFields[0]);
-                    TV.tone.sdrFields.forEach(function (field, idx) {
-                        var isQuality = field.key === "sdrQuality";
-                        if (idx > 0 && !isQuality && sdrPresetVal !== "custom") return;
-                        if (isQuality && sdrPresetVal === "off") return;
-                        var v = TV.tone.read(field), text = "";
-                        field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
-                        playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
-                            run: function () { choose(field.label, field.key, field.options, null, v); } });
-                    });
-                }
-                var uhdSdrMode = TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native";
-                playbackRows.push({
-                    label: "4K Playback on 1080p TVs",
-                    value: uhdSdrMode === "supersample" ? "Experimental 1080p (4K Supersampled)" : "Native 4K / Default Player (Default)",
-                    acc: "chevron",
-                    desc: "Applies to 1080p-UI Android TVs and projectors (such as Hisense). By default, 4K SDR, HDR10, and Dolby Vision play on the native 4K hardware video plane while 1080p and lower stay in Experimental mode. Shield TV and phones always run full 4K Experimental mode.",
-                    run: function () {
-                        choose("4K Playback on 1080p TVs", "sdr4kSdrMode", [
-                            ["native", "Native 4K / Default Player (Default)"],
-                            ["supersample", "Experimental 1080p (4K Supersampled)"]
-                        ], null, uhdSdrMode);
-                    }
-                });
+                sdrRows(playbackRows, null);
+                var uhdChoices = [
+                    ["native", "Native 4K / Default Player (Default)"],
+                    ["supersample", "Experimental 1080p (4K Supersampled)"]
+                ];
+                var uhdRow = function (label, key, kind, desc) {
+                    var v = TV.uhdMode(kind);
+                    playbackRows.push({ label: label, value: uhdChoices[v === "supersample" ? 1 : 0][1], acc: "chevron", desc: desc,
+                        run: function () { choose(label, key, uhdChoices, null, v); } });
+                };
+                var uhdCost = " Native keeps every 4K pixel but no Aura picture controls. Supersampled turns 4K into a 1080p picture, which adds the controls and costs fine detail on a screen that shows 4K. Shield TV, 4K screen modes and phones always process full 4K.";
+                if (TV.sdrFeature("uhdhdr")) {
+                    TV.uhdMode("hdr");  // takes over the shared choice before the SDR one can change
+                    uhdRow("4K SDR on 1080p TVs", "sdr4kSdrMode", "sdr", "4K SDR videos on TVs and projectors whose apps run at 1080p (such as Hisense)." + uhdCost);
+                    uhdRow("4K HDR on 1080p TVs", "sdr4kHdrMode", "hdr", "4K HDR10 and Dolby Vision on the same TVs. Native also keeps HDR itself; Supersampled converts it to SDR." + uhdCost);
+                } else uhdRow("4K Playback on 1080p TVs", "sdr4kSdrMode", "sdr", "4K SDR, HDR10 and Dolby Vision on TVs and projectors whose apps run at 1080p (such as Hisense)." + uhdCost);
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
                 playbackRows.push({
                     label: "SDR Render Resolution (Experimental)",
@@ -1699,6 +1679,37 @@
             return { label: o[1], check: cur === o[0], focus: cur === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
         }));
     }
+    /* The SDR picture rows, the same on Windows and Android. after: runs once a value was chosen. */
+    function sdrRows(rows, after) {
+        var fields = TV.tone.sdrFields;
+        if (!fields || !fields.length) return;
+        var preset = TV.tone.read(fields[0]), sliders = TV.tone.presets[preset];
+        var contrast = sliders ? sliders[1] : TV.tone.read(fields[2]);
+        fields.forEach(function (field, idx) {
+            if (field.key === "sdrQuality") { if (preset === "off") return; }
+            else if (field.key === "sdrAdapt") { if (!(Number(contrast) > 0)) return; }
+            else if (idx > 0 && preset !== "custom") return;
+            var v = TV.tone.read(field), text = "";
+            field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
+            rows.push({ label: field.label, value: text, acc: "chevron", desc: field.help, run: function () {
+                var before = fields.map(TV.tone.read);
+                choose(field.label, field.key, field.options, function () {
+                    if (idx === 0 && TV.pref(field.key) === "projector" && TV.tone.keepBeforeProjector) TV.tone.keepBeforeProjector(before);
+                    if (after) after();
+                }, v);
+            } });
+        });
+        if (TV.tone.beforeProjector && TV.tone.beforeProjector()) rows.push({
+            label: "Restore picture from before Projector", value: "", acc: "chevron",
+            desc: "Brings back the SDR settings you had before choosing the Projector preset.",
+            run: function () {
+                TV.tone.restoreBeforeProjector();
+                if (after) after();
+                TV.toast("Previous SDR picture restored");
+                redraw();
+            }
+        });
+    }
     function versionPrefsPage() {
         var vp = TV.load("versionPrefs", null) || {};
         function setVp(k, v) {
@@ -2055,7 +2066,9 @@
             sdr4kMode: TV.sdrRender ? TV.sdrRender() : "layout",
             sdr4kSdrMode: TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native",
             sdrColorMode: (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709",
+            sdr4kHdrMode: TV.pref("sdr4kHdrMode") || "",
             sdrScene: TV.pref("sdrScene") || "auto",
+            sdrAdapt: TV.pref("sdrAdapt") || "auto",
             sdrWhite: TV.pref("sdrWhite") || "75",
             sdrGamma: TV.pref("sdrGamma") || "22",
             sdrMid: TV.pref("sdrMid") || "0",
