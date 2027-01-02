@@ -120,6 +120,10 @@ assert.ok(B, "APLAndroid must be defined on iOS");
 assert.equal(B.platform(), "ios");
 assert.equal(B.supportsExoSdr(), false);
 assert.equal(B.supportsApplePlayer(), true);
+assert.equal(B.sdrPicture(), "contrast,vibrance,brightness");
+// Multiview: one silent tile, and only where the app says it can
+assert.equal(JSON.parse(B.mvCapacity()).players, 1, "nothing is promised before the app has said so");
+assert.equal(B.mvPlay(1, "https://test.invalid/a", 0, 0, 960, 540), false);
 B.openSession("https://test.invalid/episode", 42);
 assert.deepEqual(Array.from(posted[posted.length - 1].args), ["https://test.invalid/episode", 42]);
 assert.equal(B.isTv(), false);

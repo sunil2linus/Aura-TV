@@ -650,6 +650,17 @@
                     }, winAfr);
                 }
             });
+        } else if (TV.iosPicture.can()) {
+            var picOn = TV.pref("iosPicture") === "on", sendPicture = function () { TV.iosPicture.send(); };
+            playbackRows.push({ label: T("SDR Picture Controls"), value: picOn ? T("On") : T("Off"), acc: "chevron",
+                desc: T("Experimental.") + " " + T("Contrast, vibrance and brightness for SDR films in the FFmpeg player. HDR films, films in Apple's player, live channels and picture-in-picture keep their own picture, and so does everything when the device is hot or in Low Power Mode. Turning it on starts with the next film."),
+                run: function () { choose(T("SDR Picture Controls"), "iosPicture", [["off", T("Off")], ["on", T("On")]], sendPicture, picOn ? "on" : "off"); } });
+            if (picOn) TV.iosPicture.fields.forEach(function (f, i) {
+                var v = TV.iosPicture.percent(f[0]), label = [T("SDR Contrast"), T("SDR Vibrance"), T("SDR Brightness")][i];
+                playbackRows.push({ label: label, value: v + "%", acc: "chevron",
+                    desc: [T("Lifts highlights and midtones. Black and white stay where they are."), T("Strengthens pale colors and leaves skin and strong colors almost as they are."), T("Lifts shadows and midtones. Black and white stay where they are.")][i],
+                    run: function () { choose(label, f[0], TV.iosPicture.options, sendPicture, v); } });
+            });
         } else if (TV.ANDROID && !TV.IOS) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
             engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";

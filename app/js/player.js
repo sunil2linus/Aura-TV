@@ -592,6 +592,7 @@
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_IS_LIVE", opts.live ? "1" : "0"); } catch (e) {}
+                if (TV.iosPicture.can()) try { av.setStreamingProperty("AURA_SDR_PICTURE", TV.iosPicture.value()); } catch (e) {}
                 // A portal's link plays once: the player must not look into it first
                 if (TV.IOS && /^stalker:/.test(opts._via || "")) try { av.setStreamingProperty("AURA_ONE_USE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "auto" : "off")); } catch (e) {}
@@ -1291,6 +1292,35 @@
         TV.save("sdrBeforeProjector", null);
         return sdrFields.map(toneValue);
     }
+    /* iPhone and iPad: the same curves for SDR films, without detail, scene adaptation or HDR conversion. Off unless
+       turned on (ios/AuraTV/SdrPicture.swift). */
+    TV.iosPicture = {
+        fields: [["iosContrast", "contrast"], ["iosVibrance", "vibrance"], ["iosBrightness", "brightness"]],
+        can: function () {
+            try { return !!(TV.IOS && global.APLAndroid && global.APLAndroid.sdrPicture && global.APLAndroid.sdrPicture()); } catch (e) { return false; }
+        },
+        percent: function (key) {
+            var v = TV.pref(key);
+            return pctOptions.some(function (o) { return o[0] === v; }) ? v : key === "iosContrast" ? "50" : key === "iosVibrance" ? "40" : "0";
+        },
+        options: pctOptions,
+        value: function () {
+            if (TV.pref("iosPicture") !== "on") return "off";
+            return this.fields.map(function (f) { return TV.iosPicture.percent(f[0]); }).join(",");
+        },
+        send: function () { if (this.can()) try { global.APLAndroid.property("AURA_SDR_PICTURE", this.value()); } catch (e) {} },
+        why: function (p) {
+            return p.why === "" ? T("Running") :
+                p.why === "hdr" ? T("Resting: this film is HDR and keeps its own picture") :
+                p.why === "apple" ? T("Resting: this film plays with Apple's player") :
+                p.why === "pip" ? T("Resting: picture-in-picture shows the film's own picture") :
+                p.why === "hot" ? T("Resting: the device is hot") :
+                p.why === "power" ? T("Resting: Low Power Mode is on") :
+                p.why === "slow" ? T("Resting: too slow for this film on this device") :
+                p.why === "next" ? T("From the next film on") :
+                p.why === "live" ? T("Not used for live channels") : T("Resting: this film's format cannot be changed");
+        }
+    };
     TV.tone = {
         keepBeforeProjector:keepBeforeProjector, beforeProjector:beforeProjector, restoreBeforeProjector:restoreBeforeProjector,
         encoded:toneValues, fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,

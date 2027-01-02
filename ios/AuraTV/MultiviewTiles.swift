@@ -56,6 +56,8 @@ final class MultiviewTiles: NSObject, MediaPlayerDelegate {
         options.userAgent = userAgent()
         options.display = .plane
         options.canStartPictureInPictureAutomaticallyFromInline = false
+        // The channel with sound alone may have the costly picture view
+        KSOptions.videoPlayerType = MetalPlayView.self
         let player = KSMEPlayer(url: address, options: options)
         player.isMuted = true
         player.playbackVolume = 0

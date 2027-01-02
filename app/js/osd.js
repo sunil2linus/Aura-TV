@@ -1489,6 +1489,7 @@
         else if (s.surround && s.surround.requested) row(T("Aura Surround"), TV.surround.why(s.surround));
         if (TV.IOS && s.spatial) row(T("Apple Spatial Audio"), !s.spatial.path ? T("Not used by this player") :
             s.spatial.output ? T("Available on this output. iOS does not tell apps whether it is on.") : T("Not available on this output"));
+        if (TV.IOS && s.picture) row(T("Picture controls"), TV.iosPicture.why(s.picture) + (s.picture.why === "" && s.picture.ms > 0 ? " · " + s.picture.ms + " ms" : ""));
         if (TV.IOS && s.appleLeft === "audio_delay") row(T("Apple's player"), T("Left because of the sound delay"));
         row("Audio delivery", s.audioDelivery);
         row("Atmos metadata", s.audioMetadata || (s.audioAtmos ? "Output unverified" : ""));

@@ -71,7 +71,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     // Picture-in-picture
     private var autoPip = false
     private weak var pipController: AVPictureInPictureController?
-    private(set) var pipActive = false
+    private(set) var pipActive = false {
+        didSet { SdrPictureStatus.shared.floating = pipActive }
+    }
     private var pipRestoring = false
     /// true when the floating window opens, false when it closes.
     var onPip: ((Bool) -> Void)?
@@ -346,6 +348,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         } else {
             KSOptions.audioPlayerType = AudioEnginePlayer.self
         }
+        // The picture controls sit in the FFmpeg player's view, which KSPlayer makes with that player, also when it takes
+        // over from Apple's. Off, or for a channel, its own view is used, as before 1.5.0.200.
+        KSOptions.videoPlayerType = !isLive && SdrPictureStatus.shared.wanted.changes ? AuraVideoOutput.self : MetalPlayView.self
         KSOptions.isAutoPlay = false
         // Picture-in-picture is armed here (armPip), by the page's setting, not by KSPlayer.
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
@@ -516,6 +521,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             preferSpatial = value == "spatial"
         case "AURA_IS_LIVE":
             isLive = value == "1"
+        case "AURA_SDR_PICTURE":
+            let picture = SdrPicture(value)
+            DispatchQueue.main.async { SdrPictureStatus.shared.wanted = picture }
         case "AURA_ONE_USE":
             pendingOneUse = value == "1"
         case "AURA_START_MS":
@@ -999,6 +1007,11 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             if let dropped = player.dynamicInfo?.droppedVideoFrameCount, dropped > 0 { s["dropped"] = Int(dropped) }
         }
         if !leftFor.isEmpty { s["appleLeft"] = leftFor }
+        let picture = SdrPictureStatus.shared
+        if picture.wanted.changes {
+            let why = plan != nil ? "apple" : isLive ? "live" : player.view is AuraVideoOutput ? picture.reason : "next"
+            s["picture"] = ["why": why, "ms": (picture.milliseconds * 10).rounded() / 10]
+        }
         statsJson = VodTrace.jsonString(s)
         if UIApplication.shared.applicationState != .background { pushMirror() }
         followPip()
