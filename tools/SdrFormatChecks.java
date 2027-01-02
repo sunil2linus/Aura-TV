@@ -436,21 +436,48 @@ public final class SdrFormatChecks {
         }
 
         SdrOutput.DebandGuard hdr = new SdrOutput.DebandGuard();
-        hdr.observeHdr(0, 0, 0, 0, 24, true, true);
-        assertTrue(hdr.observeHdr(2000, 40, 8, 0, 24, true, true)
+        hdr.observeHdr(0, 0, 0, 0, 24, true, false, true);
+        assertTrue(hdr.observeHdr(2000, 40, 8, 0, 24, true, false, true)
                 && hdr.pausedMask() == SdrOutput.DebandGuard.HDR_METER, "HDR pauses only the scene meter");
         for (int k = 1; k <= 16; k++)
-            hdr.observeHdr(2000 + k * 2000, 40 + k * 48, 8, 0, 24, true, true);
+            hdr.observeHdr(2000 + k * 2000, 40 + k * 48, 8, 0, 24, true, false, true);
         assertEq(hdr.pausedMask(), 0, "Smooth HDR restores adaptive mode");
         SdrOutput.DebandGuard fixed = new SdrOutput.DebandGuard();
-        fixed.observeHdr(0, 0, 0, 0, 24, false, true);
+        fixed.observeHdr(0, 0, 0, 0, 24, false, false, true);
         for (int k = 1; k <= 3; k++)
-            fixed.observeHdr(k * 2000, k * 40, k * 8, 0, 24, false, true);
+            fixed.observeHdr(k * 2000, k * 40, k * 8, 0, 24, false, false, true);
         assertTrue(fixed.consumeNativeFallback() && !fixed.consumeNativeFallback(), "HDR fallback once after sustained drops");
         SdrOutput.DebandGuard starved = new SdrOutput.DebandGuard();
         for (int k = 0; k <= 6; k++)
-            starved.observeHdr(k * 2000, k * 5, k * 40, 0, 24, true, false);
+            starved.observeHdr(k * 2000, k * 5, k * 40, 0, 24, true, false, false);
         assertTrue(starved.pausedMask() == 0 && !starved.consumeNativeFallback(), "No HDR fallback during starvation");
+
+        SdrOutput.DebandGuard uhd = new SdrOutput.DebandGuard();
+        uhd.observeHdr(0, 0, 0, 0, 24, true, true, true);
+        uhd.observeHdr(2000, 40, 8, 0, 24, true, true, true);
+        assertEq(uhd.pausedMask(), SdrOutput.DebandGuard.HDR_METER, "The scene meter goes before the 4K buffer");
+        assertTrue(uhd.observeHdr(4000, 80, 16, 0, 24, true, true, true)
+                && uhd.pausedMask() == (SdrOutput.DebandGuard.HDR_METER | SdrOutput.DebandGuard.HDR_BUFFER)
+                && !uhd.consumeNativeFallback(), "The 4K buffer goes before the native player");
+        // The caller has lowered the buffer. Drops while it resizes are not counted.
+        for (int k = 1; k <= 2; k++)
+            assertTrue(!uhd.observeHdr(4000 + k * 1000, 80 + k * 10, 16 + k * 10, 0, 24, true, false, true), "Resize settles");
+        for (int k = 0; k <= 16; k++)
+            uhd.observeHdr(7000 + k * 2000, 100 + k * 48, 36, 0, 24, true, false, true);
+        assertEq(uhd.pausedMask(), SdrOutput.DebandGuard.HDR_BUFFER, "Smooth 1080p restores adaptive mode, not the 4K buffer");
+        assertTrue(!uhd.consumeNativeFallback(), "No native player once the smaller buffer is smooth");
+        SdrOutput.DebandGuard mild = new SdrOutput.DebandGuard();
+        mild.observeHdr(0, 0, 0, 0, 24, false, true, true);
+        for (int k = 1; k <= 2; k++) mild.observeHdr(k * 2000, k * 46, k * 2, 0, 24, false, true, true);
+        assertEq(mild.pausedMask(), SdrOutput.DebandGuard.HDR_BUFFER, "Steady mild drops also lower the 4K buffer");
+        SdrOutput.DebandGuard stuck = new SdrOutput.DebandGuard();
+        stuck.observeHdr(0, 0, 0, 0, 24, false, true, true);
+        stuck.observeHdr(2000, 40, 8, 0, 24, false, true, true);
+        for (int k = 0; k <= 3; k++) {
+            assertTrue(!stuck.isFallbackPending(), "Smaller buffer gets a full trial");
+            stuck.observeHdr(5000 + k * 2000, 100 + k * 40, 20 + k * 8, 0, 24, false, false, true);
+        }
+        assertTrue(stuck.consumeNativeFallback(), "Native player remains the last step");
 
         System.out.println("155+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier, Hisense 4K bypass & DebandGuard checks passed");
     }

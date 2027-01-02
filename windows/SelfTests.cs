@@ -588,6 +588,15 @@ internal static class SelfTests
         Assert(MpvPlayer.ParseVoPassesMs("""{"fresh":[{"avg":2500000}],"redraw":[{"avg":1200000}]}""", "redraw") == 1.2,
             "Redraw timing independently measured");
 
+        foreach (string preset in new[] { "auto", "perf" })
+            Assert(!WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.ResolveTier(preset, true), true, WindowsDropGuard.SdrStage.Original),
+                "Weak iGPU starts " + preset + " on the light SDR path");
+        Assert(WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.TierHigh, true, WindowsDropGuard.SdrStage.Original) &&
+            WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.TierPerformance, false, WindowsDropGuard.SdrStage.Original),
+            "Manual quality and stronger GPUs keep adaptive contrast");
+        Assert(!WindowsSdrShader.UsesSceneMeter(0, 3, false, WindowsDropGuard.SdrStage.Original) &&
+            !WindowsSdrShader.UsesSceneMeter(50, 1, false, WindowsDropGuard.SdrStage.Performance), "No meter without contrast or under load");
+
         var recovery = new WindowsDropGuard();
         Assert(recovery.AdvanceSdr(1, false, true, adaptive: true) &&
             recovery.Sdr == WindowsDropGuard.SdrStage.Performance, "Reduce metering before suspending SDR color");

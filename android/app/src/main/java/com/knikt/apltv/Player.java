@@ -590,6 +590,13 @@ final class Player {
         VodTrace.log("SDR", "surface_reset layout");
     }
 
+    // True 4K Buffer is worth giving up only where the layout is smaller than it.
+    private boolean canLowerHdrBuffer() {
+        android.view.SurfaceView v = surfaceView();
+        return requestUhd && fixedUhd && v != null && v.getWidth() > 0
+            && (long) v.getWidth() * v.getHeight() < (long) fixedUhdW * fixedUhdH;
+    }
+
     private AspectRatioFrameLayout contentFrame() {
         if (view == null) return null;
         View sv = view.getVideoSurfaceView();
@@ -1643,13 +1650,19 @@ final class Player {
                                         gDrops, fps, SdrOutput.DebandGuard.effects(applied),
                                         applied.sdrQuality == ToneSettings.QUALITY_AUTO, graph.activeTier, healthyBuffer)
                                     : graph.debandGuard.observeHdr(now, dc.renderedOutputBufferCount, dc.droppedBufferCount,
-                                        gDrops, fps, applied.adaptive, healthyBuffer);
+                                        gDrops, fps, applied.adaptive, canLowerHdrBuffer(), healthyBuffer);
                             if (changed) {
                                 VodTrace.log("SDR", (graph.sdrSource ? "deband_guard" : "hdr_guard") + " state=" + graph.debandGuard.state()
                                     + " pausedMask=" + graph.debandGuard.pausedMask()
                                     + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                                     + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount
                                     + " bufferedMs=" + bufferedMs);
+                                if (!graph.sdrSource && canLowerHdrBuffer()
+                                        && (graph.debandGuard.pausedMask() & SdrOutput.DebandGuard.HDR_BUFFER) != 0) {
+                                    // This video only: open() reads the saved setting again.
+                                    requestUhd = false;
+                                    resetBufferSize();
+                                }
                                 if (!stallSaid && graph.debandGuard.consumeNativeFallback()) {
                                     stallSaid = true;
                                     VodTrace.log("SDR", "perf_fallback drops=" + dc.droppedBufferCount
@@ -2214,8 +2227,14 @@ final class Player {
                         } else {
                             o.put("sdrColor", "BT.709 (Rec.709 selected)" + bitsTag + winTag);
                         }
-                        if (!sdrOutput.sdrSource && (sdrOutput.debandGuard.pausedMask() & SdrOutput.DebandGuard.HDR_METER) != 0) {
-                            o.put("hdrGuard", "Fixed HDR curve while recovering from dropped frames");
+                        if (!sdrOutput.sdrSource) {
+                            int hdrPaused = sdrOutput.debandGuard.pausedMask();
+                            boolean fixedCurve = (hdrPaused & SdrOutput.DebandGuard.HDR_METER) != 0;
+                            if ((hdrPaused & SdrOutput.DebandGuard.HDR_BUFFER) != 0) {
+                                o.put("hdrGuard", "True 4K Buffer off for this video" + (fixedCurve ? " · Fixed HDR curve" : ""));
+                            } else if (fixedCurve) {
+                                o.put("hdrGuard", "Fixed HDR curve while recovering from dropped frames");
+                            }
                         }
                         if (sdrOutput.sdrSource) {
                             int tier = sdrOutput.activeTier;

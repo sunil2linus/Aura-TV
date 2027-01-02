@@ -28,7 +28,7 @@ internal sealed partial class MpvPlayer
         if (_guard.Sdr == WindowsDropGuard.SdrStage.Paused) brightness = vibrance = contrast = 0;
         _sdrSpatial = detail > 0 || deband > 0;
         _sdrColor = vibrance > 0 || contrast > 0 || brightness > 0;
-        _sceneSdr = contrast > 0 && _guard.Sdr == WindowsDropGuard.SdrStage.Original;
+        _sceneSdr = WindowsSdrShader.UsesSceneMeter(contrast, tier, _gpuInfo.IsLowPowerIntegrated, _guard.Sdr);
         _activeSdrEnhance = _sdrSpatial || _sdrColor;
         _activeSdrTier = _activeSdrEnhance ? tier : 0;
         _sdrLuma = false;
