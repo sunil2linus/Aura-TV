@@ -964,6 +964,14 @@ public class MainActivity extends Activity {
                 if (player != null) player.setHeadphoneBass(gain);
                 return;
             }
+            if ("AURA_SURROUND".equals(key)) {
+                if (player != null) player.setSurround(value);
+                return;
+            }
+            if ("AURA_SURROUND_OUTPUT".equals(key)) {
+                if (player != null) player.setSurroundAllowed(value);
+                return;
+            }
             if ("AURA_AFR".equals(key)) {
                 if (player != null) player.setAfrMode(value);
                 return;

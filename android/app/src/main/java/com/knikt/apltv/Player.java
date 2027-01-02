@@ -145,6 +145,13 @@ final class Player {
                     "pcm".equals(audioMode) ? "Manual · PCM" :
                     "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (obj != null && !auraAtmos ? " · Aura Atmos off" : "") + (forcePcmDecode ? " · PCM retry" : ""));
             }
+            JSONObject around = surroundJson();
+            o.put("surround", around);
+            boolean surrounds = around.getBoolean("running");
+            if (surrounds) {
+                o.put("audioProcessing", "Automatic · Aura Surround" + (atmos ? " · Atmos bed" : ""));
+                o.put("audioBass", surroundSettings.bassDb > 0 ? "+" + surroundSettings.bassDb + " dB at 90 Hz" : "Reference");
+            }
             android.media.AudioTrack track = audioTrack.get();
             if (track == null || track.getState() != android.media.AudioTrack.STATE_INITIALIZED) return;
             android.media.AudioDeviceInfo route = track.getRoutedDevice();
@@ -157,8 +164,8 @@ final class Player {
                 o.put("audioDelivery", "Object render → headphone PCM");
                 o.put("audioMetadata", obj.objectsConfirmed() ? "Rendered in Aura" : (atmos ? "Bed binauralized in Aura" : ""));
             } else if (pcm) {
-                o.put("audioDelivery", source.channelCount > track.getChannelCount() ? "PCM downmix" : "PCM");
-                if (atmos) o.put("audioMetadata", "PCM · Object delivery unverified");
+                o.put("audioDelivery", surrounds ? "Aura Surround → headphone PCM" : source.channelCount > track.getChannelCount() ? "PCM downmix" : "PCM");
+                if (atmos) o.put("audioMetadata", surrounds ? "Channel bed only, without the Atmos objects" : "PCM · Object delivery unverified");
             } else if (vadPassthrough) {
                 o.put("audioDelivery", "Encoded to Android · Receiver unverified");
                 if (atmos) o.put("audioMetadata", "Downstream decoding unverified");
@@ -209,6 +216,7 @@ final class Player {
                     + " xruns=" + xruns)
                     + " objActive=" + objActive + " objs=" + (objActive ? obj.getObjectCount() : 0)
                     + (objActive ? obj.streamLog() : "") + (objectFailure.isEmpty() ? "" : " objFallback=" + objectFailure)
+                    + " surround=" + (surround != null && surround.isRunning() ? "on" : surroundNow.reason)
                     + " bass=" + headphoneBass + " syncMs=" + ((audioOffsetUs + objSyncUs) / 1000L)
                     + " sdr=" + isSdrActive()
                     + " vFrames=" + vRendered + " vDrops=" + vDrops
@@ -262,6 +270,8 @@ final class Player {
             if (obj == null || s == null || exo == null) return;
             objUnderrunBase = -1;
             obj.setEnabled(auraAtmos);
+            surroundBed = false;
+            refreshSurround();
             VodTrace.log("AUDIO", "aura_atmos=" + (auraAtmos ? "on" : "off") + " atMs=" + exo.getCurrentPosition());
             s.recheck();
         });
@@ -358,12 +368,109 @@ final class Player {
             o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
             o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
             o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, obj == null ? "" : obj.roomPath()));
+            o.put("surround", surroundJson());
             return o.toString();
         } catch (Throwable ignored) {
             return "{\"objectPack\":\"unavailable\"}";
         }
     }
     private volatile boolean trackHasObjects;
+
+    /* Aura Surround (AuraSurround.java) for ordinary 5.1 and 7.1 on headphones. Armed: this output may have it, so the
+       processor takes such tracks. What is heard is decided again whenever something changes, without opening anything. */
+    private volatile AuraSurround.Settings surroundSettings = AuraSurround.Settings.OFF;
+    private volatile boolean surroundBed;               // the Atmos renderer stopped earlier in this video: its bed qualifies
+    private volatile String surroundAllowed = "";       // the output the viewer vouches for (spatial_unknown)
+    private volatile String surroundFailure = "";
+    private volatile boolean surroundArmed;
+    private volatile AuraSurround.Decision surroundNow = new AuraSurround.Decision("ordinary", "off");
+    private volatile SurroundProcessor surround;
+    private long nextSurroundCheck;
+    private static AuraSurround.Kernels surroundKernels;
+    private synchronized AuraSurround.Kernels loadSurroundKernels() throws java.io.IOException {
+        if (surroundKernels == null)
+            try (java.io.InputStream in = act.getAssets().open("surround-kernels.bin")) { surroundKernels = new AuraSurround.Kernels(in); }
+        return surroundKernels;
+    }
+
+    private AuraSurround.Facts surroundFacts() {
+        AudioRouter.Profile prof = AudioRouter.getCached(act);
+        ObjectAudioRenderer.Capability cpu = ObjectAudioRenderer.surroundCapability(act);
+        AuraSurround.Facts f = new AuraSurround.Facts();
+        f.on = surroundSettings.on;
+        f.mode = audioMode;
+        f.route = prof.isHeadphones ? "headphones" : "hdmi".equals(prof.routeKind) ? "hdmi"
+            : "other".equals(prof.routeKind) ? "unknown" : "speaker";
+        f.spatial = prof.isHeadphones ? AudioRouter.stereoSpatializer(act) : "off";
+        f.allowed = prof.deviceName.equals(surroundAllowed);
+        f.live = isLiveStream;
+        f.failed = surroundFailure;
+        f.capable = cpu.objectCapable;
+        f.capableWithSdr = cpu.combinedSdrAndObjectCapable;
+        f.sdr = sdrRequested;
+        return f;
+    }
+    // UI thread
+    private void refreshSurround() {
+        AuraSurround.Facts f = surroundFacts();
+        f.source = 6;
+        surroundArmed = "surround".equals(AuraSurround.decide(f).processor);
+        SurroundProcessor p = surround;
+        if (p != null && p.broken() && surroundFailure.isEmpty()) f.failed = surroundFailure = "renderer_error";
+        ObjectAudioRenderer obj = activeObjectRenderer;
+        Format source = exo == null ? null : exo.getAudioFormat();
+        f.objects = obj != null && (obj.isActive() || (auraAtmos && trackHasObjects));
+        f.dry = trackHasObjects && !auraAtmos && !surroundBed && ObjectAudioRenderer.isAvailable(act);
+        f.source = source == null ? 0 : Math.max(0, source.channelCount);
+        f.decoded = p == null || f.source == 0 ? 0 : p.decodedChannels();
+        f.rate = p == null ? 0 : p.decodedRate();
+        // AAC has two meanings for eight channels, one of them with five in front
+        f.knownLayout = source == null || f.source != 8 || !MimeTypes.AUDIO_AAC.equals(source.sampleMimeType);
+        AuraSurround.Decision before = surroundNow, now = surroundNow = AuraSurround.decide(f);
+        if (p != null) p.want(surroundSettings, "surround".equals(now.processor));
+        if (!before.processor.equals(now.processor) || !before.reason.equals(now.reason))
+            VodTrace.log("AUDIO", "surround=" + now.processor + (now.reason.isEmpty() ? "" : " reason=" + now.reason)
+                + " source=" + f.source + "ch decoded=" + f.decoded + "ch hz=" + f.rate + " inPath=" + (p != null && p.inPath()));
+    }
+    /** "auto,wide,direct,4" and ",bed" at the end when the page knows that Atmos stopped in this video. */
+    void setSurround(String spec) {
+        AuraSurround.Settings next = AuraSurround.Settings.parse(spec);
+        boolean bed = spec != null && spec.trim().endsWith(",bed");
+        ui.post(() -> {
+            boolean turnedOn = next.on && !surroundSettings.on;
+            surroundSettings = next;
+            surroundBed = bed;
+            if (turnedOn) surroundFailure = "";
+            applySurround();
+        });
+    }
+    void setSurroundAllowed(String output) {
+        ui.post(() -> {
+            surroundAllowed = output == null ? "" : output;
+            applySurround();
+        });
+    }
+    // While a file plays, the processor can only join the sound path of a new engine. Leaving and coming back need none.
+    private void applySurround() {
+        refreshSurround();
+        SurroundProcessor p = surround;
+        if (exo != null && prepared && url != null && "surround".equals(surroundNow.processor)
+                && p != null && !p.inPath() && p.decodedChannels() > 2) rebuildHere();
+    }
+    private JSONObject surroundJson() throws org.json.JSONException {
+        SurroundProcessor p = surround;
+        AuraSurround.Decision d = surroundNow;
+        JSONObject o = new JSONObject();
+        o.put("requested", surroundSettings.on);
+        o.put("eligible", "surround".equals(d.processor));
+        o.put("running", p != null && p.isRunning());
+        o.put("processor", d.processor);
+        o.put("reason", d.reason);
+        o.put("channels", p == null ? 0 : p.decodedChannels());
+        o.put("bass", surroundSettings.bassDb);
+        o.put("latencyUs", AuraSurround.LATENCY_US);
+        return o;
+    }
     private volatile boolean dvP7Fallback = false;
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
     private volatile boolean dvP7Failed = false;
@@ -1242,7 +1349,9 @@ final class Player {
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = needStereoDownmix
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx, stereo) })
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] {
+                        surround = new SurroundProcessor(() -> surroundArmed, Player.this::loadSurroundKernels, surroundSettings),
+                        new SafeStereoDownmixer(ctx, stereo) })
                 : new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c);
             androidx.media3.exoplayer.audio.AudioSink sink = builder
                 .setEnableFloatOutput(floatOut && !needStereoDownmix)
@@ -1401,10 +1510,14 @@ final class Player {
         objUnderrunBase = -1;
         objUnderrunWindowStart = 0L;
         audioTrack.clear();
+        surround = null;
+        refreshSurround();
         if (audioListener == null) {
             audioListener = AudioRouter.registerListener(act, () -> ui.post(this::onAudioRouteChanged));
         }
         selector = new VideoSelector(act);
+        // A phone would rather start a stereo track than one with more channels than it has speakers
+        if (surroundArmed) selector.setParameters(selector.buildUponParameters().setConstrainAudioChannelCountToDeviceCapabilities(false));
         // IPTV MPEG-TS streams: keyframes not always marked, access units to be found
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
@@ -1609,6 +1722,7 @@ final class Player {
             }
             @Override public void onTracksChanged(Tracks t) {
                 restoreTracks(t);
+                ui.post(Player.this::refreshSurround);   // after the tracks are read
                 readTracks();
                 if (sdrRequested) {
                     for (Tracks.Group group : t.getGroups()) {
@@ -1666,8 +1780,10 @@ final class Player {
                     // Runtime underrun guard for Automatic object rendering on borderline devices:
                     // if >= 8 new AudioTrack underruns happen within 10s after warmup with healthy buffer, fall back cleanly to PCM.
                     ObjectAudioRenderer liveObj = activeObjectRenderer;
+                    SurroundProcessor surroundProc = surround;
+                    boolean surroundRuns = surroundProc != null && surroundProc.isRunning();
                     if (android.os.Build.VERSION.SDK_INT >= 24 && readyMonoMs > 0L &&
-                            monitorObjectAudio(liveObj != null && liveObj.isActive(), forcePcmDecode, prepared)) {
+                            monitorObjectAudio((liveObj != null && liveObj.isActive()) || surroundRuns, forcePcmDecode && !surroundRuns, prepared)) {
                         long nowU = android.os.SystemClock.elapsedRealtime();
                         android.media.AudioTrack tr = audioTrack.get();
                         if (nowU - readyMonoMs >= 5000L && exo.getTotalBufferedDuration() >= 4000L
@@ -1676,6 +1792,12 @@ final class Player {
                             if (objUnderrunBase < 0 || nowU - objUnderrunWindowStart > 10000L) {
                                 objUnderrunBase = xruns;
                                 objUnderrunWindowStart = nowU;
+                            } else if (xruns - objUnderrunBase >= 8 && surroundRuns) {
+                                // The ordinary mix takes over in the same sound path, for the rest of this video
+                                VodTrace.log("AUDIO", "surround_perf_fallback xruns=" + (xruns - objUnderrunBase) + " windowMs=" + (nowU - objUnderrunWindowStart));
+                                surroundFailure = "underruns";
+                                objUnderrunBase = -1;
+                                refreshSurround();
                             } else if (xruns - objUnderrunBase >= 8) {
                                 VodTrace.log("AUDIO", "object_perf_fallback xruns=" + (xruns - objUnderrunBase) + " windowMs=" + (nowU - objUnderrunWindowStart));
                                 forcePcmDecode = true;
@@ -1751,6 +1873,10 @@ final class Player {
                     nextOutputTrace = android.os.SystemClock.elapsedRealtime() + 30000L;
                 }
                 if (System.currentTimeMillis() - statsWanted < 4000) readStats();
+                if (android.os.SystemClock.elapsedRealtime() >= nextSurroundCheck) {
+                    nextSurroundCheck = android.os.SystemClock.elapsedRealtime() + 2000L;
+                    refreshSurround();
+                }
             }
             ui.postDelayed(this, 500);
         }
@@ -1775,6 +1901,7 @@ final class Player {
         ui.removeCallbacks(ticker);
         sdrOutput = null;
         activeObjectRenderer = null;
+        surround = null;
         engineUsedObjects = false;
         sdrFirstFrame = false;
         lastRendered = -1;
@@ -1800,6 +1927,7 @@ final class Player {
 
     private void objectFailed(String reason) {
         objectFailure = reason;
+        surroundBed = true;
         VodTrace.log("AUDIO", "object_fallback reason=" + reason);
     }
 
@@ -2046,9 +2174,11 @@ final class Player {
             isLiveStream = requestedIsLive;
             forcePcmDecode = false;
             objectFailure = "";
+            surroundFailure = "";
             keepTracks = null;
             trackHasObjects = false;
             ensure();
+            refreshSurround();
             vadReset();
             dvP7Failed = false;
             url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";

@@ -74,7 +74,8 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         return capabilityCache = hardware(ctx, isAvailable(ctx));
     }
 
-    private static Capability hardware(Context ctx, boolean libs) {
+    private static Capability hardware(Context ctx, boolean libs) { return hardware(ctx, libs, false); }
+    private static Capability hardware(Context ctx, boolean libs, boolean channelsOnly) {
         boolean hasArm64 = false;
         try {
             if (android.os.Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS != null) {
@@ -97,7 +98,17 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         } catch (Throwable ignored) {}
         boolean shield = "NVIDIA".equalsIgnoreCase(Build.MANUFACTURER)
             && Build.MODEL != null && Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
+        if (channelsOnly) return evaluateHardware(true, 29, true, cores, lowRam, Math.max(totalMiB, 2400), shield);
         return evaluateHardware(libs, Build.VERSION.SDK_INT, hasArm64, cores, lowRam, totalMiB, shield);
+    }
+
+    /** For Aura Surround, which needs none of the libraries and little memory: four cores, and room beside SDR processing. */
+    private static volatile Capability surroundCache;
+    static Capability surroundCapability(Context ctx) {
+        Capability cached = surroundCache;
+        if (cached != null) return cached;
+        Capability cpu = hardware(ctx, true, true);
+        return surroundCache = cpu;
     }
 
     static String packStatus(Context ctx) {
