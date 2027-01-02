@@ -188,12 +188,25 @@ eq("stepDown: 1080p label", d2 && d2.label, "Switch to 1080p (4.2 GB)");
 var d3 = X.nextStepDown("", "u4", stepList);
 eq("stepDown: 1080p -> picks 720p", d3 && d3.stream.link, "u5");
 
-// Dolby Vision Profile 7 Remux demoted below Profile 8 DV and HDR10
+// A disc remux comes before web releases and re-encodes of the same resolution, never before a higher resolution
 var sDvP8 = X.score(st("Torrentio\n4K", "Film.2024.2160p.WEB-DL.DV.P8.12 GB"));
 var sHdr10 = X.score(st("Torrentio\n4K", "Film.2024.2160p.WEB-DL.HDR10.12 GB"));
 var sDvP7 = X.score(st("Torrentio\n4K", "Film.2024.2160p.UHD.BluRay.REMUX.DV.55 GB"));
-eq("score: DV P8 ranks above DV P7 Remux", sDvP8 > sDvP7, true);
-eq("score: HDR10 ranks above DV P7 Remux", sHdr10 > sDvP7, true);
+var wasAndroid = TV.ANDROID, wasIos = TV.IOS;
+TV.ANDROID = true; TV.IOS = false;
+sDvP7 = X.score(st("Torrentio\n4K", "Film.2024.2160p.UHD.BluRay.REMUX.DV.55 GB"));
+eq("score: DV P7 remux ranks above DV P8 web", sDvP7 > sDvP8, true);
+eq("score: DV P7 remux ranks above HDR10 web", sDvP7 > sHdr10, true);
+var remux1080 = X.score(st("Torrentio", "Film.2024.1080p.BluRay.REMUX.35 GB"));
+eq("score: 1080p remux above 1080p web", remux1080 > X.score(st("Torrentio", "Film.2024.1080p.WEB-DL.8 GB")), true);
+eq("score: 4K web stays above 1080p remux", X.score(st("Torrentio", "Film.2024.2160p.WEB-DL.12 GB")) > remux1080, true);
+["BDRemux", "BD-Remux", "UHDRemux", "BluRay.Remux", "BluRay_REMUX"].forEach(function (w) {
+    eq("score: remux spelling " + w, X.score(st("T", "Film.2024.2160p." + w + ".HDR10.40 GB")) - X.score(st("T", "Film.2024.2160p.BluRay.HDR10.40 GB")), 7);
+});
+eq("score: remuxed web release gets no disc bonus", X.score(st("T", "Film.2024.2160p.WEB-DL.Remux.HDR10.20 GB")), X.score(st("T", "Film.2024.2160p.WEB-DL.HDR10.20 GB")));
+TV.IOS = true;
+eq("score: P7 stays demoted on iOS", X.score(st("Torrentio\n4K", "Film.2024.2160p.UHD.BluRay.REMUX.DV.55 GB")), sDvP7 - 12);
+TV.ANDROID = wasAndroid; TV.IOS = wasIos;
 
 // Regional-only addons skipped on mismatched title languages
 eq("regional addon: tollywood matches Telugu", X.addonMatchesLang({ url: "https://example.com", m: { name: "tollywood" } }, "te"), true);

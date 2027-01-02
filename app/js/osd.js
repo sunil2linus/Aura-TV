@@ -2294,7 +2294,7 @@
                 var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
                 global.APLAndroid.vodLog("PLAY",
                     "vodPlayer=" + (TV.WINDOWS ? "libmpv" : TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
-                    + " sdr4k=" + (TV.pref("sdr4kMode") === "4k" ? "4k" : "layout")
+                    + " sdr4k=" + (TV.sdrRender ? TV.sdrRender() : "layout")
                     + " sdrWide=" + (TV.WINDOWS && TV.pref("sdrColorMode") === "bt2020_signaled" ? "bt2020_signaled" : (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
                     + " sdrWcg=" + (TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default")
                     + " dvP7=" + (TV.pref("dvP7Mode") || "native")
