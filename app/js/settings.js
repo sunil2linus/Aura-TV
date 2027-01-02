@@ -18,8 +18,7 @@
             label: "Aura Atmos", value: on ? "On" : "Off",
             desc: "On plays Dolby Atmos tracks as 3D sound made by Aura TV on headphones. Off gives them the ordinary sound. Also in the player's Audio menu, to compare while a video plays.",
             run: function () {
-                TV.setPref("auraAtmos", on ? "off" : "on");
-                try { global.APLAndroid.setAuraAtmos(!on); } catch (e) {}
+                TV.player.setAtmosPreference(!on);
                 redraw();
             }
         };

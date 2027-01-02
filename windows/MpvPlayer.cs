@@ -276,6 +276,7 @@ internal sealed partial class MpvPlayer : IDisposable
             _pendingUrl = url ?? "";
             _startMs = 0;
             _pendingHeaders.Clear();
+            _compareAtmos = false;
             _isLive = false;
             _splitSdr = _mpvPicture = _baseLayer = _dvDisplayMapping = _customDvMapping = false;
             _sessionHasTone = false;
@@ -382,6 +383,7 @@ internal sealed partial class MpvPlayer : IDisposable
             else if (key.Equals("AURA_ATMOS", StringComparison.OrdinalIgnoreCase))
             {
                 _auraAtmos = value != "off";
+                _compareAtmos = value == "compare";
             }
             else if (key.Equals("AURA_AUDIO_MODE", StringComparison.OrdinalIgnoreCase))
             {
@@ -766,6 +768,7 @@ internal sealed partial class MpvPlayer : IDisposable
             isHeadphones = WindowsAudioProbe.IsHeadphone(probe),
             atmosSwitch = _prepared && _objectEngine && _available && !_isLive,
             atmosOn = _auraAtmos,
+            atmosCompare = _compareAtmos,
             audioObjects = _prepared && _objectEngine && _available ? ActiveObjects() : 0,
             audioStage = WindowsSoundstage.FormatSpec(stage),
             audioStageLabel = WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready"),
@@ -797,8 +800,9 @@ internal sealed partial class MpvPlayer : IDisposable
 
     private void SelectEngine()
     {
-        if (_audioMode == "auto") SelectAutomaticOutput();
+        if (_audioMode == "auto" || _compareAtmos) SelectAutomaticOutput();
         MpvNative? requested = !_isLive && EffectiveAudioMode == "objects" ? WindowsObjectAudio.TryLoad() : null;
+        if (requested == null) _compareAtmos = false;
         if (_audioMode == "auto" && requested == null && _autoMode == "objects") _autoMode = "spatial";
         if (_available && _objectEngine == (requested != null)) return;
         ReleaseEngine();
@@ -806,6 +810,7 @@ internal sealed partial class MpvPlayer : IDisposable
         InitMpv(requested);
         if (!_available && requested != null)
         {
+            _compareAtmos = false;
             _autoMode = "spatial";
             _log?.Invoke("MPV", "Object engine unavailable, restoring standard mpv");
             ReleaseEngine();

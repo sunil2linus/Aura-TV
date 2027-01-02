@@ -8,6 +8,16 @@ const vm = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
+// A title can contain both Atmos and ordinary languages. A master playlist
+// flag must never become the metadata for every selected track.
+const applePlayback = read("ios/AuraTV/ApplePlayback.swift");
+const appleEngine = read("ios/AuraTV/KSPlayerEngine.swift");
+assert.match(applePlayback, /track\.isEnabled/);
+assert.match(applePlayback, /atmosTrackIDs\.contains\(track\.trackID\)/);
+assert.match(applePlayback, /track\.formatDescriptions/);
+assert.match(appleEngine, /ApplePlayback\.selectedHasAtmos\(plan, item: item\)/);
+assert.doesNotMatch(appleEngine, /if plan\.atmos\s*\{/);
+
 function makeDomStub() {
     const classSet = () => {
         const s = new Set();

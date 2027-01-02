@@ -221,6 +221,7 @@
             if (TV.WINDOWS && !buffering && retrying !== cur && !userPaused && !shelved &&
                     !cur.failed && global.APLAndroid.audioRouteChanged && global.APLAndroid.audioRouteChanged()) {
                 var opts = cur.opts;
+                delete opts._compareAtmos;
                 opts._paused = userPaused || state() === "PAUSED";
                 opts.start = opts.live ? 0 : lastTime / 1000;
                 opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !subtitlesDisabled };
@@ -396,7 +397,7 @@
        otherwise the same link opens again at the same moment, with the renderer forced for this video only (Settings'
        own output stays as it is). */
     function audioMode() {
-        return (cur && cur.opts && cur.opts._audioMode) || TV.pref(TV.WINDOWS ? "winAudioMode" : TV.IOS ? "iosAudioMode" : "androidAudioMode") || "auto";
+        return TV.pref(TV.WINDOWS ? "winAudioMode" : TV.IOS ? "iosAudioMode" : "androidAudioMode") || "auto";
     }
     function auraAtmos() {
         var B = global.APLAndroid;
@@ -404,11 +405,18 @@
         try {
             var st = JSON.parse(B.audioStatus() || "{}") || {}, s = stats() || {};
             if (st.objectPack !== "ready") return null;
+            if (st.atmosCompare === false) delete cur.opts._compareAtmos;
             var live = !!st.atmosSwitch, rendering = !!st.objectActive && (!TV.WINDOWS || +st.audioObjects > 0);
-            // Only Dolby tracks can carry the objects, and only headphones gain from them
-            if (!rendering && !s.audioAtmos && !/truehd|eac3|e-ac-3|ec-3|dolby digital plus/i.test(String(s.acodec || ""))) return null;
-            if (!live && !st.isHeadphones) return null;
-            return { on: live && !!st.atmosOn, rendering: rendering, live: live };
+            // On Android only a positive bitstream check qualifies. A codec name
+            // or an Atmos label alone does not mean the object renderer can decode it.
+            if (!TV.WINDOWS && (st.atmosAllowed === false ||
+                    (!rendering && !(s.atmosEligible === true || (s.atmosEligible == null && s.audioAtmos))))) return null;
+            if (TV.WINDOWS && !rendering && !s.audioAtmos && !/truehd|eac3|e-ac-3|ec-3|dolby digital plus/i.test(String(s.acodec || ""))) return null;
+            if (!st.isHeadphones && !(live && audioMode() === "objects")) return null;
+            // A forced comparison needs a reopen on Off to recover the original
+            // sink, spatial effects and passthrough policy as well as the decoder.
+            return { on: live && !!st.atmosOn, rendering: rendering,
+                live: live && !(st.atmosCompare || cur.opts._compareAtmos) };
         } catch (e) { return null; }
     }
     // "live", "reopened", or "" when nothing could change
@@ -419,9 +427,21 @@
         vodTrace("COMPARE", "atmos " + (now.on ? "on->off" : "off->on") + " live=" + now.live + " atMs=" + lastTime);
         if (now.live) { try { done = !!global.APLAndroid.setAuraAtmos(!now.on); } catch (e) {} }
         if (done) return "live";
+        return reopenAtmos(!now.on, subs);
+    }
+    function setAtmosPreference(on) {
+        TV.setPref("auraAtmos", on ? "on" : "off");
+        // Settings can be opened while this title is paused or in the background.
+        if (!on && cur && cur.opts._compareAtmos) {
+            delete cur.opts._compareAtmos;
+            if (started && !shelved) { reopenAtmos(false, !subtitlesDisabled); return; }
+        }
+        try { global.APLAndroid.setAuraAtmos(on); } catch (e) {}
+    }
+    function reopenAtmos(compare, subs) {
         var opts = cur.opts;
-        if (!now.on) opts._audioMode = "objects";
-        opts._sourceShape = true;
+        if (compare) opts._compareAtmos = true;
+        else delete opts._compareAtmos;
         opts._paused = userPaused || state() === "PAUSED";
         opts.start = lastTime / 1000;
         opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !!subs };
@@ -525,18 +545,19 @@
                 }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
+                var atmosRequest = TV.pref("auraAtmos") === "off" ? "off" : opts._compareAtmos ? "compare" : "on";
                 if (TV.WINDOWS) {
                     if (!opts.live) av.setStreamingProperty("AURA_WIN_DV_MAPPING", TV.pref("winDvMapping") === "custom" ? "custom" : "display");
                     if (!opts.live) av.setStreamingProperty("AURA_WIN_PICTURE", (opts._winPicture || TV.pref("winPicture")) === "mpv" ? "mpv" : "aura");
                     try { av.setStreamingProperty("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", audioMode()); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_ATMOS", TV.pref("auraAtmos") === "off" ? "off" : "on"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_ATMOS", atmosRequest); } catch (e) {}
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
                     try { if (TV.audioStage) av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
                     try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
                 } else if (TV.ANDROID) {
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", audioMode()); } catch (e) {}
-                    try { av.setStreamingProperty("AURA_ATMOS", TV.pref("auraAtmos") === "off" ? "off" : "on"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_ATMOS", atmosRequest); } catch (e) {}
                     if (!TV.IOS && TV.audioStage && TV.audioStage.packReady && TV.audioStage.packReady()) {
                         try { av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
                         try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
@@ -1208,11 +1229,11 @@
             return st.objectPack === "ready";
         } catch (e) { return false; }
     }
-    function stageBrirReady() {
+    function stageBrirReady(live) {
         try {
             if (TV.IOS || !global.APLAndroid || !global.APLAndroid.audioStatus) return false;
             var st = JSON.parse(global.APLAndroid.audioStatus() || "{}") || {};
-            return st.brirPack === "ready";
+            return st.brirPack === "ready" && (!live || TV.WINDOWS || st.brirLoaded === true);
         } catch (e) { return false; }
     }
     function stageValues(values) {
@@ -1255,6 +1276,7 @@
     function stageSummary(values) {
         var v = stageValues(values);
         var ex = stageExtras(values);
+        if (ex[2] === "brir" && !stageBrirReady(true)) ex[2] = "virtual";
         if (ex[2] === "brir") return "Studio BRIR · BBC KU100" + (ex[0] === "dry" ? " · Dry Center" : "");
         if (v[1] === "0" && v[2] === "0" && v[3] !== "sphere" && ex[0] !== "dry" && ex[1] !== "1") return "Direct (Dry)";
         var names = { direct: "Direct", studio: "Studio", cinema: "Cinema", wide: "Wide Theater", custom: "Custom" };
@@ -1270,7 +1292,7 @@
         canTune: function () {
             if ((!TV.WINDOWS && (!TV.ANDROID || TV.IOS)) || !global.APLAndroid) return false;
             var mode = audioMode();
-            if (mode !== "auto" && mode !== "objects") return false;
+            if (mode !== "auto" && mode !== "objects" && !(cur && cur.opts._compareAtmos)) return false;
             try {
                 var st = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {};
                 return !!st.objectActive && st.audioObjects !== 0;
@@ -1291,7 +1313,7 @@
 
     TV.player = {
         pictureMode: pictureMode,
-        comparisonEngine: comparisonEngine, comparePlayer: comparePlayer, auraAtmos: auraAtmos, switchAuraAtmos: switchAuraAtmos, switchWindowsPicture: switchWindowsPicture,
+        comparisonEngine: comparisonEngine, comparePlayer: comparePlayer, auraAtmos: auraAtmos, switchAuraAtmos: switchAuraAtmos, setAtmosPreference: setAtmosPreference, switchWindowsPicture: switchWindowsPicture,
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
         current: function () { return cur; }, isBuffering: function () { return !!(cur && buffering); }, FULL: FULL, native: useAv,

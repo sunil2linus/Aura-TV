@@ -125,6 +125,10 @@ public final class AtmosTracksChecks {
         byte[] atmos = eac3(0, true, true, 1, 1536), plain = eac3(0, true, true, -1, 1536);
         check(AtmosTracks.hasObjects(play(MimeTypes.AUDIO_E_AC3, atmos).formats.get(0)), "E-AC-3 Atmos goes to the renderer");
         Format p = play(MimeTypes.AUDIO_E_AC3, plain).formats.get(0);
+        check(!ObjectAudioRenderer.eligibleTrack(p.buildUpon().setLabel("Atmos").build()), "Plain DD+ label cannot enable Aura Atmos");
+        check(!ObjectAudioRenderer.eligibleTrack(mime(MimeTypes.AUDIO_TRUEHD)), "Plain TrueHD cannot enable Aura Atmos");
+        check(ObjectAudioRenderer.eligibleTrack(mime(MimeTypes.AUDIO_E_AC3_JOC)), "DD+ JOC eligible");
+        check(!ObjectAudioRenderer.eligibleTrack(mime(MimeTypes.AUDIO_E_AC3_JOC).buildUpon().setSampleRate(44100).build()), "Unsupported sample rate excluded");
         check(!AtmosTracks.hasObjects(p) && MimeTypes.AUDIO_E_AC3.equals(p.sampleMimeType), "plain E-AC-3 keeps its decoder");
         check(AtmosTracks.hasObjects(play(MimeTypes.AUDIO_TRUEHD, trueHd(4, 0x8C)).formats.get(0)), "TrueHD Atmos goes to the renderer");
         check(!AtmosTracks.hasObjects(play(MimeTypes.AUDIO_TRUEHD, trueHd(3, 0x3C)).formats.get(0)), "plain TrueHD keeps its decoder");

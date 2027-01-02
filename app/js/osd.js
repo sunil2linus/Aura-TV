@@ -1161,7 +1161,7 @@
             items.unshift({
                 label: "Aura Atmos", value: aura.on ? "On" : "Off",
                 sub: aura.on && !aura.rendering && Date.now() - auraAt > 3000 ? "No Atmos objects found in this track right now" :
-                    aura.on ? "3D sound made by Aura TV. Turn off to hear the ordinary sound." :
+                    aura.on ? "3D sound made by Aura TV. Turn off to hear the ordinary sound." + (aura.live ? "" : " The video opens again here.") :
                     "Ordinary sound. Turn on to hear Aura TV's 3D sound." + (aura.live ? "" : " The video opens again here."),
                 keep: true,
                 run: function () {
@@ -1399,6 +1399,7 @@
         if ((TV.WINDOWS || (TV.ANDROID && !TV.IOS)) && s.objectStatus) {
             row("Headphone rendering", s.objectStatus);
             if (s.objectStage) row("Headphone soundstage", s.objectStage);
+            if (s.studioRoom) row("BBC Studio", s.studioRoom);
             if (TV.WINDOWS && +s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
@@ -1499,7 +1500,7 @@
         if (typeof hideCast === "function") hideCast();
         if (!TV.audioStage || !TV.audioStage.canTune()) { closePop(); return; }
         clearInterval(lineTimer);
-        var brirReady = !!(TV.audioStage.brirReady && TV.audioStage.brirReady());
+        var brirReady = !!(TV.audioStage.brirReady && TV.audioStage.brirReady(true));
         var fields = brirReady ? TV.audioStage.fields : TV.audioStage.fields.slice(0, 7);
         var before = (TV.audioStage.allValues ? TV.audioStage.allValues() : TV.audioStage.values().concat(TV.audioStage.read(fields[4]))).slice(0, fields.length);
         pop = { kind: "stage", index: 1, fields: fields, before: before, values: before.slice(), compare: false };

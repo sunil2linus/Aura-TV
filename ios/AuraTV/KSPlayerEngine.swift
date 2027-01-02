@@ -290,7 +290,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         KSOptions.isAutoPlay = false
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
 
-        VodTrace.log("KSP", "open engine=\(plan == nil ? "ffmpeg" : "apple") atmos=\(plan?.atmos == true) startMs=\(Int(options.startPlayTime * 1000))")
+        VodTrace.log("KSP", "open engine=\(plan == nil ? "ffmpeg" : "apple") atmosTracks=\(plan?.atmosTrackIDs.count ?? 0) startMs=\(Int(options.startPlayTime * 1000))")
         let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
         playerLayer = layer
         container.isHidden = false
@@ -884,16 +884,15 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 s["audioOutput"] = "\(session.outputNumberOfChannels) ch · \(Int(session.sampleRate)) Hz"
             }
             s["audioDelivery"] = "System managed · Receiver unverified"
-            if a.name.localizedCaseInsensitiveContains("atmos") || acodec.lowercased() == "ec+3" {
-                s["audioAtmos"] = true
-                s["audioMetadata"] = "Output unverified"
-            }
             if let plan {
                 if !preferStereo { s["audioProcessing"] = "Automatic · Apple player" }
-                if plan.atmos {
+                if let item = appleItem, ApplePlayback.selectedHasAtmos(plan, item: item) {
                     s["audioAtmos"] = true
                     s["audioMetadata"] = "Sent to Apple player · Output unverified"
                 }
+            } else if a.isEnabled && (a.name.localizedCaseInsensitiveContains("atmos") || acodec.lowercased() == "ec+3") {
+                s["audioAtmos"] = true
+                s["audioMetadata"] = "Output unverified"
             }
             if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
         }

@@ -347,6 +347,8 @@ internal static class SelfTests
         var spatialOff = new WindowsAudioProbe.AudioEndpointInfo("id", "AKG N700NC", false, 0, 0x3, false);
         var rig = spatialOn with { SpatialFormat = "Off" };
         var hdmi = rig with { FormFactor = 9, Bitstreams = "ac3,eac3" };
+        Assert(MpvPlayer.CanCompareAtmos(rig, false) && !MpvPlayer.CanCompareAtmos(hdmi, false)
+            && !MpvPlayer.CanCompareAtmos(rig, true), "Temporary Atmos comparisons stop on HDMI and Live TV");
         Assert(WindowsAudioProbe.AutomaticMode(hdmi, true, false) == "passthrough", "HDMI carriers take precedence");
         Assert(WindowsAudioProbe.AutomaticMode(hdmi with { Bitstreams = "" }, true, false) == "spatial", "No speculative HDMI bitstream");
         Assert(WindowsAudioProbe.AutomaticMode(rig, true, false) == "objects", "USB headphone receiver");

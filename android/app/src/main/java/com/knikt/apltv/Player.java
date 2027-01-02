@@ -120,13 +120,23 @@ final class Player {
                 (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos")) ||
                 (objActive && objCount > 0);
             if (atmos) o.put("audioAtmos", true);
+            // A track title or a plain Dolby codec alone cannot enable the switch.
+            o.put("atmosEligible", ObjectAudioRenderer.eligibleTrack(source));
             if (objActive) {
                 o.put("audioObjects", objCount);
                 o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects") : "Binaural · Channel bed");
                 o.put("objectStage", AndroidSoundstage.displayLabel(audioStage, obj.roomPath()));
+                if ("ready".equals(StudioRoom.status())) {
+                    o.put("studioRoom", obj.studioActive() ? "Selected for this decoder" :
+                            obj.roomPath().isEmpty() ? "Installed for next playback" : "Loaded, using Virtual Room");
+                }
                 o.put("audioBass", headphoneBass > 0 ? ("+" + headphoneBass + " dB at 90 Hz") : "Reference");
-                o.put("audioProcessing", ("objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic · Atmos objects"));
+                o.put("audioProcessing", comparingObjects ? "Headphone comparison" : ("objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic · Atmos objects"));
             } else {
+                ObjectAudioRenderer.Capability cap = ObjectAudioRenderer.probeCapability(act);
+                boolean limited = sdrRequested && cap.objectCapable && !cap.combinedSdrAndObjectCapable;
+                if (limited && atmos && ("objects".equals(audioMode) || ("auto".equals(audioMode) && AudioRouter.getCached(act).isHeadphones)))
+                    o.put("objectStatus", "Standard decoding while SDR processing is enabled");
                 o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
                     "pcm".equals(audioMode) ? "Manual · PCM" :
                     "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (obj != null && !auraAtmos ? " · Aura Atmos off" : "") + (forcePcmDecode ? " · PCM retry" : ""));
@@ -225,7 +235,12 @@ final class Player {
     /* "Aura Atmos" On / Off. While a file plays, both decoders are in the player: the track only changes hands, at the
        same moment, and the picture goes on. False: this player has no object renderer, the page opens the file again. */
     private volatile boolean auraAtmos = true;
-    void setAuraAtmosPref(boolean on) { auraAtmos = on; }
+    private volatile boolean requestedComparison, comparingObjects;
+    private boolean engineProbesAtmos;
+    void setAuraAtmosPref(String value) {
+        requestedComparison = "compare".equals(value);
+        auraAtmos = !"off".equals(value);
+    }
     boolean setAuraAtmos(boolean on) {
         auraAtmos = on;
         if (activeObjectRenderer == null) return false;
@@ -261,14 +276,22 @@ final class Player {
         ObjectAudioRenderer obj = activeObjectRenderer;
         if (obj != null) obj.updateBass(clamped);
     }
-    private boolean useObjectAudio() {
-        if (forcePcmDecode || !ObjectAudioRenderer.isAvailable(act)) return false;
-        if ("objects".equals(audioMode)) return true;
-        return "auto".equals(audioMode)
-            && !isLiveStream
-            && AudioRouter.getCached(act).isHeadphones
-            && ObjectAudioRenderer.isAutoCapable(act, sdrRequested);
+    static boolean allowObjects(ObjectAudioRenderer.Capability cap, String mode, boolean comparison,
+                                boolean headphones, boolean live, boolean sdr, boolean pcmRetry) {
+        if (pcmRetry || !cap.objectCapable || (sdr && !cap.combinedSdrAndObjectCapable)) return false;
+        // Only the explicit Settings override can force a non-headphone output.
+        return "objects".equals(mode) || (!live && headphones && (comparison || "auto".equals(mode)));
     }
+
+    private boolean useObjectAudio() {
+        return allowObjects(ObjectAudioRenderer.probeCapability(act), audioMode, comparingObjects,
+                AudioRouter.getCached(act).isHeadphones, isLiveStream, sdrRequested, forcePcmDecode);
+    }
+
+    static boolean monitorObjectAudio(boolean active, boolean pcmRetry, boolean ready) {
+        return active && !pcmRetry && ready;
+    }
+
     private boolean pcmOnly() {
         return forcePcmDecode || !"auto".equals(audioMode) || AudioRouter.getCached(act).isHeadphones || useObjectAudio();
     }
@@ -300,7 +323,11 @@ final class Player {
             o.put("combinedCapable", cap.combinedSdrAndObjectCapable);
             o.put("capabilityReason", cap.reason);
             o.put("brirPack", StudioRoom.status());
-            o.put("brirActive", obj != null && !obj.roomPath().isEmpty());
+            o.put("brirLoaded", obj != null && !obj.roomPath().isEmpty());
+            o.put("brirActive", obj != null && obj.studioActive());
+            o.put("atmosAllowed", !forcePcmDecode && cap.objectCapable
+                    && (!sdrRequested || cap.combinedSdrAndObjectCapable));
+            o.put("atmosCompare", comparingObjects);
             o.put("activeMode", objActive ? "objects" : audioMode);
             o.put("objectActive", objActive);
             o.put("atmosSwitch", obj != null);
@@ -308,7 +335,7 @@ final class Player {
             o.put("audioObjects", objActive ? obj.getObjectCount() : 0);
             o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
             o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
-            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, StudioRoom.path()));
+            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, obj == null ? "" : obj.roomPath()));
             return o.toString();
         } catch (Throwable ignored) {
             return "{\"objectPack\":\"unavailable\"}";
@@ -318,7 +345,8 @@ final class Player {
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
     private volatile boolean dvP7Failed = false;
     private volatile Boolean dvDecoderPresent = null;
-    private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, requestUhdSdrSupersample, fixedUhd, wcgWinApplied;
+    private volatile boolean sdrRequested;
+    private boolean requestUhd, requestWide, requestWcgWin, requestUhdSdrSupersample, fixedUhd, wcgWinApplied;
     private int fixedUhdW = 0, fixedUhdH = 0;
     private int currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
     private volatile float lastVideoAspect = 0f;
@@ -1341,6 +1369,9 @@ final class Player {
         lastIsHeadphones = prof.isHeadphones;
         lastRouteKind = prof.routeKind;
         engineUsedObjects = useObjectAudio();
+        // PCM/stereo users also need a positive bitstream check before comparing.
+        engineProbesAtmos = engineUsedObjects || (!isLiveStream && prof.isHeadphones
+                && ObjectAudioRenderer.isAvailable(act));
         objUnderrunBase = -1;
         objUnderrunWindowStart = 0L;
         audioTrack.clear();
@@ -1378,7 +1409,7 @@ final class Player {
             .setAudioAttributes(MEDIA_ATTRS, !suspended)
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http, engineUsedObjects ? new AtmosTracks(ex) : ex))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(http, engineProbesAtmos ? new AtmosTracks(ex) : ex))
             .setLoadControl(load)
             .build();
         applyExoAfrStrategy();
@@ -1613,8 +1644,8 @@ final class Player {
                     // Runtime underrun guard for Automatic object rendering on borderline devices:
                     // if >= 8 new AudioTrack underruns happen within 10s after warmup with healthy buffer, fall back cleanly to PCM.
                     ObjectAudioRenderer liveObj = activeObjectRenderer;
-                    if (android.os.Build.VERSION.SDK_INT >= 24 && liveObj != null && liveObj.isActive()
-                            && "auto".equals(audioMode) && !forcePcmDecode && prepared && readyMonoMs > 0L) {
+                    if (android.os.Build.VERSION.SDK_INT >= 24 && readyMonoMs > 0L &&
+                            monitorObjectAudio(liveObj != null && liveObj.isActive(), forcePcmDecode, prepared)) {
                         long nowU = android.os.SystemClock.elapsedRealtime();
                         android.media.AudioTrack tr = audioTrack.get();
                         if (nowU - readyMonoMs >= 5000L && exo.getTotalBufferedDuration() >= 4000L
@@ -1756,6 +1787,7 @@ final class Player {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
         if (prof.isHeadphones == lastIsHeadphones && prof.routeKind.equals(lastRouteKind) && !forcePcmDecode) return;
         forcePcmDecode = false;
+        comparingObjects = requestedComparison = false;
         lastIsHeadphones = prof.isHeadphones;
         lastRouteKind = prof.routeKind;
         if (exo == null) return;
@@ -1920,14 +1952,16 @@ final class Player {
                 + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
-            boolean nextUseObjects = ObjectAudioRenderer.isAvailable(act)
-                && ("objects".equals(requestedAudioMode)
-                    || ("auto".equals(requestedAudioMode) && !requestedIsLive && prof.isHeadphones
-                        && ObjectAudioRenderer.isAutoCapable(act, requestSdr)));
+            boolean nextComparison = requestedComparison && prof.isHeadphones && !requestedIsLive;
+            ObjectAudioRenderer.Capability cap = ObjectAudioRenderer.probeCapability(act);
+            boolean nextUseObjects = allowObjects(cap, requestedAudioMode, nextComparison, prof.isHeadphones,
+                    requestedIsLive, requestSdr, false);
+            boolean nextProbe = nextUseObjects || (!requestedIsLive && prof.isHeadphones && cap.librariesReady);
             // A graph retains output and stream state. Never reuse it for another title or Live TV.
             if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones ||
                     !prof.routeKind.equals(lastRouteKind) || forcePcmDecode ||
-                    !audioMode.equals(requestedAudioMode) || nextUseObjects != engineUsedObjects)) {
+                    !audioMode.equals(requestedAudioMode) || nextUseObjects != engineUsedObjects ||
+                    nextProbe != engineProbesAtmos || comparingObjects != nextComparison)) {
                 discardPlaybackEngine();
             }
             bypassReason = "";
@@ -1947,7 +1981,9 @@ final class Player {
             sdrFirstFrame = false;
             sdrOutput = null;
             lastVideoAspect = 0f;
+            comparingObjects = nextComparison;
             audioMode = requestedAudioMode;
+            if (activeObjectRenderer != null) activeObjectRenderer.setEnabled(auraAtmos);
             isLiveStream = requestedIsLive;
             forcePcmDecode = false;
             ensure();

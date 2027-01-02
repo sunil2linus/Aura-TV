@@ -20,7 +20,8 @@ internal sealed partial class MpvPlayer
 
     private string _autoMode = "spatial", _autoFormats = "", _route = "", _candidate = "";
     private volatile int _bass, _activeBass;
-    private string EffectiveAudioMode => _audioMode == "auto" ? _autoMode : _audioMode;
+    private bool _compareAtmos;
+    private string EffectiveAudioMode => _compareAtmos ? "objects" : _audioMode == "auto" ? _autoMode : _audioMode;
 
     private static string RouteKey(WindowsAudioProbe.AudioEndpointInfo ep) =>
         ep.DeviceId + "|" + ep.SpatialFormat + "|" + WindowsObjectAudio.State;
@@ -28,18 +29,22 @@ internal sealed partial class MpvPlayer
     private void SelectAutomaticOutput()
     {
         var ep = WindowsAudioProbe.Probe(_audioDevice, queryFormats: true);
+        _compareAtmos = _compareAtmos && CanCompareAtmos(ep, _isLive);
         _autoMode = WindowsAudioProbe.AutomaticMode(ep, WindowsObjectAudio.State == "ready", _isLive);
         _autoFormats = ep.Bitstreams;
         _route = RouteKey(ep);
         _candidate = "";
     }
 
+    internal static bool CanCompareAtmos(WindowsAudioProbe.AudioEndpointInfo ep, bool live) =>
+        !live && ep.FormFactor is not (8 or 9) && WindowsAudioProbe.IsHeadphone(ep);
+
     public bool AudioRouteChanged()
     {
         using var access = new EngineAccess(_engineGate);
         if (!_prepared || _disposed) return false;
         if (_playingMode != _audioMode || _playingDevice != _audioDevice) return true;
-        if (_audioMode != "auto") return false;
+        if (_audioMode != "auto" && !_compareAtmos) return false;
         var ep = CurrentEndpoint(_audioDevice);
         string key = RouteKey(ep);
         // Debounce endpoint churn while a USB or HDMI device connects.

@@ -12,6 +12,7 @@ const L = require('./lib');
                 TV.fetchJSON = async () => ({});
                 qa.opens = []; qa.props = {}; qa.switches = [];
                 qa.status = {objectPack: 'ready', isHeadphones: true, atmosSwitch: true, atmosOn: true, objectActive: true, audioObjects: 11};
+                APLAndroid.method = value => { qa.picture = value; };
                 APLAndroid.openSession = url => { qa.opens.push(url); };
                 APLAndroid.property = (key, value) => { qa.props[key] = value; };
                 APLAndroid.stats = () => JSON.stringify({acodec: 'truehd', channels: 8, audioAtmos: true});
@@ -47,6 +48,7 @@ const L = require('./lib');
             await page.evaluate(() => {
                 TV.setPref(TV.WINDOWS ? 'winAudioMode' : 'androidAudioMode', TV.WINDOWS ? 'spatial' : 'pcm');
                 Object.assign(qa.status, {atmosSwitch: false, atmosOn: false, objectActive: false});
+                TV.setPref("pictureMode", "fill");
                 qa.props = {};
                 TV.osd.touchBack();
                 TV.osd.desktopIcon(2);
@@ -55,9 +57,40 @@ const L = require('./lib');
             
             await page.waitForFunction(() => qa.props.AURA_START_MS === '32400');
             assert.deepEqual(await page.evaluate(() => [qa.opens.length, qa.opens[qa.opens.length - 1], qa.props.AURA_AUDIO_MODE, qa.props.AURA_ATMOS]),
-                [opens + 1, 'https://test.invalid/movie.mkv', 'objects', 'on']);
+                [opens + 1, 'https://test.invalid/movie.mkv', platform === 'windows' ? 'spatial' : 'pcm', 'compare']);
+            assert.equal(await page.evaluate(() => qa.picture), 'PLAYER_DISPLAY_MODE_FULL_SCREEN', 'audio comparison keeps the selected crop');
             assert.notEqual(await page.evaluate(() => TV.pref(TV.WINDOWS ? 'winAudioMode' : 'androidAudioMode')), 'objects', 'Settings stay');
 
+            await page.waitForFunction(() => TV.player.state() === 'PLAYING');
+            await page.evaluate(() => {
+                Object.assign(qa.status, {atmosSwitch: true, atmosCompare: true, atmosOn: true, objectActive: true, audioObjects: 11});
+                qa.time = 41700; __aplEvent('time', qa.time);
+                TV.osd.desktopIcon(2);
+                TV.osd.desktopPopItem(0);
+            });
+            await page.waitForFunction(() => qa.props.AURA_START_MS === '41700');
+            assert.deepEqual(await page.evaluate(() => [qa.opens.length, qa.props.AURA_AUDIO_MODE, qa.props.AURA_ATMOS, qa.picture]),
+                [opens + 2, platform === 'windows' ? 'spatial' : 'pcm', 'off', 'PLAYER_DISPLAY_MODE_FULL_SCREEN']);
+            await page.evaluate(() => Object.assign(qa.status, {atmosCompare: false, atmosSwitch: false, objectActive: false, atmosOn: false}));
+            // The wrapper becomes eligible only after a positive time callback,
+            // which can arrive later than the native PLAYING state.
+            await page.waitForFunction(() => TV.player.state() === 'PLAYING');
+            await page.evaluate(() => { qa.time = 42000; __aplEvent('time', qa.time); });
+            if (platform === 'android') {
+                assert.deepEqual(await page.evaluate(() => {
+                    const read = () => TV.player.auraAtmos();
+                    const original = APLAndroid.stats;
+                    APLAndroid.stats = () => JSON.stringify({acodec:'audio/eac3', atmosEligible:false, audioAtmos:true});
+                    const labelOnly = read();
+                    APLAndroid.stats = () => JSON.stringify({acodec:'audio/true-hd', atmosEligible:false});
+                    const plain = read();
+                    APLAndroid.stats = original;
+                    qa.status.atmosAllowed = false;
+                    const blocked = read();
+                    qa.status.atmosAllowed = true;
+                    return [labelOnly, plain, blocked, !!read()];
+                }), [null, null, null, true]);
+            }
             // receivers and speakers: not offered
             await page.waitForFunction(() => TV.player.state() === 'PLAYING');
             await page.evaluate(() => { qa.status.isHeadphones = false; TV.osd.desktopIcon(2); });

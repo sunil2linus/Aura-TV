@@ -52,7 +52,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         return 0L;
     }
 
-    // Pure hardware capability classifier for Automatic mode (manual override remains gated on librariesReady).
+    // Both manual and automatic playback must fit the device budget.
     static Capability evaluateHardware(
             boolean librariesReady, int sdkInt, boolean hasArm64,
             int cpuCores, boolean lowRam, long totalMemMiB, boolean isShield) {
@@ -112,7 +112,12 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     // Hash and load away from the UI. Playback keeps its ordinary route until ready.
     static void preparePack(Context ctx) {
-        if (isAvailable(ctx)) return;
+        if (isAvailable(ctx)) {
+            // A locally bundled Shield renderer still needs the optional room check.
+            if (StudioRoom.status().isEmpty())
+                new Thread(() -> StudioRoom.prepare(ctx), "aura-studio-check").start();
+            return;
+        }
         synchronized (ObjectAudioRenderer.class) {
             if (!"unavailable".equals(packState)) return;
             if (!hardware(ctx, true).objectCapable) { packState = "incapable"; return; }
@@ -154,11 +159,6 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         }
         VodTrace.log("AUDIO", "object_pack " + result);
         packState = result;
-    }
-
-    static boolean isAutoCapable(Context ctx, boolean withSdr) {
-        Capability cap = probeCapability(ctx);
-        return withSdr ? cap.combinedSdrAndObjectCapable : cap.objectCapable;
     }
 
     private static native long nativeOpen(String configPath, String bridgePath, boolean truehd, int bassDb);
@@ -228,6 +228,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     boolean isActive() { return active; }
     void setEnabled(boolean on) { enabled = on; }
     String roomPath() { return active ? roomPath : ""; }
+    boolean studioActive() { return stage.measuredRoom && !roomPath().isEmpty(); }
     int getObjectCount() { return active ? objectCount : 0; }
     boolean hasObjects() { return active && (hasObjects || objectCount > 0); }
     String getActiveCodec() { return active ? activeCodec : ""; }
@@ -248,10 +249,15 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         if (d != null) d.setBass(clamped);
     }
 
+    static boolean eligibleTrack(Format f) {
+        return AtmosTracks.hasObjects(f) && f.drmInitData == null
+            && (f.sampleRate == Format.NO_VALUE || f.sampleRate == 48000);
+    }
+
     @Override protected int supportsFormatInternal(Format f) {
         if (!isAvailable(appCtx) || f == null) return C.FORMAT_UNSUPPORTED_TYPE;
         if (!enabled || !AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
-        if (f.drmInitData != null || (f.sampleRate != Format.NO_VALUE && f.sampleRate != 48000)) {
+        if (!eligibleTrack(f)) {
             return C.FORMAT_UNSUPPORTED_SUBTYPE;
         }
         return C.FORMAT_HANDLED;

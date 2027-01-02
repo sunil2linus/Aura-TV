@@ -144,6 +144,19 @@ public final class AndroidSoundstageChecks {
         ObjectAudioRenderer.Capability noLibsCap = ObjectAudioRenderer.evaluateHardware(false, 30, true, 4, false, 3000, true);
         check(!noLibsCap.librariesReady && !noLibsCap.objectCapable, "Missing libraries report unavailable");
 
+        for (String mode : new String[]{"auto", "objects", "pcm"}) {
+            boolean comparison = mode.equals("pcm");
+            check(Player.allowObjects(shieldCap, mode, comparison, true, false, true, false), "Shield combined " + mode);
+            check(!Player.allowObjects(midBoxCap, mode, comparison, true, false, true, false), "SDR budget " + mode);
+            check(Player.allowObjects(midBoxCap, mode, comparison, true, false, false, false), "Audio-only budget " + mode);
+            check(!Player.allowObjects(shieldCap, mode, comparison, true, false, false, true), "PCM retry " + mode);
+        }
+        check(!Player.allowObjects(shieldCap, "auto", true, false, false, false, false), "Comparison cannot force HDMI");
+        check(!Player.allowObjects(shieldCap, "pcm", false, true, false, false, false), "PCM stays PCM");
+        check(Player.allowObjects(shieldCap, "objects", false, false, false, false, false), "Explicit setting remains available");
+        check(Player.monitorObjectAudio(true, false, true) && !Player.monitorObjectAudio(true, true, true)
+            && !Player.monitorObjectAudio(false, false, true), "Underrun protection follows active renderer including manual mode");
+
         // Default sync offset stays 0ms across all routes until measured acoustically per headphone transport
         check(ObjectAudioRenderer.defaultSyncOffsetUs(true, "usb") == 0L, "Shield USB defaults to 0ms");
         check(ObjectAudioRenderer.defaultSyncOffsetUs(true, "wired") == 0L, "Shield wired defaults to 0ms");

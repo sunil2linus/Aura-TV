@@ -5,7 +5,8 @@ import KSPlayer
 /// FFmpeg only decodes them to ordinary channels. MKV and TS files never qualify: AVPlayer can't open them.
 enum ApplePlayback {
     struct Plan {
-        let atmos: Bool
+        // File-level availability cannot identify the selected language.
+        let atmosTrackIDs: Set<CMPersistentTrackID>
         let hls: Bool
     }
 
@@ -39,16 +40,16 @@ enum ApplePlayback {
             guard let video = tracks.first(where: { $0.mediaType == .video }),
                   try await video.load(.isPlayable) else { return nil }
             var dolby = false
-            var atmos = false
+            var atmosTrackIDs = Set<CMPersistentTrackID>()
             for track in tracks where track.mediaType == .audio {
                 let formats = try await track.load(.formatDescriptions)
                 guard let format = formats.first(where: { isDolbyDigitalPlus($0) }),
                       try await track.load(.isPlayable) else { continue }
                 dolby = true
-                if hasAtmos(format) { atmos = true }
+                if hasAtmos(format) { atmosTrackIDs.insert(track.trackID) }
             }
             guard dolby else { return nil }
-            return Plan(atmos: atmos, hls: false)
+            return Plan(atmosTrackIDs: atmosTrackIDs, hls: false)
         } catch {
             return nil
         }
@@ -65,7 +66,21 @@ enum ApplePlayback {
               text.contains("#EXT-X-STREAM-INF"),
               text.range(of: "CODECS=\"[^\"]*ec-3", options: [.regularExpression, .caseInsensitive]) != nil
         else { return nil }
-        return Plan(atmos: text.range(of: "CHANNELS=\"[0-9]+/JOC", options: .regularExpression) != nil, hls: true)
+        // A master playlist can offer JOC in one rendition and stereo in another.
+        return Plan(atmosTrackIDs: [], hls: true)
+    }
+
+    @MainActor
+    static func selectedHasAtmos(_ plan: Plan, item: AVPlayerItem) -> Bool {
+        let enabled = item.tracks.compactMap { track -> AVAssetTrack? in
+            guard track.isEnabled, let asset = track.assetTrack, asset.mediaType == .audio else { return nil }
+            return asset
+        }
+        guard enabled.count == 1, let track = enabled.first else { return false }
+        if !plan.hls { return plan.atmosTrackIDs.contains(track.trackID) }
+        // Some HLS variants expose no track metadata. Avoid guessing from the master.
+        let descriptions = track.formatDescriptions as? [CMFormatDescription] ?? []
+        return descriptions.contains { isDolbyDigitalPlus($0) && hasAtmos($0) }
     }
 
     private static func isDolbyDigitalPlus(_ format: CMFormatDescription) -> Bool {

@@ -936,7 +936,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if ("AURA_ATMOS".equals(key)) {
-                if (player != null) player.setAuraAtmosPref(!"off".equals(value));
+                if (player != null) player.setAuraAtmosPref(value);
                 return;
             }
             if ("AURA_AUDIO_MODE".equals(key)) {
