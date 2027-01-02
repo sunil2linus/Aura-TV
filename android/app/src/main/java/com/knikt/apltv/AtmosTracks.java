@@ -26,13 +26,17 @@ import java.util.List;
 import java.util.Map;
 
 /* Which Dolby tracks really carry Atmos objects. An MKV only says "E-AC-3" or "TrueHD", so the headphone
-   renderer used to take plain Dolby Digital Plus and TrueHD too. Here each such track is announced with the
-   start of its first sample read: with objects, E-AC-3 becomes Media3's own E_AC3_JOC and TrueHD gets the
+   renderer used to take plain Dolby Digital Plus and TrueHD too. Here each such track is announced once
+   the first samples read answer that (one is enough, unless it is damaged): with objects, E-AC-3 becomes Media3's own E_AC3_JOC and TrueHD gets the
    codecs string TRUEHD_ATMOS. The samples go through unchanged. Used only while the renderer may be. */
 @UnstableApi
 final class AtmosTracks implements ExtractorsFactory {
     static final String TRUEHD_ATMOS = "truehd-atmos";
     private static final int HEAD = 8192;             // an E-AC-3 frame is 4096 bytes at most, a pair of them fits
+    /* How long a track may wait for a clear answer. TrueHD gives one in its first major sync. Every DD+ Atmos frame
+       carries the mark, so a few good frames without it answer no, and a start on plain DD+ loses 0.1 s of reading. */
+    static final int MAX_UNITS = 32, MAX_BYTES = 512 * 1024, PLAIN_FRAMES = 4;
+    static final long MAX_TIME_US = 1_000_000;
     private static final int MAX_OTHER_SAMPLES = 1500;  // a track still silent by then is announced as it is
 
     static boolean hasObjects(Format f) {
@@ -46,20 +50,34 @@ final class AtmosTracks implements ExtractorsFactory {
     }
 
     /* ---------- the bitstream ---------- */
-    static Format marked(Format f, byte[] head, int length) {
-        if (MimeTypes.AUDIO_E_AC3.equals(f.sampleMimeType))
-            return eac3Objects(head, length) ? f.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3_JOC).build() : f;
-        return trueHdObjects(head, length) ? f.buildUpon().setCodecs(TRUEHD_ATMOS).build() : f;
+    private static Format marked(Format f) {
+        return MimeTypes.AUDIO_E_AC3.equals(f.sampleMimeType)
+            ? f.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3_JOC).build()
+            : f.buildUpon().setCodecs(TRUEHD_ATMOS).build();
+    }
+
+    /* One sample's answer: 1 objects, 0 a good unit without them, -1 nothing that can be read */
+    static int evidence(boolean eac3, byte[] d, int length) {
+        if (eac3) {
+            if (eac3Objects(d, length)) return 1;
+            return length > 5 && (d[0] & 255) == 0x0B && (d[1] & 255) == 0x77
+                && length >= ((((d[2] & 7) << 8) | (d[3] & 255)) + 1) * 2 ? 0 : -1;
+        }
+        int sync = majorSync(d, length);
+        return sync < 0 ? -1 : trueHdObjects(d, length) ? 1 : 0;
     }
 
     /* TrueHD: a fourth substream holding a 16-channel presentation, in the major sync (as FFmpeg tells it) */
     static boolean trueHdObjects(byte[] d, int length) {
+        int i = majorSync(d, length);
+        return i >= 0 && (d[i + 16] & 255) >> 4 == 4 && (d[i + 17] & 128) != 0;
+    }
+    private static int majorSync(byte[] d, int length) {
         for (int i = 4; i + 18 <= length; i++) {
             if ((d[i] & 255) == 0xF8 && (d[i + 1] & 255) == 0x72 && (d[i + 2] & 255) == 0x6F && (d[i + 3] & 255) == 0xBA
-                    && (d[i + 8] & 255) == 0xB7 && (d[i + 9] & 255) == 0x52)
-                return (d[i + 16] & 255) >> 4 == 4 && (d[i + 17] & 128) != 0;
+                    && (d[i + 8] & 255) == 0xB7 && (d[i + 9] & 255) == 0x52) return i;
         }
-        return false;
+        return -1;
     }
 
     /* E-AC-3: the "extension type A" of ETSI TS 103 420 in the frame's additional information */
@@ -168,7 +186,7 @@ final class AtmosTracks implements ExtractorsFactory {
             return result;
         }
         @Override public void seek(long position, long timeUs) {
-            if (output != null) for (Track t : output.waiting) t.length = 0;   // the sample begun is dropped
+            if (output != null) for (Track t : output.waiting) t.restart();   // what was read so far is dropped
             file.seek(position, timeUs);
         }
         @Override public void release() { file.release(); }
@@ -203,26 +221,48 @@ final class AtmosTracks implements ExtractorsFactory {
         private Format held;
         private byte[] head;
         private int length;
+        /* The player takes no sample before its track's format. Their bytes pass at once; what describes them waits:
+           time, flags, size and where each ends, counted in the bytes written. */
+        private final List<long[]> samples = new ArrayList<>();
+        private final List<CryptoData> keys = new ArrayList<>();
+        private long written, seenBytes;
+        private int plain;
         Track(Output owner, TrackOutput to) { this.owner = owner; this.to = to; }
 
         @Override public void format(Format f) {
-            if (!unclear(f)) { drop(); to.format(f); return; }
+            if (!unclear(f)) {
+                if (held != null) { held = f; announce(false); }
+                else to.format(f);
+                return;
+            }
             held = f;
-            if (head == null) { head = new byte[HEAD]; length = 0; owner.waiting.add(this); }
+            if (head == null) { head = new byte[HEAD]; restart(); owner.waiting.add(this); }
         }
-        private void drop() { held = null; head = null; owner.waiting.remove(this); }
-        void announce() {
+        void restart() { length = plain = 0; seenBytes = 0; samples.clear(); keys.clear(); }
+        void announce() { announce(false); }
+        private void announce(boolean objects) {
             if (held == null) return;
-            Format f = marked(held, head, length);
-            drop();
-            to.format(f);
+            to.format(objects ? marked(held) : held);
+            held = null;
+            head = null;
+            owner.waiting.remove(this);
+            for (int i = 0; i < samples.size(); i++) {
+                long[] s = samples.get(i);
+                to.sampleMetadata(s[0], (int) s[1], (int) s[2], (int) (written - s[3]), keys.get(i));
+            }
+            samples.clear();
+            keys.clear();
         }
         private void keep(byte[] data, int at, int n) {
             int take = Math.min(n, HEAD - length);
             if (take > 0) { System.arraycopy(data, at, head, length, take); length += take; }
         }
         @Override public int sampleData(DataReader in, int n, boolean endAllowed, int part) throws IOException {
-            if (held == null || part != SAMPLE_DATA_PART_MAIN || length >= HEAD) return to.sampleData(in, n, endAllowed, part);
+            if (held == null || part != SAMPLE_DATA_PART_MAIN || length >= HEAD) {
+                int got = to.sampleData(in, n, endAllowed, part);
+                if (got > 0) written += got;
+                return got;
+            }
             byte[] piece = new byte[Math.min(n, HEAD)];
             int got = in.read(piece, 0, piece.length);
             if (got == C.RESULT_END_OF_INPUT) {
@@ -230,17 +270,32 @@ final class AtmosTracks implements ExtractorsFactory {
                 throw new EOFException();
             }
             keep(piece, 0, got);
+            written += got;
             to.sampleData(new ParsableByteArray(piece, got), got, part);
             return got;
         }
         @Override public void sampleData(ParsableByteArray data, int n, int part) {
             if (held != null && part == SAMPLE_DATA_PART_MAIN) keep(data.getData(), data.getPosition(), n);
+            written += n;
             to.sampleData(data, n, part);
         }
         @Override public void sampleMetadata(long timeUs, int flags, int size, int offset, CryptoData crypto) {
-            if (held != null) announce();
-            else owner.sampleSeen();
-            to.sampleMetadata(timeUs, flags, size, offset, crypto);
+            if (held == null) {
+                owner.sampleSeen();
+                to.sampleMetadata(timeUs, flags, size, offset, crypto);
+                return;
+            }
+            samples.add(new long[] { timeUs, flags, size, written - offset });
+            keys.add(crypto);
+            seenBytes += size;
+            boolean eac3 = MimeTypes.AUDIO_E_AC3.equals(held.sampleMimeType);
+            // bytes of the next sample can already be here: a cut frame would only look damaged
+            int answer = evidence(eac3, head, length);
+            length = 0;
+            if (answer == 0) plain++;
+            if (answer == 1) announce(true);
+            else if (plain >= (eac3 ? PLAIN_FRAMES : 1) || samples.size() >= MAX_UNITS || seenBytes >= MAX_BYTES
+                    || timeUs - samples.get(0)[0] >= MAX_TIME_US) announce(false);
         }
     }
 }

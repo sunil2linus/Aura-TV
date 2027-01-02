@@ -240,6 +240,9 @@ internal sealed partial class MpvPlayer : IDisposable
             _api.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
             _api.mpv_observe_property(_mpv, 9, "current-tracks/video/dolby-vision-profile", MpvNative.FormatInt64);
             _api.mpv_observe_property(_mpv, 10, "current-tracks/sub/codec", MpvNative.FormatString);
+            // The renderer says what it found some packets after the file opened, and again on every other track
+            for (int i = 0; i < ObjectProperties.Length; i++)
+                _api.mpv_observe_property(_mpv, (ulong)(11 + i), ObjectProperties[i], MpvNative.FormatString);
             _api.mpv_request_log_messages(_mpv, "v");
 
             _unavailableReason = "";
@@ -754,6 +757,7 @@ internal sealed partial class MpvPlayer : IDisposable
             }
             catch { }
         }
+        var heard = ObjectState();
         WindowsSoundstage.StageProfile stage;
         lock (_lock) stage = _audioStage;
         bool passthroughActive = outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase);
@@ -772,7 +776,12 @@ internal sealed partial class MpvPlayer : IDisposable
             atmosSwitch = _prepared && _objectEngine && _available && !_isLive,
             atmosOn = _auraAtmos,
             atmosCompare = _compareAtmos,
-            audioObjects = _prepared && _objectEngine && _available ? ActiveObjects() : 0,
+            // Separate facts: a renderer that runs, objects seen in this track, and how many now (null: not measured)
+            rendererReady = heard.Ready,
+            objectsConfirmed = heard.Confirmed,
+            audioObjects = heard.Count,
+            bassRequested = _bass,
+            bassApplied = _activeBass,
             audioStage = WindowsSoundstage.FormatSpec(stage),
             audioStageLabel = WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready"),
             maxDynamicObjects = probe.MaxDynamicObjects,
@@ -1375,12 +1384,12 @@ internal sealed partial class MpvPlayer : IDisposable
             bool trackAtmos = acodecDesc.Contains("atmos", StringComparison.OrdinalIgnoreCase)
                            || SelectedAudioTrackHasAtmos();
 
-            int objects = 0;
+            var heard = ObjectState();
+            int objects = heard.Count ?? 0;
+            bool rendered = heard.Confirmed;
             if (_objectEngine)
             {
-                objects = RenderedObjectCount(acodec, _api.GetString(_mpv, "current-tracks/audio/decoder"),
-                    _api.GetString(_mpv, "current-tracks/audio/codec-profile"), ch);
-                if (objects > 0)
+                if (rendered)
                 {
                     trackAtmos = true;
                     // Report the source layout independently of the headphone pair.
@@ -1422,24 +1431,26 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["audioProcessing"] = (_playingMode == "auto" ? "Automatic" : "Manual") + " · " +
                     (mode == "passthrough" ? "Bitstream preferred" : mode == "objects" ? (_auraAtmos ? "Headphone renderer requested" : "Aura Atmos off") :
                     mode == "hrtf" ? "HRTF requested" : mode == "stereo" ? "Stereo" : "Windows shared PCM"),
-                ["audioMetadata"] = objects > 0 ? "Rendered in Aura" :
+                ["audioMetadata"] = rendered ? "Rendered in Aura" :
                     !trackAtmos ? "" : outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? "Bitstream · Receiver unverified" :
                     outFmt.Length == 0 ? "Pending" : "Original objects not sent",
-                ["audioBass"] = objects > 0 ? (_activeBass > 0 ? $"+{_activeBass} dB at 90 Hz" : "Reference") : "",
+                ["audioBass"] = rendered ? (_activeBass > 0 ? $"+{_activeBass} dB at 90 Hz" : "Reference") : "",
                 ["audioSpatial"] = probe.SpatialActive,
                 ["audioEndpoint"] = probe.FriendlyName,
                 ["audioSpatialFormat"] = (mode is "spatial" or "objects") && currentAo == "wasapi" &&
                     !outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? probe.SpatialFormat : "",
                 ["audioObjects"] = objects,
+                ["objectsConfirmed"] = rendered,
                 ["objectStatus"] = _playingMode == "auto" && mode == "spatial" && !_isLive && WindowsAudioProbe.IsHeadphone(probe)
                     ? probe.SpatialActive ? "Using Windows spatial sound · Turn it off for Aura objects" :
                       probe.SpatialFormat == "Unknown" ? "Windows spatial state unknown · Shared PCM" : "Object pack unavailable · Shared PCM"
                     : mode != "objects" ? "" : !_auraAtmos ? "Off · Ordinary sound" : objects > 0 ? "Binaural · " + objects + " objects" :
+                    rendered ? "Binaural · No objects at this moment" :
                     _isLive ? "Live TV · Standard audio" : !_objectEngine ? "Pack unavailable · Standard audio" :
                     "Standard audio · No objects detected",
-                ["objectStage"] = mode == "objects" && objects > 0
+                ["objectStage"] = mode == "objects" && rendered
                     ? WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready") : "",
-                ["audioDelivery"] = objects > 0 ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
+                ["audioDelivery"] = rendered ? "Object render → headphone PCM" : AudioDelivery(outFmt, trackAtmos, ch, (int)_api.GetInt64(_mpv, "audio-out-params/channel-count"))
             };
             var surface = ReadSurface(w, h);
             if (surface.Length > 0) o["videoSurface"] = surface;
@@ -1614,15 +1625,8 @@ internal sealed partial class MpvPlayer : IDisposable
         return $"{backend} · {chain}";
     }
 
-    internal static int RenderedObjectCount(string codec, string? decoder, string? profile, int decodedChannels)
-    {
-        if (decoder != "orender" || codec is not ("truehd" or "eac3") || decodedChannels != 2 ||
-            string.IsNullOrEmpty(profile)) return 0;
-        // Only the renderer publishes a measured count. A filename or track
-        // title saying Atmos cannot establish that objects were decoded.
-        var match = System.Text.RegularExpressions.Regex.Match(profile, @"\b([1-9][0-9]*) objects?\b");
-        return match.Success && int.TryParse(match.Groups[1].Value, out int count) ? count : 0;
-    }
+    internal static int RenderedObjectCount(string codec, string? decoder, string? profile, int decodedChannels) =>
+        WindowsObjectEvidence.Measure(codec, decoder, profile, decodedChannels) ?? 0;
 
     internal static string AudioDelivery(string format, bool atmos, int decoded, int output)
     {
@@ -1742,6 +1746,7 @@ internal sealed partial class MpvPlayer : IDisposable
                     break;
 
                 case MpvNative.EventPropertyChange:
+                    if (ev.ReplyUserdata is >= 11 and < 15) { if (_prepared) UpdateBass(); break; }
                     if (ev.Data == IntPtr.Zero) break;
                     var prop = Marshal.PtrToStructure<MpvNative.MpvEventProperty>(ev.Data);
                     string name = Marshal.PtrToStringUTF8(prop.Name) ?? "";

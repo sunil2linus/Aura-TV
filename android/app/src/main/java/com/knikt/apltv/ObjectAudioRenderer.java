@@ -205,8 +205,9 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     private volatile int oscPort = 0;
     private volatile String roomPath = "";          // as this decoder was opened: its speakers depend on it
     private volatile boolean active = false;
-    private volatile int objectCount = 0;
-    private volatile boolean hasObjects = false;
+    // Why a decoder gave up (ObjectStream.failure), for the player's one change to the ordinary decoder
+    private volatile String failure = "";
+    private static final java.util.concurrent.atomic.AtomicInteger GENERATION = new java.util.concurrent.atomic.AtomicInteger();
     private volatile String activeCodec = "";
     private volatile Decoder currentDecoder = null;
 
@@ -229,8 +230,20 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     void setEnabled(boolean on) { enabled = on; }
     String roomPath() { return active ? roomPath : ""; }
     boolean studioActive() { return stage.measuredRoom && !roomPath().isEmpty(); }
-    int getObjectCount() { return active ? objectCount : 0; }
-    boolean hasObjects() { return active && (hasObjects || objectCount > 0); }
+    // Each decoder holds one track of one playback: its evidence ends with it
+    private ObjectStream.Evidence evidence() {
+        Decoder d = currentDecoder;
+        return active && d != null ? d.evidence : null;
+    }
+    /** Objects in the latest packet, -1 before the first one. Zero also happens in the middle of an Atmos film. */
+    int getObjectCount() { ObjectStream.Evidence e = evidence(); return e == null ? -1 : e.count(); }
+    boolean objectsConfirmed() { ObjectStream.Evidence e = evidence(); return e != null && e.confirmed(); }
+    int generation() { Decoder d = currentDecoder; return active && d != null ? d.generation : 0; }
+    String failure() { return failure; }
+    String streamLog() {
+        Decoder d = currentDecoder;
+        return d == null ? "" : " damaged=" + d.stream.skippedPackets + " clipped=" + d.stream.clippedPackets;
+    }
     String getActiveCodec() { return active ? activeCodec : ""; }
 
     void updateStage(AndroidSoundstage.StageProfile next) {
@@ -276,6 +289,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         boolean thd = MimeTypes.AUDIO_TRUEHD.equals(f.sampleMimeType);
         int port = AndroidSoundstage.allocateLoopbackPort();
         File cfg;
+        failure = "open_failed";
         roomPath = StudioRoom.path();
         try {
             cfg = AndroidSoundstage.writeStageConfig(appCtx.getFilesDir(), stage, port, roomPath);
@@ -288,14 +302,13 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         }
         oscPort = port;
         activeCodec = thd ? "truehd" : "eac3";
-        objectCount = 0;
-        hasObjects = false;
+        failure = "";
+        Decoder dec = new Decoder(ptr, this, thd);
+        currentDecoder = dec;
         active = true;
         VodTrace.log("AUDIO", "object_renderer_open codec=" + activeCodec
             + " ch=" + f.channelCount + " hz=" + f.sampleRate + " oscPort=" + port
             + " bass=" + bassDb + " stage=" + AndroidSoundstage.formatSpec(stage) + " room=" + !roomPath.isEmpty());
-        Decoder dec = new Decoder(ptr, this);
-        currentDecoder = dec;
         return dec;
     }
 
@@ -303,30 +316,24 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         if (currentDecoder == dec) {
             currentDecoder = null;
             active = false;
-            objectCount = 0;
-            hasObjects = false;
             oscPort = 0;
         }
-    }
-
-    private void onDecodedTelemetry(int count, boolean objs) {
-        // Omniphony specifies has_objects / object_count as live per-frame facts that may decrease
-        // or return to 0 on channel-bed segments or track switches — never latch the maximum.
-        int clamped = Math.max(0, count);
-        objectCount = clamped;
-        hasObjects = objs || clamped > 0;
     }
 
     static final class Decoder extends SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, DecoderException> {
         private final Object nativeLock = new Object();
         private volatile long ptr;
         private final ObjectAudioRenderer owner;
-        private final long[] info = new long[5];
+        private final ObjectStream stream;
+        final ObjectStream.Evidence evidence = new ObjectStream.Evidence();
+        final int generation = GENERATION.incrementAndGet();
+        private int loggedDamage;
 
-        Decoder(long ptr, ObjectAudioRenderer owner) {
+        Decoder(long ptr, ObjectAudioRenderer owner, boolean thd) {
             super(new DecoderInputBuffer[10], new SimpleDecoderOutputBuffer[10]);
             this.ptr = ptr;
             this.owner = owner;
+            this.stream = new ObjectStream(thd);
             setInitialInputBufferSize(65536);
         }
 
@@ -354,25 +361,32 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
                 DecoderInputBuffer in, SimpleDecoderOutputBuffer out, boolean reset) {
             long p = ptr;
             if (p == 0) return new DecoderException("Object decoder closed");
-            if (reset) owner.onDecodedTelemetry(0, false);
+            if (reset) evidence.seek();
             if (in.data == null || in.data.remaining() <= 0) {
+                if (reset) stream.reset();
                 out.shouldBeSkipped = true;
                 return null;
             }
             ByteBuffer pcm = out.init(in.timeUs, 131072);
-            int frames = nativeProcess(
-                p, in.data, in.data.position(), in.data.remaining(), in.timeUs, pcm, reset, info);
+            int frames = stream.render(in.data, in.timeUs, pcm, reset, (offset, size, pts, restart, info) ->
+                nativeProcess(p, in.data, offset, size, pts, pcm, restart, info));
+            // One line for 1, 2, 4, 8... damaged packets: a bad file does not fill the log
+            if (stream.skippedPackets > loggedDamage) {
+                loggedDamage = Math.max(1, loggedDamage * 2);
+                VodTrace.log("AUDIO", "object_damaged codec=" + owner.activeCodec + " packets=" + stream.skippedPackets);
+            }
             if (frames < 0) {
-                VodTrace.log("AUDIO", "object_decode_error rc=" + frames);
-                return new DecoderException("Object decoder returned " + frames);
+                owner.failure = stream.failure();
+                VodTrace.log("AUDIO", "object_decode_error codec=" + owner.activeCodec + " reason=" + stream.failure()
+                    + " inARow=" + stream.damagedInARow());
+                return new DecoderException("Object decoder: " + stream.failure());
             }
             pcm.limit(frames * 4);
             if (frames == 0) {
                 out.shouldBeSkipped = true;
             } else {
-                long compensated = info[0] - Math.round(info[1] * 1_000_000.0 / 48000.0);
-                out.timeUs = info[0] >= 0 ? Math.max(0L, compensated) : compensated;
-                owner.onDecodedTelemetry((int) info[2], info[3] != 0);
+                out.timeUs = stream.timeUs;
+                evidence.frame(stream.objects);
             }
             return null;
         }

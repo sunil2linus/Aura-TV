@@ -86,7 +86,11 @@ final class AudioRouter {
                 || padded.contains(" headset ") || padded.contains(" earbud ")
                 || padded.contains(" earbuds ") || padded.contains(" earphone ")
                 || padded.contains(" earphones ") || padded.contains(" airpods ")
-                || padded.contains(" buds ") || padded.contains(" pods ")) {
+                || padded.contains(" buds ") || padded.contains(" pods ")
+                // Headphones of brands or families that are speakers otherwise
+                || padded.contains(" sonos ace ") || padded.contains(" marshall major ")
+                || padded.contains(" marshall monitor ") || padded.contains(" marshall motif ")
+                || padded.contains(" soundlink around ear ") || padded.contains(" soundlink on ear ")) {
             return false;
         }
         String[] speakerHints = {

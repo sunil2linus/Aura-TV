@@ -72,10 +72,7 @@ internal static partial class WindowsAudioProbe
         return string.Join(",", supported);
     }
 
-    internal static bool IsHeadphone(AudioEndpointInfo ep) => ep.FormFactor is 3 or 5 ||
-        ep.FriendlyName.Replace('-', ' ').Contains("RIG 900", StringComparison.OrdinalIgnoreCase) ||
-        ep.FriendlyName.Contains("Headphones", StringComparison.OrdinalIgnoreCase) ||
-        ep.FriendlyName.Contains("Headset", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsHeadphone(AudioEndpointInfo ep) => WindowsHeadphones.Is(ep.FormFactor, ep.FriendlyName);
 
     internal static string AutomaticMode(AudioEndpointInfo ep, bool pack, bool live)
     {
