@@ -263,7 +263,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             let avOptions = options.avOptions
             let toSDR = options.convertToSDR
             Task { @MainActor in decide(await ApplePlayback.probe(url, avOptions: avOptions, toSDR: toSDR)) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { decide(nil) }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                decide(nil)
+            }
         }
     }
 
@@ -297,7 +300,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             apple.player.appliesMediaSelectionCriteriaAutomatically = false
             apple.player.currentItem?.videoComposition = plan.sdr
             let token = openToken
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
                 guard let self, token == self.openToken, !self.prepared else { return }
                 self.leaveApplePlayer("start_timeout")
             }

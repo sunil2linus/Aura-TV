@@ -29,6 +29,11 @@ on:
 permissions:
   contents: write
 
+# A new push to a pull request replaces its older check. Releases never cancel each other.
+concurrency:
+  group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   apple-silicon:
     uses: ./.github/workflows/ios-ipa-job.yml
