@@ -36,6 +36,7 @@ internal static class SelfTests
             TestSecureStoreAndDebridStatus();
             TestUpdaterValidation();
             HelperTests.Run(Assert);
+            HelperServiceTests.Run(Assert);
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
             TestHdrDropProtection();

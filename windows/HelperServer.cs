@@ -1,5 +1,4 @@
 using System.IO;
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
@@ -16,7 +15,7 @@ namespace AuraTV;
 /// (8765..8769) and need this process's token. The phone setup page listens on the home network, and
 /// only while a setup code is on the screen. Raw TcpListener: no HTTP.SYS or URLACL dependency.
 /// </summary>
-internal sealed class HelperServer : IDisposable
+internal sealed partial class HelperServer : IDisposable
 {
     private static readonly int[] Ports = [8765, 8766, 8767, 8768, 8769];
     internal const long SessionTtlMs = 15L * 60L * 1000L;
@@ -27,7 +26,7 @@ internal sealed class HelperServer : IDisposable
     private const string TokenHeader = "X-Aura-Token";
 
     /// <summary>What the app may call. Anything that is not here does not exist.</summary>
-    private sealed record Route(string Methods, bool NeedsToken, Func<HelperServer, Request, Task> Run);
+    private sealed record Route(string Methods, bool NeedsToken, Func<HelperServer, Request, Task> Run, int MaxBody = MaxAppBody);
     private static readonly Dictionary<string, Route> AppRoutes = new(StringComparer.Ordinal)
     {
         // Finds the port. It answers the same to everybody and carries nothing else.
@@ -39,6 +38,19 @@ internal sealed class HelperServer : IDisposable
         ["/sget"] = new("POST", true, (h, r) => h.FetchWithHeaders(r)),
         ["/subs/hash"] = new("GET", true, (h, r) => h.OpenSubtitlesHash(r)),
         ["/subs/get"] = new("GET", true, (h, r) => h.SubsGet(r)),
+        ["/epg"] = new("POST", true, (h, r) => h.Epg(r)),
+        ["/epg/match"] = new("POST", true, (h, r) => h.EpgMatch(r)),
+        ["/imdb"] = new("POST", true, (h, r) => h.Ratings(r)),
+        ["/edit/start"] = new("POST", true, (h, r) => h.EditStart(r), MaxEditBody),
+        ["/edit/pending"] = new("GET", true, (h, r) => h.EditPending(r)),
+        ["/edit/close"] = new("GET POST", true, (h, r) => h.EditClose(r)),
+        ["/ts/start"] = new("POST", true, (h, r) => h.TimeshiftStart(r)),
+        ["/ts/info"] = new("GET", true, (h, r) => h.TimeshiftInfo(r)),
+        ["/ts/stop"] = new("GET POST", true, (h, r) => h.TimeshiftStop(r)),
+        // The player cannot send the token. The recording's own id, 128 random bits, is the key to that recording only.
+        ["/ts/stream.ts"] = new("GET", false, (h, r) => h.TimeshiftStream(r)),
+        // A frame cannot send it either. The page is the same for everybody and holds only YouTube's public player.
+        ["/yt"] = new("GET", false, (_, r) => WriteResponse(r, 200, "text/html; charset=utf-8", PageAsset("yt.html"))),
         ["/log"] = new("POST", true, (_, r) => r.Json(200, "{\"ok\":1}")),
         ["/shelf"] = new("POST", true, (_, r) => r.Json(200, "{\"ok\":1}")),
     };
@@ -52,13 +64,16 @@ internal sealed class HelperServer : IDisposable
         public string Method = "", Path = "", Body = "";
         public System.Collections.Specialized.NameValueCollection Query = new();
         public bool FromApp;
+        /// <summary>Cancelled when the other side hangs up, or the helper closes: nothing is fetched for nobody.</summary>
+        public CancellationToken Gone;
         public string? Header(string name) => !Repeated.Contains(name) && Headers.TryGetValue(name, out var v) ? v : null;
         public Task Json(int code, string json) => WriteResponse(this, code, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
     }
 
-    /// <summary>One setup code: its page's listeners and the one answer it accepts.</summary>
+    /// <summary>One code for a phone: its page's own listeners, key and end. The setup page takes one answer.</summary>
     private sealed class Pairing
     {
+        public bool Closed;
         public string Token = "";
         public byte[] Key = [];
         public long ExpiresAt;
@@ -79,6 +94,9 @@ internal sealed class HelperServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private Pairing? _pairing;
     private TcpListener? _listener;
+
+    /// <summary>What the page may offer on this PC. An older program has no such list, so the page offers none of it.</summary>
+    public const string Features = "epg,imdb,edit,ts,yt";
 
     public string Token { get; }
     public int BoundPort { get; private set; }
@@ -153,7 +171,7 @@ internal sealed class HelperServer : IDisposable
         if (client.Client.RemoteEndPoint is not IPEndPoint peer || !IsLoopback(peer.Address)) return;
         await using var stream = client.GetStream();
         var r = new Request(stream) { FromApp = true };
-        if (!await ReadRequest(r, MaxAppBody)) return;
+        if (!await ReadRequest(r, MaxAppBody, path => AppRoutes.TryGetValue(path, out var known) ? known.MaxBody : MaxAppBody)) return;
 
         // A web page in any browser on this PC can reach loopback too: only the app's own page is answered.
         string? origin = r.Header("Origin");
@@ -165,15 +183,33 @@ internal sealed class HelperServer : IDisposable
         if (route == null) { await r.Json(404, "{\"error\":\"not found\"}"); return; }
         if (!route.Methods.Split(' ').Contains(r.Method)) { await r.Json(405, "{\"error\":\"method not allowed\"}"); return; }
         if (route.NeedsToken) Interlocked.Increment(ref PrivilegedRuns);
+        using var gone = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        r.Gone = gone.Token;
+        _ = HangUp(stream, gone);
         try { await route.Run(this, r); }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         { await r.Json(400, "{\"error\":\"bad request\"}"); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException)
+        catch (ProviderException e) { await r.Json(502, JsonSerializer.Serialize(new { error = e.Message })); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
         {
             // Never the exception's own words: they can name the provider's address.
-            string why = e is TaskCanceledException ? "timeout" : e is InvalidDataException ? "unreadable file" : "no answer";
+            string why = e is OperationCanceledException ? "timeout" : e is InvalidDataException ? "unreadable file" : "no answer";
             await r.Json(502, "{\"error\":\"" + why + "\"}");
         }
+    }
+
+    /// <summary>The app sends nothing after its request, so the next thing read is the end of the connection.</summary>
+    private static async Task HangUp(Stream s, CancellationTokenSource gone)
+    {
+        try
+        {
+            byte[] one = new byte[1];
+            while (await s.ReadAsync(one, gone.Token) > 0) { }
+            gone.Cancel();
+        }
+        catch (ObjectDisposedException) { }                    // answered
+        catch (OperationCanceledException) { }
+        catch (IOException) { try { gone.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
     internal static bool IsLoopback(IPAddress a) => IPAddress.IsLoopback(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a);
@@ -181,7 +217,7 @@ internal sealed class HelperServer : IDisposable
     private bool TokenOk(Request r)
         => r.Header(TokenHeader) is { Length: > 0 } t && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(t), _tokenBytes);
 
-    private static async Task<bool> ReadRequest(Request r, int maxBody)
+    private static async Task<bool> ReadRequest(Request r, int maxBody, Func<string, int>? perPath = null)
     {
         using var limit = new CancellationTokenSource(ReadTimeoutMs);
         try
@@ -211,7 +247,7 @@ internal sealed class HelperServer : IDisposable
             if (r.Header("Content-Length") is not { } cl) return true;
             if (!int.TryParse(cl, System.Globalization.NumberStyles.None, null, out int len))
             { await r.Json(400, "{\"error\":\"bad request\"}"); return false; }
-            if (len > maxBody) { await r.Json(413, "{\"error\":\"too large\"}"); return false; }
+            if (len > (perPath?.Invoke(r.Path) ?? maxBody)) { await r.Json(413, "{\"error\":\"too large\"}"); return false; }
             byte[] buf = new byte[len];
             await r.Stream.ReadExactlyAsync(buf, limit.Token);
             r.Body = Encoding.UTF8.GetString(buf);
@@ -225,39 +261,48 @@ internal sealed class HelperServer : IDisposable
     private Task OpenSession(Request r)
     {
         var p = new Pairing { Token = NewSessionToken(), Key = RandomNumberGenerator.GetBytes(32) };
-        var urls = new List<string>();
+        List<string> urls;
         lock (_sessionLock)
         {
             EndPairing(_pairing);
             if (_cts.IsCancellationRequested) return r.Json(503, "{\"error\":\"closing\"}");
-            foreach (var ip in _lan())
-            {
-                var l = Listen(ip, BoundPort) ?? Listen(ip, 0);
-                if (l == null) continue;
-                p.Listeners.Add(l);
-                urls.Add($"http://{ip}:{((IPEndPoint)l.LocalEndpoint).Port}/?k={p.Token}");
-                _ = Task.Run(() => AcceptLoop(l, p.Slots, c => HandlePhone(c, p)));
-            }
-            if (urls.Count > 0)       // without a network there is nothing to scan: the app says so
-            {
-                p.ExpiresAt = _now() + SessionTtlMs;
-                p.Expiry = new System.Threading.Timer(_ => { lock (_sessionLock) EndPairing(p); }, null, SessionTtlMs, Timeout.Infinite);
-                _pairing = p;
-            }
+            urls = OpenOnNetwork(p, "/", HandlePhone);
+            if (!p.Closed) _pairing = p;
         }
         // The key goes into the QR code's #fragment, which a browser never sends.
         return r.Json(200, JsonSerializer.Serialize(new { token = p.Token, urls, pairingKey = Convert.ToBase64String(p.Key) }));
+    }
+
+    /// <summary>A page of its own on each of this PC's network addresses, until its time is over. Call under _sessionLock.</summary>
+    private List<string> OpenOnNetwork(Pairing p, string path, Func<TcpClient, Pairing, Task> handle)
+    {
+        var urls = new List<string>();
+        foreach (var ip in _lan())
+        {
+            var l = Listen(ip, BoundPort) ?? Listen(ip, 0);
+            if (l == null) continue;
+            p.Listeners.Add(l);
+            urls.Add($"http://{ip}:{((IPEndPoint)l.LocalEndpoint).Port}{path}?k={p.Token}");
+            _ = Task.Run(() => AcceptLoop(l, p.Slots, c => handle(c, p)));
+        }
+        if (urls.Count == 0) { p.Closed = true; return urls; }       // without a network there is nothing to scan: the app says so
+        p.ExpiresAt = _now() + SessionTtlMs;
+        p.Expiry = new System.Threading.Timer(_ => { lock (_sessionLock) EndPairing(p); }, null, SessionTtlMs, Timeout.Infinite);
+        return urls;
     }
 
     /// <summary>Call under _sessionLock.</summary>
     private void EndPairing(Pairing? p)
     {
         if (p == null) return;
+        p.Closed = true;
         p.Expiry?.Dispose();
         foreach (var l in p.Listeners) { try { l.Stop(); } catch { } }
         p.Item = null;
         CryptographicOperations.ZeroMemory(p.Key);
         if (_pairing == p) _pairing = null;
+        if (_edit == p) { _edit = null; _editData = null; _editSaved = null; }
+        if (_diag == p) { _diag = null; _diagLog = []; }
     }
 
     private Task CloseSession(Request r)
@@ -282,7 +327,7 @@ internal sealed class HelperServer : IDisposable
     /// <summary>Call under _sessionLock.</summary>
     private bool PairingOk(Pairing? p, string? k)
     {
-        if (p == null || p != _pairing) return false;
+        if (p == null || p.Closed) return false;
         if (_now() >= p.ExpiresAt) { EndPairing(p); return false; }
         return !string.IsNullOrWhiteSpace(k) &&
             CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(k.Trim()), Encoding.UTF8.GetBytes(p.Token));
@@ -314,7 +359,7 @@ internal sealed class HelperServer : IDisposable
         bool taken = false;
         lock (_sessionLock)
         {
-            if (p == _pairing && !p.Submitted)
+            if (!p.Closed && !p.Submitted)
             {
                 var (k, item) = ReadSubmission(r.Body, p.Key);
                 if (item != null && PairingOk(p, k)) { p.Item = item; p.Submitted = taken = true; }
@@ -335,14 +380,9 @@ internal sealed class HelperServer : IDisposable
     /// <summary>The phone's form, encrypted with the key that only the QR code carried (tools/ios-pairing/seal-gcm.js).</summary>
     private static (string? Code, string? Item) ReadSubmission(string body, byte[] key)
     {
+        if (Unseal(body, key) is not { } plain) return default;
         try
         {
-            using var outer = JsonDocument.Parse(body);
-            byte[] sealedBytes = Convert.FromBase64String(outer.RootElement.GetProperty("sealed").GetString() ?? "");
-            if (sealedBytes.Length < 12 + 16) return default;
-            byte[] plain = new byte[sealedBytes.Length - 12 - 16];
-            using (var aes = new AesGcm(key, 16))
-                aes.Decrypt(sealedBytes.AsSpan(0, 12), sealedBytes.AsSpan(12, plain.Length), sealedBytes.AsSpan(12 + plain.Length), plain);
             using var doc = JsonDocument.Parse(plain);
             string Text(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
             string type = Text("type");
@@ -352,8 +392,23 @@ internal sealed class HelperServer : IDisposable
                 if (Text(name) is { Length: > 0 } v) item[name] = v.Length > max ? v[..max] : v;
             return (Text("k"), JsonSerializer.Serialize(item));
         }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return default; }
+    }
+
+    private static byte[]? Unseal(string body, byte[] key)
+    {
+        try
+        {
+            using var outer = JsonDocument.Parse(body);
+            byte[] sealedBytes = Convert.FromBase64String(outer.RootElement.GetProperty("sealed").GetString() ?? "");
+            if (sealedBytes.Length < 12 + 16) return null;
+            byte[] plain = new byte[sealedBytes.Length - 12 - 16];
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(sealedBytes.AsSpan(0, 12), sealedBytes.AsSpan(12, plain.Length), sealedBytes.AsSpan(12 + plain.Length), plain);
+            return plain;
+        }
         catch (Exception e) when (e is JsonException or FormatException or CryptographicException or KeyNotFoundException or InvalidOperationException)
-        { return default; }
+        { return null; }
     }
 
     /* ---------- the app's operations ---------- */
@@ -382,8 +437,8 @@ internal sealed class HelperServer : IDisposable
                 else m.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
             }
         }
-        using var upstream = await _http.SendAsync(m, HttpCompletionOption.ResponseHeadersRead);
-        byte[] bytes = await upstream.Content.ReadAsByteArrayAsync();
+        using var upstream = await _http.SendAsync(m, HttpCompletionOption.ResponseHeadersRead, r.Gone);
+        byte[] bytes = await upstream.Content.ReadAsByteArrayAsync(r.Gone);
         string ct = upstream.Content.Headers.ContentType?.ToString() ?? "text/plain; charset=utf-8";
         string? ra = upstream.Headers.RetryAfter?.ToString();
         await WriteResponse(r, (int)upstream.StatusCode, ct, bytes, ra);
@@ -397,7 +452,7 @@ internal sealed class HelperServer : IDisposable
         using var headReq = new HttpRequestMessage(HttpMethod.Get, url);
         headReq.Headers.TryAddWithoutValidation("Range", "bytes=0-65535");
         if (!string.IsNullOrEmpty(ua)) headReq.Headers.UserAgent.TryParseAdd(ua);
-        using var headRes = await _http.SendAsync(headReq);
+        using var headRes = await _http.SendAsync(headReq, r.Gone);
         long size = headRes.Content.Headers.ContentRange?.Length ?? headRes.Content.Headers.ContentLength ?? 0;
         byte[] head = await headRes.Content.ReadAsByteArrayAsync();
         if (size < 65536 || head.Length < 65536) { await r.Json(422, "{\"error\":\"file too small\"}"); return; }
@@ -405,7 +460,7 @@ internal sealed class HelperServer : IDisposable
         using var tailReq = new HttpRequestMessage(HttpMethod.Get, url);
         tailReq.Headers.TryAddWithoutValidation("Range", $"bytes={size - 65536}-{size - 1}");
         if (!string.IsNullOrEmpty(ua)) tailReq.Headers.UserAgent.TryParseAdd(ua);
-        using var tailRes = await _http.SendAsync(tailReq);
+        using var tailRes = await _http.SendAsync(tailReq, r.Gone);
         byte[] tail = await tailRes.Content.ReadAsByteArrayAsync();
         if (tail.Length < 65536) { await r.Json(422, "{\"error\":\"tail range failed\"}"); return; }
 
@@ -413,36 +468,6 @@ internal sealed class HelperServer : IDisposable
         for (int i = 0; i < 65536; i += 8) hash += BitConverter.ToUInt64(head, i);
         for (int i = 0; i < 65536; i += 8) hash += BitConverter.ToUInt64(tail, i);
         await r.Json(200, JsonSerializer.Serialize(new { hash = hash.ToString("x16"), size, ms = Environment.TickCount64 - t0 }));
-    }
-
-    private async Task SubsGet(Request r)
-    {
-        string? url = r.Query["u"], ep = r.Query["ep"];
-        if (!WebUrl(url)) { await r.Json(400, "{\"error\":\"bad address\"}"); return; }
-        byte[] data = await _http.GetByteArrayAsync(url);
-        if (data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B)
-        {
-            using var ms = new MemoryStream(data);
-            using var gz = new GZipStream(ms, CompressionMode.Decompress);
-            using var outMs = new MemoryStream();
-            await gz.CopyToAsync(outMs);
-            data = outMs.ToArray();
-        }
-        else if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B)
-        {
-            using var ms = new MemoryStream(data);
-            using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
-            var entry = zip.Entries.FirstOrDefault(e => e.Name.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrEmpty(ep) || e.Name.Contains(ep, StringComparison.OrdinalIgnoreCase)))
-                     ?? zip.Entries.FirstOrDefault(e => e.Name.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) || e.Name.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase));
-            if (entry != null)
-            {
-                using var es = entry.Open();
-                using var outMs = new MemoryStream();
-                await es.CopyToAsync(outMs);
-                data = outMs.ToArray();
-            }
-        }
-        await WriteResponse(r, 200, "text/plain; charset=utf-8", data);
     }
 
     private static async Task<string?> ReadLineAsync(Stream s, int max, CancellationToken ct)
@@ -458,7 +483,7 @@ internal sealed class HelperServer : IDisposable
         }
     }
 
-    private static async Task WriteResponse(Request r, int code, string contentType, byte[] body, string? retryAfter = null)
+    private static async Task WriteResponse(Request r, int code, string contentType, byte[] body, string? retryAfter = null, string? download = null)
     {
         var sb = new StringBuilder();
         sb.Append($"HTTP/1.1 {code} {(code < 300 ? "OK" : "Status")}\r\n");
@@ -474,6 +499,7 @@ internal sealed class HelperServer : IDisposable
         if (!r.FromApp) sb.Append("Content-Security-Policy: frame-ancestors 'none'\r\n");
         sb.Append($"Content-Type: {contentType}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n");
         if (!string.IsNullOrEmpty(retryAfter)) sb.Append($"Retry-After: {retryAfter}\r\n");
+        if (download != null) sb.Append($"Content-Disposition: attachment; filename=\"{download}\"\r\n");
         sb.Append($"Content-Length: {body.Length}\r\n");
         sb.Append("Connection: close\r\n\r\n");
         await r.Stream.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
@@ -516,13 +542,16 @@ internal sealed class HelperServer : IDisposable
         return routed;
     }
 
-    private static readonly Lazy<string> SealScript = new(() =>
+    private static readonly Lazy<string> SealScript = new(() => Encoding.UTF8.GetString(Asset("AuraTV.PhoneSeal.js")));
+    private static byte[] PageAsset(string name) => Asset("AuraTV.Pages." + name);
+    private static byte[] Asset(string name)
     {
-        using var s = typeof(HelperServer).Assembly.GetManifestResourceStream("AuraTV.PhoneSeal.js")
-            ?? throw new InvalidOperationException("The phone page's encryption script is missing");
-        using var reader = new StreamReader(s);
-        return reader.ReadToEnd();
-    });
+        using var s = typeof(HelperServer).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException(name + " is missing from the program");
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return ms.ToArray();
+    }
 
     private static string BuildPhonePageHtml(string? token)
     {
@@ -609,8 +638,11 @@ internal sealed class HelperServer : IDisposable
         {
             _cts.Cancel();
             EndPairing(_pairing);
+            EndPairing(_edit);
+            EndPairing(_diag);
             try { _listener?.Stop(); } catch { }
         }
-        try { _http.Dispose(); } catch { }
+        StopRecording();
+        try { _http.Dispose(); _noRedirect.Dispose(); } catch { }
     }
 }

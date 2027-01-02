@@ -29,6 +29,7 @@ void Assert(bool ok, string label)
 try
 {
     HelperTests.Run(Assert);
+    HelperServiceTests.Run(Assert);
     UpdateTests.Run(Assert);
     SdrTests.Run(Assert);
     ObjectEvidenceTests.Run(Assert);

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made up. The night of 2026-10-25, when Europe sets its clocks back: the same moment is written in several ways. -->
+<tv generator-info-name="aura-fixture">
+  <channel id="france2.example"><display-name lang="fr">FR: France 2 HD</display-name><display-name>France Deux</display-name></channel>
+  <channel id="copy.example"><display-name>France 2</display-name></channel>
+  <channel id="U.and.GOLD.HD.uk"><display-name>U&amp;GOLD</display-name></channel>
+  <channel id="canal.example"><display-name><![CDATA[Canal+ 4K]]></display-name></channel>
+  <channel id="tele&amp;cine.example"><display-name>Télé Ciné</display-name></channel>
+  <channel id="empty.example"></channel>
+  <programme start="20261025020000 +0200" stop="20261025023000 +0200" channel="france2.example"><title>Avant l'heure d'hiver</title></programme>
+  <programme start="20261025020000 +0100" stop="20261025040000 +0100" channel="france2.example"><title lang="fr">Après &amp; encore</title><desc>La m&#234;me heure &#x2014; une heure plus tard</desc></programme>
+  <programme start="20261025023000 +0200" stop="20261025020000 +0100" channel="france2.example"><title>Pendant</title></programme>
+  <programme start="20261024200000 -0400" stop="20261024220000 -0400" channel="U.and.GOLD.HD.uk"><title><![CDATA[Gold <Classic>]]></title></programme>
+  <programme start="202610250000" stop="202610250130" channel="canal.example"><title>Sans secondes</title></programme>
+  <programme start="20261025003000" stop="20261025013000" channel="tele&amp;cine.example"><title>UTC</title></programme>
+  <programme start="20261025003000 +0000" stop="20261025013000 +0000" channel="copy.example"><title>The copy</title></programme>
+  <programme start="20261020003000 +0000" stop="20261020013000 +0000" channel="copy.example"><title>Long over</title></programme>
+  <programme start="20261101003000 +0000" stop="20261101013000 +0000" channel="copy.example"><title>Too far ahead</title></programme>
+  <programme start="never" stop="20261025013000" channel="copy.example"><title>No time</title></programme>
+  <programme start="20261025003000 +0000" channel="copy.example"><title>No end</title></programme>
+  <programme start="20261025013000 +0000" stop="20261025023000 +0000" channel="copy.example"><title>Cut off

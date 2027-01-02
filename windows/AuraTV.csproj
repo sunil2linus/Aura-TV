@@ -24,6 +24,12 @@
     <EmbeddedResource Include="..\tools\surround-policy.tsv" LogicalName="AuraTV.SurroundPolicy.tsv" />
     <EmbeddedResource Include="DesktopInput.js" LogicalName="AuraTV.DesktopInput.js" />
     <EmbeddedResource Include="..\tools\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
+    <EmbeddedResource Include="pages\yt.html" LogicalName="AuraTV.Pages.yt.html" />
+    <EmbeddedResource Include="pages\edit.html" LogicalName="AuraTV.Pages.edit.html" />
+    <EmbeddedResource Include="pages\edit-text.json" LogicalName="AuraTV.Pages.edit-text.json" />
+    <EmbeddedResource Include="..\tools\helper-contract\guide.xml" LogicalName="AuraTV.Contract.guide.xml" />
+    <EmbeddedResource Include="..\tools\helper-contract\requests.json" LogicalName="AuraTV.Contract.requests.json" />
+    <EmbeddedResource Include="..\tools\helper-contract\expected.json" LogicalName="AuraTV.Contract.expected.json" />
     <EmbeddedResource Include="update-keys.json" LogicalName="AuraTV.UpdateKeys.json" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>

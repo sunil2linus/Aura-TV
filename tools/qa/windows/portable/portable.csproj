@@ -9,13 +9,19 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\..\..\windows\HelperServer.cs;..\..\..\..\windows\HelperTests.cs;..\..\..\..\windows\UpdatePackage.cs;..\..\..\..\windows\UpdateSwap.cs;..\..\..\..\windows\WindowsUpdater.cs;..\..\..\..\windows\UpdateTests.cs" />
+    <Compile Include="..\..\..\..\windows\Helper*.cs;..\..\..\..\windows\UpdatePackage.cs;..\..\..\..\windows\UpdateSwap.cs;..\..\..\..\windows\WindowsUpdater.cs;..\..\..\..\windows\UpdateTests.cs" />
     <Compile Include="..\..\..\..\windows\WindowsSdrPlan.cs;..\..\..\..\windows\WindowsSdrShader.cs;..\..\..\..\windows\WindowsDropGuard.cs;..\..\..\..\windows\WindowsHdrLut.cs;..\..\..\..\windows\SdrTests.cs;..\..\..\..\windows\WindowsObjectEvidence.cs;..\..\..\..\windows\ObjectEvidenceTests.cs;..\..\..\..\windows\WindowsSurround.cs;..\..\..\..\windows\SurroundTests.cs" />
     <EmbeddedResource Include="..\..\..\..\audio\surround\surround-kernels.bin" LogicalName="AuraTV.SurroundKernels.bin" />
     <EmbeddedResource Include="..\..\..\..\tools\surround-policy.tsv" LogicalName="AuraTV.SurroundPolicy.tsv" />
     <EmbeddedResource Include="..\..\..\sdr-reference.csv" LogicalName="AuraTV.SdrReference.csv" />
     <EmbeddedResource Include="..\..\..\sdr-color-reference.csv" LogicalName="AuraTV.SdrColorReference.csv" />
     <EmbeddedResource Include="..\..\..\..\windows\update-keys.json" LogicalName="AuraTV.UpdateKeys.json" />
+    <EmbeddedResource Include="..\..\..\..\windows\pages\yt.html" LogicalName="AuraTV.Pages.yt.html" />
+    <EmbeddedResource Include="..\..\..\..\windows\pages\edit.html" LogicalName="AuraTV.Pages.edit.html" />
+    <EmbeddedResource Include="..\..\..\..\windows\pages\edit-text.json" LogicalName="AuraTV.Pages.edit-text.json" />
+    <EmbeddedResource Include="..\..\..\helper-contract\guide.xml" LogicalName="AuraTV.Contract.guide.xml" />
+    <EmbeddedResource Include="..\..\..\helper-contract\requests.json" LogicalName="AuraTV.Contract.requests.json" />
+    <EmbeddedResource Include="..\..\..\helper-contract\expected.json" LogicalName="AuraTV.Contract.expected.json" />
     <EmbeddedResource Include="..\..\..\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
   </ItemGroup>
 </Project>
