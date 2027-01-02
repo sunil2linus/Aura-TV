@@ -80,6 +80,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
 
     private var preferStereo = false
     private var allowApplePlayer = true
+    private var preferSpatial = false
 
     private func applyOutputPreference() {
         let session = AVAudioSession.sharedInstance()
@@ -279,6 +280,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             KSOptions.firstPlayerType = KSMEPlayer.self
             KSOptions.secondPlayerType = KSAVPlayer.self
         }
+        // iOS only spatializes surround sound (with head tracking) that reaches it through this renderer.
+        // KSPlayer reads the type when it creates the FFmpeg engine, also when that takes over from Apple's player.
+        if preferSpatial && !isLive {
+            KSOptions.audioPlayerType = AudioRendererPlayer.self
+        } else {
+            KSOptions.audioPlayerType = AudioEnginePlayer.self
+        }
         KSOptions.isAutoPlay = false
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
 
@@ -438,6 +446,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         case "AURA_AUDIO_MODE":
             preferStereo = value == "stereo"
             allowApplePlayer = value != "compat"
+            preferSpatial = value == "spatial"
         case "AURA_IS_LIVE":
             isLive = value == "1"
         case "AURA_START_MS":
@@ -867,6 +876,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             let routes = session.currentRoute.outputs.map { $0.portName }.joined(separator: ", ")
             if !routes.isEmpty { s["audioEndpoint"] = routes }
             s["audioProcessing"] = preferStereo ? "Manual · Stereo requested" : "Automatic · iOS"
+            if plan == nil, KSOptions.audioPlayerType == AudioRendererPlayer.self {
+                let ready = session.currentRoute.outputs.contains { $0.isSpatialAudioEnabled }
+                s["audioProcessing"] = "Apple Spatial Audio · " + (ready ? "Requested" : "Off on this output")
+            }
             if session.outputNumberOfChannels > 0 {
                 s["audioOutput"] = "\(session.outputNumberOfChannels) ch · \(Int(session.sampleRate)) Hz"
             }

@@ -963,12 +963,12 @@
             var andMode = TV.pref(modeKey) || "auto";
             var outputChoices = [["auto", "Automatic (Recommended)"], ["stereo", TV.IOS ? "Prefer stereo" : "Stereo PCM"]];
             if (!TV.IOS) outputChoices.push(["pcm", "Decode to PCM"]);
-            else if (global.APLAndroid.supportsApplePlayer) outputChoices.push(["compat", "Compatibility (No Atmos)"]);
+            else if (global.APLAndroid.supportsApplePlayer) outputChoices.push(["spatial", "Apple Spatial Audio (Experimental)"], ["compat", "Compatibility (No Atmos)"]);
             if (andObjReady) outputChoices.splice(1, 0, ["objects", "Atmos objects (Headphones · Binaural)"]);
             var outputChoice = outputChoices.filter(function (x) { return x[0] === andMode; })[0] || outputChoices[0];
             audioRows.push({
                 label: "Audio Output", value: outputChoice[1], acc: "chevron",
-                desc: TV.IOS ? "Automatic plays Dolby Digital Plus and Atmos in MP4 and HLS with Apple's player. MKV Atmos plays as ordinary surround. Compatibility never uses Apple's player first. Stereo requests two channels where supported. Applies on next play." :
+                desc: TV.IOS ? "Automatic plays Dolby Digital Plus and Atmos in MP4 and HLS with Apple's player. MKV Atmos plays as ordinary surround. Apple Spatial Audio places that surround sound around you on supported AirPods, headphones and speakers, without the Atmos objects. Compatibility never uses Apple's player first. Stereo requests two channels where supported. Applies on next play." :
                     andObjReady ? "Automatic uses Atmos object binaural rendering on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to force binaural rendering on any output, or PCM/Stereo for standard decoding." :
                     "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
                 run: function () {

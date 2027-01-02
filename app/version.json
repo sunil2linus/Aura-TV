@@ -2,7 +2,7 @@
  "version": "1.5.0.190",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "iPhone and iPad play Dolby Digital Plus and Atmos in MP4 and HLS movies with Apple's player.",
+ "notes": "iPhone and iPad play Dolby Digital Plus and Atmos in MP4 and HLS movies with Apple's player, and can send surround sound to Apple Spatial Audio (experimental, in Audio Output).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -129,7 +129,7 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "5f309c119555aa21ead30a8b2ef7700ee083dd62e52e7f1cddd55efb026e760f",
+  "js/settings.js": "cd5c3aa587f0fef90c9bb8d725e1cc80d8f1ae5b12575b364496ee092cc77a72",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

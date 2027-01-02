@@ -76,6 +76,11 @@ const L = require('./lib');
             await page.waitForFunction(() => TV.player.state() === 'PLAYING');
             assert.equal(await page.evaluate(() => qa.props.AURA_AUDIO_MODE), 'stereo');
             if (platform === 'windows') assert.equal(await page.evaluate(() => qa.props.AURA_HEADPHONE_BASS), '3');
+            if (platform === 'ios') {
+                await page.evaluate(() => { TV.setPref('iosAudioMode', 'spatial'); qa.props = {}; qa.openMovie(); });
+                await page.waitForFunction(() => TV.player.state() === 'PLAYING');
+                assert.equal(await page.evaluate(() => qa.props.AURA_AUDIO_MODE), 'spatial');
+            }
             assert.deepEqual(await page.evaluate(() => qa.errors), []);
             console.log('OK', platform, 'output mode and pause before Back');
         } finally { await ctx.close(); }
