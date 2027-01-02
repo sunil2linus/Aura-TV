@@ -15,6 +15,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Aura Atmos On / Off: switch it in the Audio menu while a TrueHD Atmos film plays on headphones. The picture keeps playing, the sound returns within a second, and Stream Info changes its audio delivery line. Time the gap.
 - [ ] BBC studio room (Android): install it under Settings > Audio & Subtitles, start a film, and change Acoustic Room in Atmos Soundstage. Play ten minutes of a 4K TrueHD Atmos remux on the Shield and read the log: xruns must not rise.
 - [ ] SDR picture (1.5.0.196), ExoPlayer SDR engine: play the same 1080p SDR film with SDR Cinema Enhancement Off, Cinema and Projector. Off must look like the default player. Watch a dark scene, a bright cut and a slow fade for pumping. Stream Info shows SDR scene adaptation "Auto · running". On the Hisense also play a 4K SDR film Native and Supersampled and compare fine texture. On the Shield play 4K 50 or 60 fps SDR: quality reads High, and dropped frames must not rise.
+- [ ] Atmos stability (1.5.0.197): on USB headphones play a TrueHD Atmos film with Headphone bass at +6 dB. Open Atmos Soundstage and leave it open through a quiet scene: it stays usable and the level does not jump. Let it play ten minutes and read the log: damaged must stay 0 on a good file, and no object_fallback line. Plug the headphones out and in again while the second audio track and a subtitle are on: both are still on afterwards. Over HDMI the encoded track must still reach the receiver.
 - [ ] Check Live TV, Guide and Sports. Test 2x2 Multiview, audio focus and decoder release. Test account sync, profiles, first-run phone pairing and sign-out on disposable accounts.
 
 ## Android phones and tablets
@@ -29,6 +30,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 ## Windows
 
 - [ ] SDR picture (1.5.0.196): compare Aura SDR with mpv default on an SDR film in Stream Info, enhancement Off. Both must have the same brightness in Rec.709. Then Cinema for ten minutes: no flicker, and Stream Info keeps the quality it started with. Repeat with HDR10 and Dolby Vision, which must look as they did in 1.5.0.195.
+- [ ] Atmos stability (1.5.0.197): on USB headphones play a TrueHD Atmos film with Headphone bass at +6 dB through loud and quiet scenes. The bass level must not change between them, and Stream Info keeps "+6 dB at 90 Hz". Switch to an ordinary 7.1 TrueHD track: no bass line, no Soundstage. Play to speakers and unplug the headphones during a film: no headphone sound or bass on the speakers.
 
 ## iPhone and iPad
 

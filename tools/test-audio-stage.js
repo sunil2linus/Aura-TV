@@ -13,7 +13,7 @@ const prefs = {
     winAudioStageGeometry: 'cube'
 };
 const calls = [];
-let mockStatus = { objectPack: 'ready', objectActive: true };
+let mockStatus = { objectPack: 'ready', objectActive: true, objectsConfirmed: true };
 
 const ctx = {
     console,
@@ -63,6 +63,19 @@ mockStatus = { objectPack:'ready', objectActive:false };
 assert.equal(st.canTune(), false, 'HDMI and shared PCM do not expose inactive controls');
 mockStatus = { objectPack:'ready', objectActive:true, audioObjects:0 };
 assert.equal(st.canTune(), false, 'A channel track is not an object stream');
+mockStatus = { objectPack:'ready', objectActive:true };
+assert.equal(st.canTune(), false, 'No count from an older app is not support');
+mockStatus = { objectPack:'ready', objectActive:true, audioObjects:9 };
+assert.equal(st.canTune(), true, 'An older app is believed on a count');
+// unknown, zero, positive, zero, positive, another track, and a seek in the middle
+for (const [confirmed, count, want, when] of [
+    [false, null, false, 'nothing measured'], [false, 0, false, 'zero first'], [true, 15, true, 'first objects'],
+    [true, 0, true, 'quiet scene'], [true, null, true, 'after a seek'], [true, 15, true, 'objects again'], [false, null, false, 'another track']]) {
+    mockStatus = { objectPack:'ready', objectActive:true, rendererReady:true, objectsConfirmed:confirmed, audioObjects:count };
+    assert.equal(st.canTune(), want, when);
+}
+mockStatus = { objectPack:'ready', objectActive:false, objectsConfirmed:true, audioObjects:15 };
+assert.equal(st.canTune(), false, 'A renderer that stopped ends it');
 const withBass = ['wide', '80', '60', 'sphere', '3'];
 assert.equal(st.apply(withBass), true);
 assert.deepEqual(calls.slice(-2), [['prop','AURA_HEADPHONE_BASS','3'], ['adjust','wide,80,60,sphere']]);

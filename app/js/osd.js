@@ -1127,6 +1127,7 @@
         return items;
     }
     var auraAt = 0;
+    var ATMOS_STOPPED = { damaged_audio: "the Atmos sound is damaged", underruns: "this device could not keep up" };
     function audioItems() {
         var tr = TV.player.tracks(), audio = tr.filter(function (t) { return t.type === "AUDIO"; }), curA = TV.player.currentTrack("AUDIO");
         var codecs = { "audio/x-ac3": "Dolby Digital", "audio/ac3": "Dolby Digital", "audio/x-eac3": "Dolby Digital Plus", "audio/eac3": "Dolby Digital Plus", "audio/mpeg": "MPEG",
@@ -1160,7 +1161,8 @@
         if (aura) {
             items.unshift({
                 label: "Aura Atmos", value: aura.on ? "On" : "Off",
-                sub: aura.on && !aura.rendering && Date.now() - auraAt > 3000 ? "No Atmos objects found in this track right now" :
+                sub: aura.failed ? "Stopped for this video: " + (ATMOS_STOPPED[aura.failed] || "its renderer failed") + ". Ordinary sound plays. Select to try again." :
+                    aura.on && !aura.heard && Date.now() - auraAt > 3000 ? "No Atmos objects found in this track right now" :
                     aura.on ? "3D sound made by Aura TV. Turn off to hear the ordinary sound." + (aura.live ? "" : " The video opens again here.") :
                     "Ordinary sound. Turn on to hear Aura TV's 3D sound." + (aura.live ? "" : " The video opens again here."),
                 keep: true,
@@ -1403,7 +1405,7 @@
             row("Headphone rendering", s.objectStatus);
             if (s.objectStage) row("Headphone soundstage", s.objectStage);
             if (s.studioRoom) row("BBC Studio", s.studioRoom);
-            if (TV.WINDOWS && +s.audioObjects > 0 && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
+            if (TV.WINDOWS && (s.objectsConfirmed || +s.audioObjects > 0) && s.audioSpatialFormat && s.audioSpatialFormat !== "Unknown" && s.audioSpatialFormat !== "Off")
                 row("Headphone tip", "Turn off Windows spatial sound");
         }
         row("Audio delivery", s.audioDelivery);
@@ -1529,6 +1531,8 @@
                 return "<div class='osd__popitem tone-action' data-i='" + (fields.length + j) + "'><b>" + label + "</b></div>";
             }).join("") + "</div><div class='osd__pophint'></div>";
         updateStagePanel();
+        clearInterval(stageTimer);
+        stageTimer = setInterval(function () { if (pop && pop.kind === "stage") updateStagePanel(); else clearInterval(stageTimer); }, 2000);
         show(0);
     }
 
@@ -1548,7 +1552,10 @@
         rows[fields.length].querySelector("b").textContent = pop.compare ? "Show adjustments" : "Compare with saved";
         rows[rows.length - 1].querySelector("b").textContent = pop.compare ? "Keep saved soundstage" : "Save and close";
         var brirActive = values.length > 7 && values[7] === "brir";
-        popEl.querySelector(".osd__pophint").textContent = pop.compare ? "Comparing with saved soundstage" :
+        // The track, the output or the renderer can change under the open panel: it stays, with its values and focus
+        pop.idle = !TV.audioStage.canTune();
+        popEl.classList.toggle("is-idle", pop.idle);
+        popEl.querySelector(".osd__pophint").textContent = pop.idle ? "No Atmos sound is playing right now · Your settings are kept" : pop.compare ? "Comparing with saved soundstage" :
             (TV.player.state() === "PAUSED" ? "Resume playback to hear changes live" :
             (brirActive ? "Studio BRIR uses measured BBC room acoustics · Width/Ambience/DF-EQ apply in Virtual Room" :
             (touchUi() ? "Tap arrows to adjust live · Back cancels" : "◀ ▶ Adjust live  ·  Back cancels")));
@@ -1563,6 +1570,8 @@
         var fields = pop.fields || TV.audioStage.fields;
         if (i < 0 || i >= fields.length + 3) return;
         pop.index = i;
+        // Nothing to hear a change on. Saving what was chosen before still works.
+        if (i !== fields.length + 2 && !TV.audioStage.canTune()) { TV.sound.edge(); updateStagePanel(); return; }
         var wasComparing = pop.compare;
         if (i < fields.length) {
             var choices = fields[i].options, cur = 0;
@@ -1685,7 +1694,7 @@
         TV.toast(T("Subtitles synced ({d})", { d: fmtDelay() }));
         openPop("subs");
     }
-    var lineTimer = null;
+    var lineTimer = null, stageTimer = null;
     function openPop(kind) {
         hideCast();
         clearInterval(lineTimer);
@@ -2499,6 +2508,11 @@
                 } else {
                     finish();
                 }
+            },
+            onAudioFailed: function () {
+                stateBox.classList.remove("is-on"); clearBufPill();
+                openPop("audio");
+                TV.toast("This device cannot play this audio track. Choose another one.");
             },
             onError: function (e) {
                 waitForSkipPosition(0);

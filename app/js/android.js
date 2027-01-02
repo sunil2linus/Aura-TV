@@ -63,7 +63,8 @@
             case "time": call("oncurrentplaytime", a); break;
             case "ended": call("onstreamcompleted"); break;
             case "error":
-                if (onPrepared) { var ko = onPrepareFail; onPrepared = onPrepareFail = null; if (ko) ko({ name: a }); }
+                // The sound alone failed: another audio track can still bring this same video to "prepared"
+                if (onPrepared && a !== "AUDIO_DECODER_FAILED") { var ko = onPrepareFail; onPrepared = onPrepareFail = null; if (ko) ko({ name: a }); }
                 else call("onerror", a);
                 break;
             case "subtitle": call("onsubtitlechange", 0, a); break;

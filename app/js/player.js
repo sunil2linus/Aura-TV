@@ -147,6 +147,7 @@
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
     function noteLeft() { if (cur && started && !cur.failed && hostOf(cur.url)) left = { host: hostOf(cur.url), at: Date.now() }; }
     function justLeft(u) { return !!left && Date.now() - left.at < 6 * 60000 && left.host === hostOf(u); }
+    var audioLost = false, atmosRetry = false;   // no decoder for the sound of now: waiting for another track
     var retrying = null;          // the stream a retry is already planned for: its other errors of the moment count once
     /* A stream given up: Samsung's player is closed at once, never left open behind the message. A player left in
        error could keep the TV's decoder, and every app failed to play until the TV was restarted (#27). */
@@ -211,7 +212,7 @@
         clearInterval(stallTimer);
         stallTimer = setInterval(function () {
             // hidden (another app, standby): the player is paused, no picture is expected (it reopened the channel in the background)
-            if (!cur || !started || document.hidden) return;
+            if (!cur || !started || document.hidden || audioLost) return;
             /* The spinner itself: on, without the picture moving, for 15 s (a movie 30 s), the stream is opened again,
                whatever the TV says. An LG UR7500 kept a channel "buffering" for good on a black screen while its
                player said the video was paused or seeking, which the check below leaves alone (#30). Never after
@@ -224,7 +225,7 @@
                 delete opts._compareAtmos;
                 opts._paused = userPaused || state() === "PAUSED";
                 opts.start = opts.live ? 0 : lastTime / 1000;
-                opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !subtitlesDisabled };
+                opts._compareTracks = keepTracks(!subtitlesDisabled);
                 pause();
                 open(cur.url, opts, false);
                 return;
@@ -309,6 +310,8 @@
     function play(url, opts) {
         opts = opts || {};
         loggedTracks = false;
+        delete opts._atmosFailed;                               // another link or title: Atmos gets its chance again
+        atmosRetry = true;
         if (!cur || cur.url !== url) noteLeft();
         lastTime = 0;
         // A Stalker portal's channel or movie, a media server's (Jellyfin, Emby, Plex), a Stremio title or a public
@@ -401,7 +404,7 @@
         opts.forceExo = false;
         opts._paused = userPaused || state() === "PAUSED";
         opts.start = lastTime / 1000;
-        opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !!subs };
+        opts._compareTracks = keepTracks(subs);
         attempts = 0;
         vodTrace("COMPARE", expected + "->" + opts._comparePlayer + " atMs=" + lastTime + " paused=" + opts._paused);
         open(cur.url, opts, false);
@@ -415,6 +418,19 @@
     function audioMode() {
         return TV.pref(TV.WINDOWS ? "winAudioMode" : TV.IOS ? "iosAudioMode" : "androidAudioMode") || "auto";
     }
+    /* Objects were heard in this track. Their number goes to 0 in scenes without any, so a player that says so itself
+       (objectsConfirmed) decides; an older one is asked for the number, and no answer is not a yes. */
+    function objectsSeen(st) {
+        return !!st.objectActive && (typeof st.objectsConfirmed === "boolean" ? st.objectsConfirmed : +st.audioObjects > 0);
+    }
+    // The renderer gave up on this video: opening it again by itself keeps the ordinary sound, only the switch asks again
+    function noteAtmosFailure() {
+        try {
+            if (!TV.ANDROID || TV.IOS || TV.WINDOWS || !global.APLAndroid.audioStatus) return;
+            var why = (JSON.parse(global.APLAndroid.audioStatus() || "{}") || {}).objectFallback;
+            if (why) cur.opts._atmosFailed = String(why);
+        } catch (e) {}
+    }
     function auraAtmos() {
         var B = global.APLAndroid;
         if (!TV.ANDROID || TV.IOS || !useAv || !cur || cur.opts.live || !started || shelved || !B || !B.setAuraAtmos || !B.audioStatus) return null;
@@ -422,7 +438,9 @@
             var st = JSON.parse(B.audioStatus() || "{}") || {}, s = stats() || {};
             if (st.objectPack !== "ready") return null;
             if (st.atmosCompare === false) delete cur.opts._compareAtmos;
-            var live = !!st.atmosSwitch, rendering = !!st.objectActive && (!TV.WINDOWS || +st.audioObjects > 0);
+            if (st.objectFallback) cur.opts._atmosFailed = String(st.objectFallback);
+            var live = !!st.atmosSwitch, rendering = TV.WINDOWS ? objectsSeen(st) : !!st.objectActive;
+            var failed = cur.opts._atmosFailed || "";
             // On Android only a positive bitstream check qualifies. A codec name
             // or an Atmos label alone does not mean the object renderer can decode it.
             if (!TV.WINDOWS && (st.atmosAllowed === false ||
@@ -431,7 +449,7 @@
             if (!st.isHeadphones && !(live && audioMode() === "objects")) return null;
             // A forced comparison needs a reopen on Off to recover the original
             // sink, spatial effects and passthrough policy as well as the decoder.
-            return { on: live && !!st.atmosOn, rendering: rendering,
+            return { on: live && !!st.atmosOn && !failed, rendering: rendering, heard: objectsSeen(st), failed: failed,
                 live: live && !(st.atmosCompare || cur.opts._compareAtmos) };
         } catch (e) { return null; }
     }
@@ -439,6 +457,13 @@
     function switchAuraAtmos(expected, subs) {
         var now = auraAtmos(), done = false;
         if (!now || now.on !== expected) return "";
+        if (now.failed) {                                      // ask again, this once
+            delete cur.opts._atmosFailed;
+            TV.setPref("auraAtmos", "on");
+            if (now.live) { try { if (global.APLAndroid.setAuraAtmos(true)) return "live"; } catch (e) {} }
+            var own = audioMode();
+            return reopenAtmos(own !== "auto" && own !== "objects", subs, true);
+        }
         TV.setPref("auraAtmos", now.on ? "off" : "on");
         vodTrace("COMPARE", "atmos " + (now.on ? "on->off" : "off->on") + " live=" + now.live + " atMs=" + lastTime);
         if (now.live) { try { done = !!global.APLAndroid.setAuraAtmos(!now.on); } catch (e) {} }
@@ -452,15 +477,17 @@
             delete cur.opts._compareAtmos;
             if (started && !shelved) { reopenAtmos(false, !subtitlesDisabled); return; }
         }
+        if (cur && cur.opts._atmosFailed) { if (!on) return; delete cur.opts._atmosFailed; }
         try { global.APLAndroid.setAuraAtmos(on); } catch (e) {}
     }
-    function reopenAtmos(compare, subs) {
+    function reopenAtmos(compare, subs, retry) {
         var opts = cur.opts;
+        atmosRetry = !!retry;
         if (compare) opts._compareAtmos = true;
         else delete opts._compareAtmos;
         opts._paused = userPaused || state() === "PAUSED";
         opts.start = lastTime / 1000;
-        opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !!subs };
+        opts._compareTracks = keepTracks(subs);
         attempts = 0;
         pause();
         open(cur.url, opts, false);
@@ -471,6 +498,8 @@
         if (TV.mark) TV.mark("player");
         var my = ++token;
         clearTimeout(watchdog); clearTimeout(retryTimer);
+        if (cur && cur.opts === opts && !atmosRetry) noteAtmosFailure();
+        atmosRetry = audioLost = false;
         closeAv();
         shelved = null;
         cur = { url: url, opts: opts, token: my };
@@ -562,7 +591,7 @@
                 }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
-                var atmosRequest = TV.pref("auraAtmos") === "off" ? "off" : opts._compareAtmos ? "compare" : "on";
+                var atmosRequest = TV.pref("auraAtmos") === "off" || opts._atmosFailed ? "off" : opts._compareAtmos ? "compare" : "on";
                 if (TV.WINDOWS) {
                     if (!opts.live) av.setStreamingProperty("AURA_WIN_DV_MAPPING", TV.pref("winDvMapping") === "custom" ? "custom" : "display");
                     if (!opts.live) av.setStreamingProperty("AURA_WIN_PICTURE", (opts._winPicture || TV.pref("winPicture")) === "mpv" ? "mpv" : "aura");
@@ -631,6 +660,16 @@
                     if (!cur || cur.token !== my) return;
                     TV.log("avplay error " + type);
                     if (sdrError(type)) return;
+                    /* The ordinary decoder refused this sound too. Opening it again ends the same way: another audio
+                       track of the file is the way on, and the player waits for that choice where it is. */
+                    if (type === "AUDIO_DECODER_FAILED" && !opts.live && opts.onAudioFailed && !audioLost &&
+                            tracks().filter(function (t) { return t.type === "AUDIO"; }).length > 1) {
+                        audioLost = true;
+                        clearTimeout(watchdog);
+                        buffering = false; emit("onBuffering", false);
+                        emit("onAudioFailed");
+                        return;
+                    }
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     // and one already under way, opened again, keeps its other tries when the first of them is refused
                     if (started || again || opts.live || refusedConn(type)) reconnect(String(type)); else fail(String(type));
@@ -661,8 +700,8 @@
                 if (opts.start && !opts.live && !TV.ANDROID) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
                 var keep = opts._compareTracks;
                 if (keep) {
-                    if (keep.audio >= 0) selectTrack("AUDIO", keep.audio);
-                    if (keep.subs && keep.text >= 0) selectTrack("TEXT", keep.text);
+                    if (keep.audio >= 0) selectTrack("AUDIO", keptTrack("AUDIO", keep.audio, keep.audioFile));
+                    if (keep.subs && keep.text >= 0) selectTrack("TEXT", keptTrack("TEXT", keep.text, keep.textFile));
                     subtitlesOff(!keep.subs);
                     delete opts._compareTracks;
                 }
@@ -708,7 +747,14 @@
         return video && !video.paused ? "PLAYING" : "PAUSED";
     }
     function pause() { userPaused = true; try { if (useAv) av.pause(); else video.pause(); } catch (e) {} }
-    function resume() { userPaused = false; try { if (useAv) av.play(); else video.play(); } catch (e) {} }
+    function resume() {
+        if (audioLost && cur) {                                 // Play without another track chosen: this one once more
+            cur.opts.start = lastTime / 1000;
+            cur.opts._compareTracks = keepTracks(!subtitlesDisabled);
+            open(cur.url, cur.opts, true);
+            return;
+        }
+        userPaused = false; try { if (useAv) av.play(); else video.play(); } catch (e) {} }
     function toggle() { if (state() === "PLAYING") { pause(); return false; } resume(); return true; }
     function position() { return lastTime / 1000; }
     function duration() {
@@ -861,7 +907,24 @@
         try { var c = av.getCurrentStreamInfo() || []; for (var i = 0; i < c.length; i++) if (c[i].type === type) return c[i].index; } catch (e) {}
         return -1;
     }
+    /* The tracks of now, for the same file opened again. The Android list follows the decoders in the player, so the
+       same index can be another track there: what the file calls it ("file") comes first. */
+    function keepTracks(subs) {
+        function name(type) {
+            try { var c = av.getCurrentStreamInfo() || []; for (var i = 0; i < c.length; i++) if (c[i].type === type) return c[i].file || ""; } catch (e) {}
+            return "";
+        }
+        return { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !!subs, audioFile: name("AUDIO"), textFile: name("TEXT") };
+    }
+    function keptTrack(type, index, file) {
+        if (file) try {
+            var all = av.getTotalTrackInfo() || [];
+            for (var i = 0; i < all.length; i++) if (all[i].type === type && all[i].file === file) return all[i].index;
+        } catch (e) {}
+        return index;
+    }
     function selectTrack(type, index) {
+        if (type === "AUDIO" && audioLost) { audioLost = false; tickAt = Date.now(); bufAt = 0; }
         try { return useAv ? (av.setSelectTrack(type, index), true) : htmlSelect(type, index); } catch (e) { TV.log("track: " + e.message); return false; }
     }
     var subtitlesDisabled = true;
@@ -1338,7 +1401,7 @@
             if (mode !== "auto" && mode !== "objects" && !(cur && cur.opts._compareAtmos)) return false;
             try {
                 var st = JSON.parse((global.APLAndroid.audioStatus && global.APLAndroid.audioStatus()) || "{}") || {};
-                return !!st.objectActive && st.audioObjects !== 0;
+                return objectsSeen(st);
             } catch (e) { return false; }
         },
         apply: function (values) {
