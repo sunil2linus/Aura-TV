@@ -80,6 +80,8 @@ internal sealed partial class MpvPlayer : IDisposable
     private long _lastTimeEmitTicks;
 
     public bool IsAvailable => _available;
+    /// <summary>What the channel with sound introduces itself as</summary>
+    public string Agent { get { lock (_lock) return _pendingHeaders.TryGetValue("User-Agent", out string? ua) && ua.Length > 0 ? ua : "AuraTV/1.5 (Windows)"; } }
     public string UnavailableReason => _unavailableReason;
     internal string LastShaderError => _lastShaderError;
     internal WindowsGpuProbe.GpuInfo GpuInfo => _gpuInfo;
@@ -902,7 +904,7 @@ internal sealed partial class MpvPlayer : IDisposable
             ApplyVideoPipelineInternal();
             ApplyAfrInternal();
             if (_activeBass != 0) SetBassFilter(0);
-            lock (_lock) { RemoveSurround(); _surroundFailure = ""; _surroundNow = new("ordinary", _surroundSettings.On ? "waiting" : "off"); }
+            lock (_lock) { StopListening(); RemoveSurround(); _surroundFailure = ""; _surroundNow = new("ordinary", _surroundSettings.On ? "waiting" : "off"); }
             ApplyAudioSettingsInternal();
             ApplyAtmosDecoder();
             if (_objectEngine)
@@ -974,7 +976,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             _api.Command(_mpv, "stop");
-            lock (_lock) { SetBassFilter(0); RemoveSurround(); }
+            lock (_lock) { SetBassFilter(0); StopListening(); RemoveSurround(); }
         }
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
@@ -1001,7 +1003,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_available && _mpv != IntPtr.Zero)
         {
             _api.Command(_mpv, "stop");
-            lock (_lock) { SetBassFilter(0); RemoveSurround(); }
+            lock (_lock) { SetBassFilter(0); StopListening(); RemoveSurround(); }
         }
         ResetPicturePropertiesInternal();
         _displayRefresh.Restore();
@@ -1012,6 +1014,7 @@ internal sealed partial class MpvPlayer : IDisposable
         using var access = new EngineAccess(_engineGate);
         _pendingSeekId = id;
         lock (_lock) _guard.RestartSampling();
+        _speech.Clear();
         double sec = Math.Max(0, ms) / 1000.0;
         _positionSec = sec;
         if (_available && _mpv != IntPtr.Zero)
@@ -1114,7 +1117,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (t == "AUDIO")
         {
             // Made for the old track's channels; the new track says what it has in a moment
-            lock (_lock) RemoveSurround();
+            lock (_lock) { StopListening(); RemoveSurround(); }
             _api.mpv_set_property_string(_mpv, "aid", index > 0 ? index.ToString(CultureInfo.InvariantCulture) : "auto");
         }
         else if (t == "TEXT")
@@ -1681,6 +1684,7 @@ internal sealed partial class MpvPlayer : IDisposable
                     {
                         var lm = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(ev.Data);
                         string pfx = lm.Prefix != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Prefix) ?? "") : "";
+                        if (_listening && pfx == "ffmpeg" && lm.Text != IntPtr.Zero) _speech.Read(Marshal.PtrToStringUTF8(lm.Text) ?? "");
                         if (_activeSurround.Length > 0)
                             WatchSurround(lm.Text != IntPtr.Zero ? (Marshal.PtrToStringUTF8(lm.Text) ?? "") : "");
                         if (pfx.Contains("d3d11", StringComparison.OrdinalIgnoreCase)

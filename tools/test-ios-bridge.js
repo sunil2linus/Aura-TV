@@ -120,6 +120,10 @@ assert.ok(B, "APLAndroid must be defined on iOS");
 assert.equal(B.platform(), "ios");
 assert.equal(B.supportsExoSdr(), false);
 assert.equal(B.supportsApplePlayer(), true);
+assert.equal(B.sdrPicture(), "contrast,vibrance,brightness");
+// Multiview: one silent tile, and only where the app says it can
+assert.equal(JSON.parse(B.mvCapacity()).players, 1, "nothing is promised before the app has said so");
+assert.equal(B.mvPlay(1, "https://test.invalid/a", 0, 0, 960, 540), false);
 B.openSession("https://test.invalid/episode", 42);
 assert.deepEqual(Array.from(posted[posted.length - 1].args), ["https://test.invalid/episode", 42]);
 assert.equal(B.isTv(), false);
@@ -351,15 +355,25 @@ updWin.TV.updater.check(false).then(() => {
     process.exit(1);
 });
 
-// Picture-in-picture: not offered until the player has a controller for it, and only one place pauses and resumes
-// playback around the background (1.5.0.195).
+// Picture-in-picture: iOS opens the window by itself, by the page's setting. Only one place pauses and resumes playback
+// around the background, and it leaves a floating window and AirPlay alone (1.5.0.200).
 {
     const engine = read("ios/AuraTV/KSPlayerEngine.swift"), bridge = read("ios/AuraTV/WebBridge.swift"), main = read("ios/AuraTV/MainViewController.swift");
-    assert.match(main, /"supportsPiP": false/);
-    assert.doesNotMatch(bridge, /setAutoPiPEnabled/);
-    assert.match(engine, /canStartPictureInPictureAutomaticallyFromInline = false/);
-    const restore = engine.slice(engine.indexOf("func restore()"), engine.indexOf("func release()"));
-    assert.match(restore, /if self\.wantPlay \{ layer\.play\(\) \}/, "a pause made in the background stays");
+    assert.match(main, /"supportsPiP": AVPictureInPictureController\.isPictureInPictureSupported\(\)/);
+    assert.match(bridge, /setAutoPiPEnabled: function \(on\) \{ post\("setAutoPiPEnabled", \[!!on\]\); \}/);
+    assert.match(bridge, /case "setAutoPiPEnabled": player\?\.setAutoPip/);
+    assert.match(engine, /KSOptions\.canStartPictureInPictureAutomaticallyFromInline = false/, "KSPlayer never arms it on its own");
+    assert.match(main, /if playerEngine\?\.playsElsewhere == true \{ return \}\s+stopForBackground\(\)/);
+    const body = (from, to) => engine.slice(engine.indexOf(from), engine.indexOf(to));
+    assert.match(body("func suspend()", "func restore()"), /!self\.playsElsewhere/);
+    assert.match(body("func restore()", "func release()"), /if self\.wantPlay \{ layer\.play\(\) \}/, "a pause made in the background stays");
     assert.match(engine, /if fromPage && self\.suspended \{ return \}/, "a video that got ready in the background waits");
+    assert.match(body("func pictureInPictureControllerDidStopPictureInPicture", "private func leavePip"), /!pipRestoring, wantPlay[\s\S]*wantPlay = false/,
+        "closing the window pauses; only returning through it goes on");
+    // Leaving Apple's player for a sound delay is not a failure of the link
+    assert.match(engine, /leftFor != "audio_delay" \{ self\.appleFailed\.insert\(url\) \}/);
+    assert.match(engine, /!oneUse, self\.audioDelayMs == 0/);
+    assert.match(engine, /mediaServicesWereResetNotification/);
+    assert.match(read("app/js/player.js"), /TV\.IOS && \/\^stalker:\/\.test\(opts\._via \|\| ""\)\) try \{ av\.setStreamingProperty\("AURA_ONE_USE", "1"\)/);
     console.log("iOS background playback and picture-in-picture passed");
 }

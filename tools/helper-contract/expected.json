@@ -1,0 +1,189 @@
+{
+ "times": [
+  1792886400000,
+  1792890000000,
+  1792886400000,
+  1792886400000,
+  1792888200000,
+  1792868400000,
+  0,
+  0,
+  0,
+  1792888200000,
+  1709208000000,
+  1798761599000
+ ],
+ "names": [
+  "france2",
+  "france2",
+  "canalplus",
+  "telecine",
+  "rai1",
+  "tf1",
+  "skysports",
+  "",
+  "ugold",
+  "",
+  "",
+  "bbcone",
+  "hdnet",
+  "unaltv"
+ ],
+ "now and next by id": {
+  "chans": {
+   "U.and.GOLD.HD.uk": [
+    [
+     1792886400000,
+     1792893600000,
+     "Gold <Classic>",
+     ""
+    ]
+   ],
+   "copy.example": [
+    [
+     1792888200000,
+     1792891800000,
+     "The copy",
+     ""
+    ]
+   ],
+   "france2.example": [
+    [
+     1792888200000,
+     1792890000000,
+     "Pendant",
+     ""
+    ],
+    [
+     1792890000000,
+     1792897200000,
+     "Après & encore",
+     "La même heure — une heure plus tard"
+    ]
+   ],
+   "tele&cine.example": [
+    [
+     1792888200000,
+     1792891800000,
+     "UTC",
+     ""
+    ]
+   ]
+  },
+  "names": {
+   "U.and.GOLD.HD.uk": "U&GOLD",
+   "canal.example": "Canal+ 4K",
+   "copy.example": "France 2",
+   "empty.example": "",
+   "france2.example": "FR: France 2 HD",
+   "tele&cine.example": "Télé Ciné"
+  },
+  "total": 7
+ },
+ "everything by default": {
+  "chans": {
+   "U.and.GOLD.HD.uk": [
+    [
+     1792886400000,
+     1792893600000,
+     "Gold <Classic>",
+     ""
+    ]
+   ],
+   "canal.example": [
+    [
+     1792886400000,
+     1792891800000,
+     "Sans secondes",
+     ""
+    ]
+   ],
+   "copy.example": [
+    [
+     1792888200000,
+     1792891800000,
+     "The copy",
+     ""
+    ]
+   ],
+   "france2.example": [
+    [
+     1792886400000,
+     1792888200000,
+     "Avant l'heure d'hiver",
+     ""
+    ],
+    [
+     1792888200000,
+     1792890000000,
+     "Pendant",
+     ""
+    ],
+    [
+     1792890000000,
+     1792897200000,
+     "Après & encore",
+     "La même heure — une heure plus tard"
+    ]
+   ],
+   "tele&cine.example": [
+    [
+     1792888200000,
+     1792891800000,
+     "UTC",
+     ""
+    ]
+   ]
+  },
+  "names": {},
+  "total": 7
+ },
+ "by guide id and name": {
+  "chans": {
+   "#id:u.and.gold.hd.uk": [
+    [
+     1792886400000,
+     1792893600000,
+     "Gold <Classic>",
+     ""
+    ]
+   ],
+   "canalplus": [
+    [
+     1792886400000,
+     1792891800000,
+     "Sans secondes",
+     ""
+    ]
+   ],
+   "france2": [
+    [
+     1792886400000,
+     1792888200000,
+     "Avant l'heure d'hiver",
+     ""
+    ],
+    [
+     1792888200000,
+     1792890000000,
+     "Pendant",
+     ""
+    ],
+    [
+     1792890000000,
+     1792897200000,
+     "Après & encore",
+     "La même heure — une heure plus tard"
+    ]
+   ],
+   "telecine": [
+    [
+     1792888200000,
+     1792891800000,
+     "UTC",
+     ""
+    ]
+   ]
+  }
+ }
+}

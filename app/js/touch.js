@@ -403,7 +403,9 @@
     }
 
     function focusHoldTarget(target) {
-        var scope = activeRoot();
+        var scope = activeRoot(), tile = closest(target, ".mvt");
+        if (tile) return TV.multiview.hold(tile);
+        if (TV.multiview && TV.multiview.isOpen()) return false;
         var card = closest(target, ".card, .lcard, .ep, .pcard, .crow, .lrow");
         if (!card || !scope.contains(card)) return false;
         ensureViewFocus();
@@ -626,7 +628,7 @@
         touchTracking = true;
         cancelLongPress();
         longPressFired = false;
-        var holdEl = closest(e.target, ".card, .lcard, .ep, .pcard, .crow, .lrow");
+        var holdEl = closest(e.target, ".card, .lcard, .ep, .pcard, .crow, .lrow, .mvt");
         if (holdEl) {
             longPressTarget = holdEl;
             longPressTimer = setTimeout(function () {
@@ -1090,6 +1092,12 @@
         }
         if (alertEl && alertEl.classList.contains("is-open")) {
             if (!closest(target, ".alert__box") && Date.now() - (alertEl._openedAt || 0) > 350) sendKey(K.RETURN);
+            return;
+        }
+
+        if (TV.multiview && TV.multiview.isOpen()) {
+            if (TV.sound && TV.sound.select) TV.sound.select();
+            TV.multiview.touch(target);
             return;
         }
 

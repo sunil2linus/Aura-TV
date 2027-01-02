@@ -1,12 +1,14 @@
 import UIKit
 import AVFoundation
+import AVKit
 import MediaPlayer
 import KSPlayer
 
 /// Native video engine wrapping KSPlayer (FFmpeg / KSMEPlayer + VideoToolbox hardware decoding)
 /// behind Aura TV's AVPlay-compatible JS event contract (__aplEvent / __aplSync).
 /// Movies with Dolby Digital Plus in MP4 or HLS start in Apple's player instead (see ApplePlayback).
-final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegibleOutputPushDelegate {
+final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegibleOutputPushDelegate,
+                            AVPictureInPictureControllerDelegate {
     private let container: UIView
     private let eventHandler: (String, String?) -> Void
     private let statePusher: ([String: Any]) -> Void
@@ -16,6 +18,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     private var pendingURL: String?
     private var pendingUserAgent: String?
     private var pendingStartMs: Int64 = 0
+    private var pendingOneUse = false
     private var wantPlay = false
     private var prepared = false
     private var suspended = false
@@ -59,6 +62,28 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     private var captionOutput: AVPlayerItemLegibleOutput?
     private var lastAudioIndex = -1
     private var replaced = false
+    private var probeTask: Task<Void, Never>?
+    /// What the link of this title was found to hold: the same link opened again is not looked at twice.
+    private var probed: (url: URL, plan: ApplePlayback.Plan?)?
+    private var leftFor = ""
+    private var toldPageAt: TimeInterval = 0
+
+    // Picture-in-picture
+    private var autoPip = false
+    private weak var pipController: AVPictureInPictureController?
+    private(set) var pipActive = false {
+        didSet { SdrPictureStatus.shared.floating = pipActive }
+    }
+    private var pipRestoring = false
+    /// true when the floating window opens, false when it closes.
+    var onPip: ((Bool) -> Void)?
+
+    /// What the user had chosen when iOS threw the audio system away (mediaServicesWereReset).
+    private struct Kept { let wantPlay, suspended, subtitles: Bool; let audio, text: Int; let positionMs: Double }
+    private var kept: Kept?
+    private var currentUserAgent: String?
+    /// What the channel with sound introduces itself as; the silent Multiview tiles do the same.
+    var agent: String { currentUserAgent ?? "Aura TV (iOS)" }
 
     init(container: UIView,
          onEvent: @escaping (String, String?) -> Void,
@@ -108,6 +133,24 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                        name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleAudioRouteChange(_:)),
                        name: AVAudioSession.routeChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleMediaReset),
+                       name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+    }
+
+    /// iOS restarted its media service: every player and the audio session of before are dead. The same title is opened
+    /// again where it was, playing or paused as it was, with its tracks. The page is not told, nothing changed for it.
+    @objc private func handleMediaReset() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            VodTrace.log("AUDIO", "media services were reset")
+            self.configureAudioSession()
+            guard let url = self.currentURL, !self.terminal, self.playerLayer != nil else { return }
+            // Not ready yet: the page still waits for "prepared", so this is an ordinary open.
+            let keep = self.prepared ? Kept(wantPlay: self.wantPlay, suspended: self.suspended, subtitles: self.subtitlesEnabled,
+                                            audio: self.lastAudioIndex, text: self.lastSubtitleIndex, positionMs: self.positionMs) : nil
+            let start = self.isLive ? 0 : max(self.positionMs, (self.playerLayer?.options.startPlayTime ?? 0) * 1000)
+            self.openInternal(url: url, startMs: Int64(start), userAgent: self.currentUserAgent, keep: keep)
+        }
     }
 
     @objc private func handleAudioInterruption(_ note: Notification) {
@@ -117,6 +160,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             if type == .began {
+                VodTrace.log("AUDIO", "interrupted")
                 self.playerLayer?.pause()
                 self.emit("focussuppressed", "true")
                 self.updateNowPlaying()
@@ -127,6 +171,14 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 if opts.contains(.shouldResume) && self.wantPlay && !self.suspended {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     self.playerLayer?.play()
+                } else {
+                    // KSPlayer resumes by itself after every interruption, also a film the user had paused before it.
+                    self.playerLayer?.pause()
+                    if !self.suspended && self.wantPlay {
+                        // iOS does not allow an automatic return: the page shows Play.
+                        self.wantPlay = false
+                        self.emit("focuslost", nil)
+                    }
                 }
                 self.updateNowPlaying()
             }
@@ -181,8 +233,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         // Stop callbacks from the previous item before the next prepare request.
         playerLayer?.delegate = nil
         openToken += 1
+        probeTask?.cancel()
         pendingURL = urlStr
         isLive = false
+        pendingOneUse = false
         pendingUserAgent = nil
         pendingStartMs = 0
     }
@@ -196,9 +250,11 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         openInternal(url: url, startMs: pendingStartMs, userAgent: pendingUserAgent)
     }
 
-    private func openInternal(url: URL, startMs: Int64, userAgent: String?) {
+    private func openInternal(url: URL, startMs: Int64, userAgent: String?, keep: Kept? = nil) {
+        let oneUse = pendingOneUse
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            self.probeTask?.cancel()
             self.teardownLayer()
             self.configureAudioSession()
 
@@ -208,7 +264,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             self.appleTry = nil
             self.terminal = false
             self.currentURL = url
+            self.currentUserAgent = userAgent
+            self.leftFor = ""
             self.prepared = false
+            self.kept = keep
             self.wantPlay = true
             self.durationMs = 0
             self.positionMs = 0
@@ -238,19 +297,30 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
 
             self.openToken += 1
             let token = self.openToken
-            guard self.allowApplePlayer, !self.preferStereo, !self.isLive, self.audioDelayMs == 0,
+            guard self.allowApplePlayer, !self.preferStereo, !self.isLive, !oneUse, self.audioDelayMs == 0,
                   !self.appleFailed.contains(url), ApplePlayback.worthProbing(url) else {
                 self.start(url: url, options: options, plan: nil)
                 return
             }
+            if let known = self.probed, known.url == url {
+                self.start(url: url, options: options, plan: known.plan)
+                return
+            }
+            self.probed = nil
             var decided = false
             let decide: @MainActor (ApplePlayback.Plan?) -> Void = { [weak self] plan in
                 guard let self, !decided, token == self.openToken else { return }
                 decided = true
+                self.probeTask?.cancel()
                 self.start(url: url, options: options, plan: plan)
             }
             let avOptions = options.avOptions
-            Task { @MainActor in decide(await ApplePlayback.probe(url, avOptions: avOptions)) }
+            self.probeTask = Task { @MainActor [weak self] in
+                let plan = await ApplePlayback.probe(url, avOptions: avOptions)
+                guard !Task.isCancelled else { return }
+                if let self, token == self.openToken { self.probed = (url, plan) }
+                decide(plan)
+            }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 decide(nil)
@@ -265,6 +335,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             KSOptions.firstPlayerType = KSAVPlayer.self
             KSOptions.secondPlayerType = KSMEPlayer.self
             options.isAccurateSeek = true
+            options.avOptions = ApplePlayback.options(options.avOptions, mime: plan?.mime)
             appleTry = (url, ProcessInfo.processInfo.systemUptime, false)
         } else {
             KSOptions.firstPlayerType = KSMEPlayer.self
@@ -277,8 +348,11 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         } else {
             KSOptions.audioPlayerType = AudioEnginePlayer.self
         }
+        // The picture controls sit in the FFmpeg player's view, which KSPlayer makes with that player, also when it takes
+        // over from Apple's. Off, or for a channel, its own view is used, as before 1.5.0.200.
+        KSOptions.videoPlayerType = !isLive && SdrPictureStatus.shared.wanted.changes ? AuraVideoOutput.self : MetalPlayView.self
         KSOptions.isAutoPlay = false
-        // No picture-in-picture yet: leaving the app suspends playback (suspend), which would fight a floating window.
+        // Picture-in-picture is armed here (armPip), by the page's setting, not by KSPlayer.
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
 
         VodTrace.log("KSP", "open engine=\(plan == nil ? "ffmpeg" : "apple") atmosTracks=\(plan?.atmosTrackIDs.count ?? 0) startMs=\(Int(options.startPlayTime * 1000))")
@@ -310,6 +384,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     private func leaveApplePlayer(_ reason: String) {
         guard let layer = playerLayer, let url = currentURL, !terminal, layer.player is KSAVPlayer, plan != nil else { return }
         VodTrace.log("KSP", "apple->ffmpeg \(reason)")
+        leftFor = reason
         if positionMs > 0 { layer.options.startPlayTime = positionMs / 1000.0 }
         let old = layer.player
         old.delegate = nil
@@ -354,12 +429,15 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     func close() {
         openToken += 1
         pendingURL = nil
+        probeTask?.cancel()
         playerLayer?.delegate = nil
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.wantPlay = false
             self.prepared = false
             self.currentURL = nil
+            self.kept = nil
+            self.probed = nil
             self.teardownLayer()
             self.container.isHidden = true
             self.durationMs = 0
@@ -443,6 +521,11 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             preferSpatial = value == "spatial"
         case "AURA_IS_LIVE":
             isLive = value == "1"
+        case "AURA_SDR_PICTURE":
+            let picture = SdrPicture(value)
+            DispatchQueue.main.async { SdrPictureStatus.shared.wanted = picture }
+        case "AURA_ONE_USE":
+            pendingOneUse = value == "1"
         case "AURA_START_MS":
             pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
         case "USER_AGENT":
@@ -551,9 +634,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         }
     }
 
+    /// Plays on without the app's own screen: in the floating window, or on a television over AirPlay.
+    @MainActor
+    var playsElsewhere: Bool { pipActive || (playerLayer?.player.isExternalPlaybackActive ?? false) }
+
     func suspend() {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let layer = self.playerLayer, !self.suspended else { return }
+            guard let self = self, let layer = self.playerLayer, !self.suspended, !self.playsElsewhere else { return }
             self.suspended = true
             layer.pause()
         }
@@ -632,7 +719,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 guard let self, let layer, layer === self.playerLayer, !self.terminal else { return }
                 if layer.player is KSMEPlayer, self.plan != nil {
                     VodTrace.log("KSP", "now in ffmpeg")
-                    if let url = self.currentURL { self.appleFailed.insert(url) }
+                    // A sound delay is the user's choice, not a fault: at 0 the link may use Apple's player again.
+                    if let url = self.currentURL, self.leftFor != "audio_delay" { self.appleFailed.insert(url) }
                     layer.options.isAccurateSeek = false
                     self.forgetApple()
                 } else if layer.state != .initialized {
@@ -648,6 +736,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             self.durationMs = (dur.isFinite && dur > 0) ? dur * 1000.0 : 0
             if self.plan != nil, self.appleText.isEmpty, self.captionOutput == nil { self.readAppleChoices() }
             self.refreshTracks()
+            self.armPip()
             if !self.prepared {
                 self.prepared = true
                 // Apple's player has no start position of its own.
@@ -656,7 +745,18 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 }
                 VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
                 self.pushMirror()
-                self.emit("prepared", nil)
+                if let kept = self.kept {
+                    self.kept = nil
+                    self.wantPlay = kept.wantPlay
+                    self.suspended = kept.suspended
+                    if kept.audio >= 0 { self.selectTrack(type: "AUDIO", index: kept.audio) }
+                    self.lastSubtitleIndex = kept.text
+                    if kept.subtitles { self.setSubtitles(on: true) }
+                    if kept.wantPlay && !kept.suspended { layer.play() }
+                    self.setIdleDisabled(kept.wantPlay)
+                } else {
+                    self.emit("prepared", nil)
+                }
             } else if self.replaced {
                 self.replaced = false
                 if self.lastAudioIndex >= 0 { self.selectTrack(type: "AUDIO", index: self.lastAudioIndex) }
@@ -691,6 +791,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 if currentTime > 0 { layer.options.startPlayTime = currentTime }
             }
             self.positionMs = currentTime * 1000.0
+            guard self.pageListens() else { return }
             self.pushMirror()
             self.emit("time", String(Int64(self.positionMs)))
         }
@@ -867,16 +968,21 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             }
             s["acodec"] = acodec
             let session = AVAudioSession.sharedInstance()
-            let routes = session.currentRoute.outputs.map { $0.portName }.joined(separator: ", ")
+            let outputs = session.currentRoute.outputs
+            let routes = outputs.map { $0.portName }.joined(separator: ", ")
             if !routes.isEmpty { s["audioEndpoint"] = routes }
+            if let first = outputs.first { s["audioRoute"] = Self.routeKind(first.portType) }
             s["audioProcessing"] = preferStereo ? "Manual · Stereo requested" : "Automatic · iOS"
             if plan == nil, KSOptions.audioPlayerType == AudioRendererPlayer.self {
-                let ready = session.currentRoute.outputs.contains { $0.isSpatialAudioEnabled }
+                let ready = outputs.contains { $0.isSpatialAudioEnabled }
                 s["audioProcessing"] = "Apple Spatial Audio · " + (ready ? "Requested" : "Off on this output")
             }
             if session.outputNumberOfChannels > 0 {
                 s["audioOutput"] = "\(session.outputNumberOfChannels) ch · \(Int(session.sampleRate)) Hz"
             }
+            // Three separate facts. iOS has no call that says whether it is placing this sound around the listener now.
+            let spatialPath = plan != nil || KSOptions.audioPlayerType == AudioRendererPlayer.self
+            s["spatial"] = ["path": spatialPath, "output": outputs.contains { $0.isSpatialAudioEnabled }]
             s["audioDelivery"] = "System managed · Receiver unverified"
             if let plan {
                 if !preferStereo { s["audioProcessing"] = "Automatic · Apple player" }
@@ -900,8 +1006,37 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             throughputSample = (now, bytes)
             if let dropped = player.dynamicInfo?.droppedVideoFrameCount, dropped > 0 { s["dropped"] = Int(dropped) }
         }
+        if !leftFor.isEmpty { s["appleLeft"] = leftFor }
+        let picture = SdrPictureStatus.shared
+        if picture.wanted.changes {
+            let why = plan != nil ? "apple" : isLive ? "live" : player.view is AuraVideoOutput ? picture.reason : "next"
+            s["picture"] = ["why": why, "ms": (picture.milliseconds * 10).rounded() / 10]
+        }
         statsJson = VodTrace.jsonString(s)
-        pushMirror()
+        if UIApplication.shared.applicationState != .background { pushMirror() }
+        followPip()
+    }
+
+    /// Behind a floating window iOS may hold the page still, and ten messages a second would pile up for it.
+    /// Every ten seconds is enough there to keep where the film is.
+    @MainActor
+    private func pageListens() -> Bool {
+        guard UIApplication.shared.applicationState == .background else { return true }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - toldPageAt >= 10 else { return false }
+        toldPageAt = now
+        return true
+    }
+
+    private static func routeKind(_ port: AVAudioSession.Port) -> String {
+        switch port {
+        case .headphones, .usbAudio: return "headphones"
+        case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: return "bluetooth"
+        case .builtInSpeaker, .builtInReceiver: return "speaker"
+        case .HDMI, .displayPort: return "hdmi"
+        case .airPlay: return "airplay"
+        default: return "other"
+        }
     }
 
     private func startStatsTimer() {
@@ -926,6 +1061,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         throughputSample = nil
         subtitlesEnabled = false
         forgetApple()
+        endPip()
         replaced = false
         lastAudioIndex = -1
         clearCues()
@@ -937,6 +1073,116 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             layer.stop()
             playerLayer = nil
         }
+    }
+
+    // MARK: - Picture-in-picture
+
+    /// The page's setting. iOS opens the window by itself when the user leaves the app during full-screen playback.
+    func setAutoPip(_ on: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.autoPip != on else { return }
+            self.autoPip = on
+            self.armPip()
+        }
+    }
+
+    /// KSPlayer makes a new controller with each picture surface (another engine, another picture format).
+    @MainActor
+    private func armPip() {
+        guard AVPictureInPictureController.isPictureInPictureSupported(), prepared || autoPip,
+              let controller = playerLayer?.player.pipController else { return }
+        if controller !== pipController {
+            if pipActive { return }
+            pipController?.delegate = nil
+            pipController = controller
+        }
+        controller.delegate = self
+        controller.canStartPictureInPictureAutomaticallyFromInline = autoPip && !terminal
+    }
+
+    /// The window's own Play and Pause act on the player below KSPlayerLayer. Once a second the app follows them.
+    @MainActor
+    private func followPip() {
+        armPip()
+        guard pipActive, prepared, let layer = playerLayer, layer.player.loadState == .playable else { return }
+        let paused: Bool
+        if let apple = layer.player as? KSAVPlayer { paused = apple.player.timeControlStatus == .paused } else { paused = layer.player.playbackState == .paused }
+        guard paused == wantPlay else { return }
+        wantPlay = !paused
+        if paused { layer.pause() } else { layer.play() }
+        emit("remotestate", paused ? "\"pause\"" : "\"play\"")
+        updateNowPlaying()
+    }
+
+    @MainActor
+    private func endPip() {
+        let wasActive = pipActive
+        pipController?.delegate = nil
+        if wasActive { pipController?.stopPictureInPicture() }
+        pipController = nil
+        pipActive = false
+        pipRestoring = false
+        if wasActive { onPip?(false) }
+    }
+
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        MainActor.assumeIsolated {
+            guard controller === pipController else { return }
+            VodTrace.log("PIP", "start")
+            pipActive = true
+            pipRestoring = false
+            // The page can't draw in the window. Apple's player shows its own subtitles there; FFmpeg's stay behind.
+            captionOutput?.suppressesPlayerRendering = false
+            onPip?(true)
+        }
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        MainActor.assumeIsolated {
+            // KSPlayer pauses on leaving the app when the window was not up yet.
+            guard controller === pipController, wantPlay else { return }
+            suspended = false
+            playerLayer?.play()
+        }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        MainActor.assumeIsolated {
+            guard controller === pipController else { return }
+            VodTrace.log("PIP", "failed: \(error.localizedDescription)")
+            leavePip()
+        }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        MainActor.assumeIsolated { pipRestoring = true }
+        completionHandler(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        MainActor.assumeIsolated {
+            guard controller === pipController else { return }
+            VodTrace.log("PIP", "stop restored=\(pipRestoring)")
+            if !pipRestoring, wantPlay, UIApplication.shared.applicationState == .background {
+                // Closed with its X: paused, so that coming back to the app does not start the film by itself.
+                wantPlay = false
+                playerLayer?.pause()
+                setIdleDisabled(false)
+                emit("remotestate", "\"pause\"")
+                updateNowPlaying()
+            }
+            leavePip()
+        }
+    }
+
+    @MainActor
+    private func leavePip() {
+        pipActive = false
+        pipRestoring = false
+        captionOutput?.suppressesPlayerRendering = true
+        onPip?(false)
+        armPip()
     }
 
     // MARK: - Lock Screen / Control Center (MPNowPlayingInfoCenter)

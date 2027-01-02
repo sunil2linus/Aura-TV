@@ -749,7 +749,37 @@
             TV.toast("Online subtitles: " + e.message, true);
         }
     }
+    /* ASS/SSA: its lines at their times, with italics, bold and underline. Places, colours and drawings are left out. */
+    function parseAss(txt) {
+        var cues = [], order = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"], events = false;
+        function ms(t) { var m = /(\d+):(\d+):(\d+)[.,](\d{1,3})/.exec(t || ""); return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + +(m[4] + "00").slice(0, 3) : -1; }
+        String(txt).replace(/\r/g, "").split("\n").forEach(function (line) {
+            if (/^\s*\[/.test(line)) { events = /^\s*\[events\]/i.test(line); return; }
+            var f = events && /^\s*Format\s*:(.*)/i.exec(line);
+            if (f) { order = f[1].toLowerCase().split(",").map(function (x) { return x.trim(); }); return; }
+            var d = /^\s*Dialogue\s*:(.*)/i.exec(line);
+            if (!d) return;
+            var parts = d[1].split(","), n = order.length, row = {};
+            if (parts.length < n) return;
+            parts = parts.slice(0, n - 1).concat(parts.slice(n - 1).join(","));      // the text, last, has commas of its own
+            order.forEach(function (k, i) { row[k] = parts[i]; });
+            var s = ms(row.start), e = ms(row.end), on = {}, drawing = false;
+            var t = String(row.text || "").split(/(\{[^}]*\})/).map(function (x) {
+                if (x.charAt(0) !== "{") return drawing ? "" : x.replace(/</g, "\u2039").replace(/>/g, "\u203a");
+                var out = "";
+                x.replace(/\\(p|i|b|u)(\d+)/g, function (all, k, v) {
+                    if (k === "p") { drawing = +v > 0; return; }
+                    if (!!on[k] !== +v > 0) { out += (+v > 0 ? "<" : "</") + k + ">"; on[k] = +v > 0; }
+                });
+                return out;
+            }).join("").replace(/\\[Nn]/g, "\n").replace(/\\h/g, " ").trim();
+            ["u", "b", "i"].forEach(function (k) { if (on[k]) t += "</" + k + ">"; });
+            if (s >= 0 && e > s && t.replace(/<[^>]*>/g, "").trim()) cues.push({ s: s, e: e, h: cleanSub(t) });
+        });
+        return cues.sort(function (a, b) { return a.s - b.s; });
+    }
     function parseSubs(txt) {
+        if (/^\s*Dialogue\s*:[^,\n]*,\s*\d+:\d+:\d+/im.test(String(txt || ""))) return parseAss(txt);
         var cues = [], blocks = String(txt || "").replace(/\r/g, "").replace(/^﻿/, "").split(/\n\s*\n/);
         function ms(t) { var m = t.match(/(\d+):(\d+):(\d+)[,.](\d+)/) || t.match(/(\d+):(\d+)[,.](\d+)/); if (!m) return -1; return m.length === 5 ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + +(m[4] + "00").slice(0, 3) : (+m[1] * 60 + +m[2]) * 1000 + +(m[3] + "00").slice(0, 3); }
         blocks.forEach(function (b) {
@@ -1066,7 +1096,7 @@
     }
 
     function setDelay(d) {
-        if (!ext && TV.ANDROID && !TV.IOS) {
+        if (!ext && TV.ANDROID && !TV.IOS && !TV.WINDOWS) {
             TV.toast("Subtitle delay on Android works with online subtitles (embedded delay is unsupported).");
             return;
         }
@@ -1114,7 +1144,7 @@
         }
         if (ext && os.list && os.list.some(function (o) { return !(os.tried && os.tried[o.id]); })) items.push({ label: "Try Next Subtitle", sub: "The next best online match", keep: true, run: tryNextOS });
         items.push({ head: T("Settings") });
-        var embNoDelay = !ext && TV.ANDROID && !TV.IOS;
+        var embNoDelay = !ext && TV.ANDROID && !TV.IOS && !TV.WINDOWS;     // mpv moves its own
         items.push({ label: T("Delay"), value: fmtDelay(), sub: embNoDelay ? "Online subtitles only on Android" : "", keep: true, run: function () {
             if (embNoDelay) { TV.toast("Subtitle delay on Android works with online subtitles."); return; }
             openPop("sync");
@@ -1457,6 +1487,10 @@
         if (s.surround && s.surround.running) row(T("Aura Surround"), [acLabel, +s.surround.channels === 8 ? "7.1" : "5.1"].filter(Boolean).join(" ") +
             (s.surround.channels && s.audioAtmos ? " (" + T("without the Atmos objects") + ")" : "") + " → Aura Surround → " + T("Headphones") + " 2.0");
         else if (s.surround && s.surround.requested) row(T("Aura Surround"), TV.surround.why(s.surround));
+        if (TV.IOS && s.spatial) row(T("Apple Spatial Audio"), !s.spatial.path ? T("Not used by this player") :
+            s.spatial.output ? T("Available on this output. iOS does not tell apps whether it is on.") : T("Not available on this output"));
+        if (TV.IOS && s.picture) row(T("Picture controls"), TV.iosPicture.why(s.picture) + (s.picture.why === "" && s.picture.ms > 0 ? " · " + s.picture.ms + " ms" : ""));
+        if (TV.IOS && s.appleLeft === "audio_delay") row(T("Apple's player"), T("Left because of the sound delay"));
         row("Audio delivery", s.audioDelivery);
         row("Atmos metadata", s.audioMetadata || (s.audioAtmos ? "Output unverified" : ""));
         row("Headphone bass", s.audioBass);
@@ -2076,9 +2110,9 @@
         var fav = D.isFav(ch.id);
         var items = [
             { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { var on = D.toggleFav(ch.id); TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name })); drawLive(); } },
-            { label: T("Watch in Multiview"), icon: "grid", run: function () { var c = ch; finish(); TV.multiview.open([c]); } },
             TV.channelHideItem(ch)            // the one you are watching keeps playing; it leaves the lists
         ];
+        items.splice.apply(items, [1, 0].concat(TV.multiview.menuItem(function () { var c = ch; finish(); TV.multiview.open([c]); })));
         if (liveIcons().indexOf("subs") >= 0) items.push({ label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } });
         items.push({ label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } });
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });

@@ -51,6 +51,8 @@ jobs:
       - name: Publish portable Aura TV (win-x64)
         id: build
         shell: pwsh
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: |
           dotnet publish windows/AuraTV.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist/aura-tv-windows-x64
           if (-not (Test-Path dist/aura-tv-windows-x64/mpv-2.dll)) {
@@ -58,6 +60,11 @@ jobs:
           }
           if (-not (Test-Path dist/aura-tv-windows-x64/app/index.html)) {
             throw "app/index.html missing from published output"
+          }
+          # Trakt's public app id, as in the Android package: without it the page has no Trakt sign-in to offer
+          if ($env:TRAKT_CLIENT_ID) {
+            "window.TV_KEYS = window.TV_KEYS || {};`nwindow.TV_KEYS.trakt = $(ConvertTo-Json $env:TRAKT_CLIENT_ID.Trim());" |
+              Set-Content dist/aura-tv-windows-x64/app/js/keys.local.js -Encoding utf8
           }
           $st = Start-Process -FilePath "dist/aura-tv-windows-x64/AuraTV.exe" -ArgumentList "--self-test" -Wait -PassThru -RedirectStandardOutput selftest.txt -RedirectStandardError selftest-error.txt
           Get-Content selftest.txt, selftest-error.txt

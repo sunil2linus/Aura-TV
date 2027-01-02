@@ -1929,6 +1929,27 @@
             document.body.appendChild(btn);
             global.__aplFullscreenChanged = syncWinFs;
             syncWinFs(false);
+            // The Mini-Player: the same command as Ctrl+M. The program says when it is on (from 1.5.0.200).
+            if (!global.APLAndroid.toggleMiniPlayer) return;
+            var mini = document.createElement("button");
+            mini.type = "button";
+            mini.id = "winMiniBtn";
+            mini.className = "status__fs win-mini";
+            function syncMini(on) {
+                document.body.classList.toggle("is-win-mini", !!on);
+                mini.innerHTML = TV.icon(on ? "expand" : "mini", 24);
+                var lbl = (on ? T("Leave Mini-Player") : T("Mini-Player")) + " (Ctrl+M)";
+                mini.title = lbl;
+                mini.setAttribute("aria-label", lbl);
+                mini.setAttribute("aria-pressed", String(!!on));
+            }
+            mini.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                try { global.APLAndroid.toggleMiniPlayer(); } catch (e) {}
+            });
+            document.body.appendChild(mini);
+            global.__aplMiniChanged = function (on) { syncMini(on); if (TV.multiview) TV.multiview.relayout(); };
+            syncMini(global.__auraMini === true);
         })();
     }
 })(window);

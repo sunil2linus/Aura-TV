@@ -42,6 +42,54 @@ internal static class SurroundEngineTests
         }
     }
 
+    /// <summary>Auto Sync's sound levels from the shipped mpv: a second of noise, a second of silence, and nothing changed.</summary>
+    internal static void Speech(MpvNative api, Action<bool, string> assert)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "aura-speech-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        IntPtr mpv = api.mpv_create();
+        try
+        {
+            const int hz = 48000;
+            var random = new Random(7);
+            var film = new float[2][];
+            film[0] = Enumerable.Range(0, hz * 4).Select(i => i / hz % 2 == 0 ? (float)(random.NextDouble() - 0.5) * 0.2f : 0f).ToArray();
+            film[1] = film[0];
+            string input = Path.Combine(dir, "in.wav"), output = Path.Combine(dir, "out.wav");
+            File.WriteAllBytes(input, FloatWav(film, hz, 3));
+            foreach (var (key, value) in new[] { ("config", "no"), ("ao", "pcm"), ("ao-pcm-file", output), ("vo", "null"), ("idle", "yes"), ("audio-format", "float") })
+                assert(api.mpv_set_option_string(mpv, key, value) >= 0, "mpv option " + key);
+            assert(api.mpv_initialize(mpv) >= 0 && api.mpv_request_log_messages(mpv, "v") >= 0, "libmpv is ready");
+            assert(api.Command(mpv, "af", "add", WindowsSpeech.Filter(hz)) >= 0, "mpv takes the listening filter");
+            api.Command(mpv, "loadfile", input);
+            var speech = new WindowsSpeech();
+            var clock = Stopwatch.StartNew();
+            for (bool ended = false; !ended && clock.ElapsedMilliseconds < 30000;)
+            {
+                IntPtr at = api.mpv_wait_event(mpv, 0.25);
+                if (at == IntPtr.Zero) continue;
+                var ev = System.Runtime.InteropServices.Marshal.PtrToStructure<MpvNative.MpvEvent>(at);
+                ended = ev.EventId == MpvNative.EventEndFile;
+                if (ev.EventId != MpvNative.EventLogMessage || ev.Data == IntPtr.Zero) continue;
+                var line = System.Runtime.InteropServices.Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(ev.Data);
+                if (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(line.Prefix) == "ffmpeg") speech.Read(System.Runtime.InteropServices.Marshal.PtrToStringUTF8(line.Text) ?? "");
+            }
+            using var d = System.Text.Json.JsonDocument.Parse(speech.Json(false, 0));
+            var bins = d.RootElement.GetProperty("bins").EnumerateArray().Select(b => (At: b[0].GetInt64(), Level: b[1].GetInt32())).ToList();
+            assert(bins.Count >= 38, $"A level for each tenth of a second ({bins.Count})");
+            assert(bins.Where(b => b.At % 2000 is >= 100 and < 900).All(b => b.Level > 30) && bins.Where(b => b.At % 2000 is >= 1100 and < 1900).All(b => b.Level == 0), "Loud and silent seconds at their own times");
+            api.mpv_terminate_destroy(mpv);
+            mpv = IntPtr.Zero;
+            float[][] got = ReadFloatWav(File.ReadAllBytes(output), "speech", assert);
+            assert(got[0].Length >= film[0].Length - 1 && film[0].Zip(got[0]).All(x => x.First == x.Second), "The sound itself is not changed");
+        }
+        finally
+        {
+            if (mpv != IntPtr.Zero) api.mpv_terminate_destroy(mpv);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     // One click per channel, then quiet noise in all of them. The LFE stays silent here: its filter is FFmpeg's.
     private static float[][] Film(int channels, int hz)
     {

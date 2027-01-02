@@ -22,6 +22,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] VP9 and AV1 HDR to SDR (1.5.0.199): the two rows appear only on a device with a 10-bit hardware decoder. The Shield has none, so they must be missing there (record as skipped: no decoder). On a phone or TV that lists them, play HDR10 and, with HLG to SDR on, HLG at 24 and 60 fps. Record device, decoder name, resolution and dropped frames for each. A wrong picture or the message "SDR conversion unavailable" is a failure of that combination only.
 - [ ] Film Brightness Data (1.5.0.199): play a film whose Stream Info names MaxCLL and one that names the mastering screen, On and Off. On may only make highlights a little brighter. Look for lost detail in explosions, sun and lamps.
 - [ ] Check Live TV, Guide and Sports. Test 2x2 Multiview, audio focus and decoder release. Test account sync, profiles, first-run phone pairing and sign-out on disposable accounts.
+- [ ] Multiview (1.5.0.200), pending hardware: open four channels, swap the sound ten times, close and open ten times, then play a 4K film. No tile stays silent black, and the film starts as usual. On HDMI passthrough with Dolby channels only the chosen tile may be heard. Record the log line "decoders together".
 
 ## Android phones and tablets
 
@@ -31,17 +32,28 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Start another media app, then play a movie or channel in Aura. Check that only Aura is audible. Expand PiP and verify continuous playback. Start the other app during PiP and confirm Aura pauses without retrying. Resume Aura, tap the system × in PiP and check that sound stops and audio focus is released, including while buffering.
 - [ ] Swipe Home when paused, after closing a video, during Multiview and with Android PiP permission denied. Confirm no automatic window appears. Turn Picture-in-Picture off and restart the app. Check that Home leaves no floating window. Turn it back on and repeat. Neither player should have a PiP button.
 - [ ] Check foreground service progress on Wi-Fi, blocked background data on cellular and recovery on returning to Wi-Fi.
+- [ ] Multiview (1.5.0.200), pending hardware, on a tablet and a foldable: two channels upright and sideways, tap the other one, stop one, turn the device, fold it. Folding must leave the channel with sound playing full screen with a message. On an ordinary phone "Watch in Multiview" must be missing. Repeat in split screen, and with one channel that does not exist.
 
 ## Windows
 
 - [ ] SDR picture (1.5.0.196): compare Aura SDR with mpv default on an SDR film in Stream Info, enhancement Off. Both must have the same brightness in Rec.709. Then Cinema for ten minutes: no flicker, and Stream Info keeps the quality it started with. Repeat with HDR10 and Dolby Vision, which must look as they did in 1.5.0.195.
 - [ ] Atmos stability (1.5.0.197): on USB headphones play a TrueHD Atmos film with Headphone bass at +6 dB through loud and quiet scenes. The bass level must not change between them, and Stream Info keeps "+6 dB at 90 Hz". Switch to an ordinary 7.1 TrueHD track: no bass line, no Soundstage. Play to speakers and unplug the headphones during a film: no headphone sound or bass on the speakers.
 - [ ] Aura Surround (1.5.0.198): with Windows spatial sound Off, play both speaker films and an ordinary 7.1 film on USB headphones, as in the Android list. Turn Windows spatial sound on during the film: the video opens again at the same place and Stream Info no longer names Aura Surround. An Atmos film with the headphone pack keeps Aura Atmos. Change the audio track from 7.1 to 5.1 to stereo and back.
+- [ ] Mini-Player (1.5.0.200), pending hardware: with the button and with Ctrl+M, from a normal, a maximized and a full screen window, and on a second monitor. Esc and the button bring back the same place and size. Unplug the second monitor while it is small.
+- [ ] Helper features (1.5.0.200), pending hardware: TV Guide, IMDb ratings, subtitles from SubSource, editing on the phone, pausing a channel, and the log by QR code. Disconnect the network during each: the rest of the app goes on.
+- [ ] Auto Sync (1.5.0.200), pending hardware: shift a subtitle by 2 seconds in an episode with much talking and run Auto Sync. With passthrough on it says that it cannot listen.
+- [ ] Multiview (1.5.0.200), pending hardware: two channels, swap ten times, minimize and return, drag the window small, open the Mini-Player. Record GPU decoder use before and after in Task Manager: it returns to where it was.
 
 ## iPhone and iPad
 
 - [ ] Check safe areas, tap sizes, portrait and landscape. Check iPad split view. Repeat detail navigation, seeking and phone setup.
 - [ ] Check KSPlayer startup, resume, subtitle timing, Live TV timeshift cleanup and controls. Verify unavailable PiP stays hidden.
+- [ ] Links without a file name (1.5.0.200), pending hardware: an MP4 and an HLS film with Dolby Digital Plus behind a link without an extension. They open in Apple's player, and Stream Info names it. An MKV link starts as quickly as before.
+- [ ] Picture-in-picture (1.5.0.200), pending hardware, in Apple's player and in the FFmpeg player: leave the app, pause and resume in the window, lock the device, return. The film goes on at the same second. FFmpeg subtitles are not in the window.
+- [ ] Interruptions (1.5.0.200), pending hardware: pause a film, take a call, hang up: it stays paused. The same while playing: it goes on. Pull out the headphones: it pauses before the speaker is heard. Repeat with AirPods, Bluetooth, AirPlay and HDMI.
+- [ ] Sound delay (1.5.0.200), pending hardware: set 100 ms in an Apple player film: Stream Info says why that player was left. Back at 0 the next film uses it again.
+- [ ] Multiview (1.5.0.200), pending hardware, iPad: two channels upright, sideways, in Split View at half and a third, and after leaving the app. Record heat and battery over 20 minutes.
+- [ ] SDR picture controls (1.5.0.200), pending hardware, off by default: with them off a film looks as before. On, compare an SDR MKV film at 1080p and 4K with the same brightness of the screen: no flicker, black stays black, and the sound stays in step. Stream Info shows the milliseconds. An HDR film, Low Power Mode, picture-in-picture and a hot device each show the film's own picture and the reason.
 
 ## Tizen and webOS
 

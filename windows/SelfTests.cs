@@ -36,11 +36,14 @@ internal static class SelfTests
             TestSecureStoreAndDebridStatus();
             TestUpdaterValidation();
             HelperTests.Run(Assert);
+            HelperServiceTests.Run(Assert);
+            DesktopTests.Run(Assert);
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
             TestHdrDropProtection();
             TestSubtitleDrawing();
             TestMpvRuntimeBehavior();
+            TestMultiviewTiles();
             Console.WriteLine($"AuraTV Windows self-tests passed ({_passed} assertions)");
             return 0;
         }
@@ -260,6 +263,7 @@ internal static class SelfTests
         ObjectEvidenceTests.Run(Assert);
         SurroundTests.Run(Assert);
         SurroundEngineTests.Run(MpvNative.Default.Value, Assert);
+        SurroundEngineTests.Speech(MpvNative.Default.Value, Assert);
         // Eight underruns in ten seconds stop it; the same number over a longer time does not
         var close = new Queue<long>();
         for (int i = 1; i <= 7; i++) Assert(!MpvPlayer.CountUnderrun(close, i * 1000), "Seven underruns are tolerated");
@@ -746,6 +750,75 @@ internal static class SelfTests
         const int systemExecutionState = 16;
         Assert(CallNtPowerInformation(systemExecutionState, 0, 0, out uint state, sizeof(uint)) == 0, "Read the display requests");
         return state;
+    }
+
+    /// <summary>Multiview's second player beside the first, opened and closed again and again: nothing of it may stay.</summary>
+    private static void TestMultiviewTiles()
+    {
+        var gpu = WindowsGpuProbe.ProbePreferred();
+        var options = WindowsTile.Options("Agent/1", gpu).ToDictionary(o => o.Item1, o => o.Item2);
+        Assert(options["audio"] == "no" && options["ao"] == "null" && options["input-media-keys"] == "no", "A tile has no sound and no media keys");
+        Assert(WindowsTile.Why(-15) == "decoder" && WindowsTile.Why(-13) == "stream", "A tile says what stopped it");
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "mpv-2.dll"))) return;
+
+        string dir = Path.Combine(Path.GetTempPath(), "aura-tile-selftest-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string clip = Path.Combine(dir, "tile.y4m");
+            using (var fs = File.Create(clip))
+            {
+                fs.Write(Encoding.ASCII.GetBytes("YUV4MPEG2 W64 H64 F24:1 Ip A1:1 C420jpeg\n"));
+                byte[] frame = new byte[64 * 64 * 3 / 2];
+                Array.Fill(frame, (byte)128);
+                for (int i = 0; i < 24 * 60; i++) { fs.Write("FRAME\n"u8); fs.Write(frame); }
+            }
+            using var form = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+                Location = new System.Drawing.Point(-32000, -32000), ClientSize = new System.Drawing.Size(512, 256) };
+            form.CreateControl();
+            _ = form.Handle;
+            void Pump(Func<bool> done, int ms, string what)
+            {
+                long until = Environment.TickCount64 + ms;
+                while (!done() && Environment.TickCount64 < until) { Application.DoEvents(); Thread.Sleep(10); }
+                Assert(done(), what);
+            }
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            int threads = 0, handles = 0;
+            for (int round = 0; round < 8; round++)
+            {
+                bool ready = false, gone = false;
+                string failed = "";
+                var panel = new Panel { Bounds = new System.Drawing.Rectangle(256, 0, 256, 256) };
+                form.Controls.Add(panel);
+                var tile = new WindowsTile(panel.Handle, clip, "Agent/1", gpu, why => failed = why, () => ready = true);
+                Pump(() => ready || failed.Length > 0, 10000, "A tile plays in round " + round);
+                Assert(failed.Length == 0 && WindowsTile.Open == 1, "One tile is open: " + failed);
+                if (round == 0) { tile.Show(false); tile.Show(true); }
+                tile.Close(() => gone = true);
+                tile.Dispose();
+                Pump(() => gone, 10000, "A closed tile lets go in round " + round);
+                form.Controls.Remove(panel);
+                panel.Dispose();
+                Assert(WindowsTile.Open == 0, "No tile is left");
+                self.Refresh();
+                // The first rounds load drivers and fonts that stay
+                if (round == 2) { threads = self.Threads.Count; handles = self.HandleCount; }
+            }
+            Thread.Sleep(300);
+            self.Refresh();
+            Console.WriteLine($"Multiview tiles: threads {threads} to {self.Threads.Count}, handles {handles} to {self.HandleCount}");
+            Assert(self.Threads.Count <= threads + 8 && self.HandleCount <= handles + 120, "Opening and closing leaves no threads or handles behind");
+
+            string why = "";
+            var bad = new WindowsTile(form.Handle, Path.Combine(dir, "missing.ts"), "Agent/1", gpu, w => why = w, () => { });
+            Pump(() => why.Length > 0, 10000, "A channel that is not there is told");
+            Assert(why == "stream", "As the channel's fault: " + why);
+            bool closed = false;
+            bad.Close(() => closed = true);
+            Pump(() => closed, 10000, "And let go");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     private static void TestMpvRuntimeBehavior()

@@ -650,6 +650,17 @@
                     }, winAfr);
                 }
             });
+        } else if (TV.iosPicture.can()) {
+            var picOn = TV.pref("iosPicture") === "on", sendPicture = function () { TV.iosPicture.send(); };
+            playbackRows.push({ label: T("SDR Picture Controls"), value: picOn ? T("On") : T("Off"), acc: "chevron",
+                desc: T("Experimental.") + " " + T("Contrast, vibrance and brightness for SDR films in the FFmpeg player. HDR films, films in Apple's player, live channels and picture-in-picture keep their own picture, and so does everything when the device is hot or in Low Power Mode. Turning it on starts with the next film."),
+                run: function () { choose(T("SDR Picture Controls"), "iosPicture", [["off", T("Off")], ["on", T("On")]], sendPicture, picOn ? "on" : "off"); } });
+            if (picOn) TV.iosPicture.fields.forEach(function (f, i) {
+                var v = TV.iosPicture.percent(f[0]), label = [T("SDR Contrast"), T("SDR Vibrance"), T("SDR Brightness")][i];
+                playbackRows.push({ label: label, value: v + "%", acc: "chevron",
+                    desc: [T("Lifts highlights and midtones. Black and white stay where they are."), T("Strengthens pale colors and leaves skin and strong colors almost as they are."), T("Lifts shadows and midtones. Black and white stay where they are.")][i],
+                    run: function () { choose(label, f[0], TV.iosPicture.options, sendPicture, v); } });
+            });
         } else if (TV.ANDROID && !TV.IOS) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
             engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
@@ -1118,7 +1129,8 @@
         audioRows.push({ label: T("Second Audio Language"), value: langLabel(TV.pref("audioLang2")), acc: "chevron", desc: T("Used when the first language is not in the video."),
             run: function () { choose(T("Second Audio Language"), "audioLang2", [["none", T("None")], ["orig", T("Original Version")]].concat(langChoices())); } });
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) audioRows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
-            desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
+            desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching.") +
+                (TV.IOS ? " " + T("Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.") : ""),
             run: function () { choose(T("Sound Delay (AV Sync)"), "audioDelay", delaySteps().map(function (n) { return [n, delayLabel(n)]; })); } });
         audioRows.push({ label: T("Subtitles"), value: langLabel(TV.pref("subLang"), true), acc: "chevron", desc: T("Automatic: subtitles in your language only when the sound is in another language."),
             run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
@@ -1285,7 +1297,7 @@
                 { id: "sources", label: T("Sources & API Keys"), icon: "link", desc: T("Playlists, debrid service providers, on-device scrapers and API keys."), rows: sourceRows },
                 { id: "playback", label: T("Playback & Video"), icon: "play", desc: T("Stream quality, player engine, HDR/SDR, frame rate and picture size."), rows: playbackRows },
                 { id: "audio", label: T("Audio & Subtitles"), icon: "speaker", desc: T("Preferred audio tracks, AV sync delay and subtitle appearance."), rows: audioRows },
-                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: TV.WINDOWS ? "Live TV preview, channel sorting and provider guide." : T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
+                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: TV.WINDOWS && !TV.helper.epg ? "Live TV preview, channel sorting and provider guide." : T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
                 { id: "display", label: T("Display & Content"), icon: "aspect", desc: T("Display mode, Light Mode, OLED protection and content filters."), rows: displayRows },
                 { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: TV.WINDOWS ? "Check for Windows updates or roll back to the installed version." : TV.IOS ? "Check for app and IPA updates, or roll back to the installed version." : T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
                 { id: "about", label: T("About & Diagnostics"), icon: "info", desc: T("App version, playback diagnostic logs, crash reports and credits."), rows: aboutRows }
@@ -2044,7 +2056,8 @@
             var link = s.urls && s.urls[0];
             if (!link) throw new Error(T("The screen is not on a network."));
             box.innerHTML = "";
-            box.appendChild(TV.qr.canvas(link, 400));
+            // Windows: what the phone sends is encrypted with a key that only the QR code carries
+            box.appendChild(TV.qr.canvas(s.pairingKey ? link + "#" + s.pairingKey : link, 400));
             url.textContent = link.replace(/\?.*$/, "");
             pin.textContent = T("Code: {code}", { code: s.token });
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));

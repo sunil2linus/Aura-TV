@@ -12,6 +12,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     static let syncPrefix = "__auraSync:"
 
     weak var controller: MainViewController?
+    weak var multiview: MultiviewTiles?
     weak var webView: WKWebView?
     weak var player: KSPlayerEngine?
 
@@ -124,6 +125,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 traktAuthAsync: function (reqId, authUrl, scheme) { post("traktAuthAsync", [reqId | 0, String(authUrl || ""), String(scheme || "auratv")]); },
                 supportsPiP: function () { return !!S.supportsPiP; },
                 isInPiP: function () { return !!S.inPiP; },
+                setAutoPiPEnabled: function (on) { post("setAutoPiPEnabled", [!!on]); },
                 supportsCatalogScan: function () { return false; },
                 catalogScan: function () {},
                 isCatalogScanRunning: function () { return false; },
@@ -135,6 +137,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 adjustTone: function () { return false; },
                 supportsExoSdr: function () { return false; },
                 supportsApplePlayer: function () { return true; },
+                sdrPicture: function () { return "contrast,vibrance,brightness"; },
                 open: function (url) { post("open", [String(url || "")]); },
                 openSession: function (url, session) {
                     S.duration = S.position = 0;
@@ -149,6 +152,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 duration: function () { return Number(S.duration) || 0; },
                 position: function () { return Number(S.position) || 0; },
                 rect: function (x, y, w, h) { post("rect", [Number(x) || 0, Number(y) || 0, Number(w) || 0, Number(h) || 0]); },
+                // Multiview: the channels without sound (MultiviewTiles.swift), in the page's 1920 x 1080
+                mvCapacity: function () { return JSON.stringify({players: S.mvPlayers || 1}); },
+                mvPlay: function (slot, url, x, y, w, h) {
+                    if (slot !== 1 || !(S.mvPlayers > 1) || !url) return false;
+                    post("mvPlay", [1, String(url), Number(x) || 0, Number(y) || 0, Number(w) || 0, Number(h) || 0]);
+                    return true;
+                },
+                mvRect: function (slot, x, y, w, h) { post("mvRect", [slot | 0, Number(x) || 0, Number(y) || 0, Number(w) || 0, Number(h) || 0]); },
+                mvStop: function (slot) { post("mvStop", [slot | 0]); },
+                mvStopAll: function () { post("mvStopAll", []); },
                 method: function (m) { post("method", [String(m || "")]); },
                 tracks: function () { return S.tracks || "[]"; },
                 current: function () { return S.current || "[]"; },
@@ -224,6 +237,13 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
     private var playbackSession = 0
 
+    /// x, y, width and height inside the page's 1920 x 1080, or nothing
+    private func tileRect(_ args: ArraySlice<Any>) -> CGRect? {
+        let v = args.prefix(4).compactMap { ($0 as? NSNumber)?.doubleValue }
+        guard v.count == 4, v.allSatisfy(\.isFinite), v[2] >= 1, v[3] >= 1 else { return nil }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3]).intersection(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    }
+
     private func handleOp(_ op: String, args: [Any]) {
         switch op {
         // Player
@@ -250,6 +270,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     h: (args[3] as? NSNumber)?.doubleValue ?? 1080
                 )
             }
+        case "mvPlay":
+            if args.count >= 6, let slot = (args[0] as? NSNumber)?.intValue, let url = args[1] as? String, let rect = tileRect(args.dropFirst(2)) {
+                multiview?.play(slot: slot, url: url, rect: rect)
+            }
+        case "mvRect":
+            if args.count >= 5, let slot = (args[0] as? NSNumber)?.intValue, let rect = tileRect(args.dropFirst(1)) {
+                multiview?.move(slot: slot, rect: rect)
+            }
+        case "mvStop": multiview?.stop(slot: (args.first as? NSNumber)?.intValue ?? 0)
+        case "mvStopAll": multiview?.stopAll()
         case "method":
             if let m = args.first as? String { player?.setDisplayMethod(m) }
         case "select":
@@ -266,6 +296,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             player?.selectVideo(index: (args.first as? NSNumber)?.intValue ?? -1)
         case "audioDelay":
             player?.setAudioDelay(ms: (args.first as? NSNumber)?.intValue ?? 0)
+        case "setAutoPiPEnabled": player?.setAutoPip((args.first as? Bool) ?? false)
         case "suspend": player?.suspend()
         case "restore": player?.restore()
 
@@ -460,6 +491,11 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     func pushSync(_ patch: [String: Any]) {
         let json = VodTrace.jsonString(patch)
         eval("window.__aplSync&&__aplSync(\(json))")
+    }
+
+    func pipChanged(_ on: Bool) {
+        pushSync(["inPiP": on])
+        eval("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(\(on))")
     }
 
     private func replyAuraCb(reqId: Int, payload: String) {

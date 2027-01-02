@@ -58,7 +58,7 @@ public sealed class Bridge
     public bool isWifi() => true;
     public bool canUhd() => true;
     public bool supportsExoSdr() => true;
-    public bool supportsNativeMultiview() => false;
+    public bool supportsNativeMultiview() => true;
     public bool supportsCatalogScan() => false;
     public bool isCatalogScanRunning() => false;
     public void catalogScan(bool on, int left, string title, string text) { }
@@ -78,6 +78,8 @@ public sealed class Bridge
     // ---- Helper & secure storage ----
     public void startHelper() => _helper.Start();
     public string helperToken() => _helper.Token;
+    /// <summary>What this program's helper has. Pages ask it before they offer anything of it.</summary>
+    public string helperFeatures() => HelperServer.Features;
     public string secureGet(string key) => _secure.Get(key);
     public bool secureSet(string key, string value) => _secure.Set(key, value);
 
@@ -153,10 +155,12 @@ public sealed class Bridge
     public void typeEnd() { }
     public bool editing() => false;
     public bool leftEdge() => false;
-    public string audioVad(string url, double startSec, double durSec) => "";
-    public void mvPlay(int idx, string url, int x, int y, int w, int h) { }
-    public void mvStop(int idx) { }
-    public void mvStopAll() { }
+    public string audioVad() => _player.AudioVadJson();
+    public string mvCapacity() => _shell.MultiviewCapacity();
+    public bool mvPlay(int idx, string url, int x, int y, int w, int h) => _shell.PlayTile(idx, url, x, y, w, h);
+    public void mvRect(int idx, int x, int y, int w, int h) => _shell.MoveTile(idx, x, y, w, h);
+    public void mvStop(int idx) { if (idx > 0) _shell.StopTiles(idx); }
+    public void mvStopAll() => _shell.StopTiles();
 
     // ---- Debrid & On-Device Torrent Scrapers (1:1 Android MainActivity contract) ----
     public string debridStatus() => _debrid.StatusJson();
@@ -268,10 +272,20 @@ public sealed class Bridge
                 }
                 catch { }
             }
+            // What the page knows: its settings and its own last lines, which the log of the player alone does not say
+            string page = "";
+            try
+            {
+                using var meta = JsonDocument.Parse(metaJson ?? "");
+                if (meta.RootElement.TryGetProperty("settings", out var st)) page += "settings " + st.GetRawText() + "\n";
+                if (meta.RootElement.TryGetProperty("jsLogs", out var js) && js.ValueKind == JsonValueKind.Array)
+                    page += string.Join("\n", js.EnumerateArray().Take(300).Select(l => "[page] " + l)) + "\n";
+            }
+            catch (JsonException) { }
             string header = $"Aura TV Windows {version()} | OS={Environment.OSVersion} | mpv={(_player.IsAvailable ? "ok" : _player.UnavailableReason)}\n";
             string logs;
             lock (_logLock) logs = string.Join("\n", _vodLogs);
-            string full = header + logs + "\n";
+            string full = HelperServer.Redact(header + page + logs + "\n");
             string tail = full.Length > 4500 ? "...(earlier lines omitted)...\n" + full[^4500..] : full;
             byte[] bytes = Encoding.UTF8.GetBytes(full);
 
@@ -290,10 +304,11 @@ public sealed class Bridge
             string path = Path.Combine(downloads, fname);
             File.WriteAllBytes(path, bytes);
 
+            var (token, urls) = _helper.ShareLog(fname, full);
             return JsonSerializer.Serialize(new
             {
                 ok = true, saved = true, shared = false, sharePending = false,
-                path, filename = fname, bytes = bytes.Length, token = "", urls = Array.Empty<string>(), tail
+                path, filename = fname, bytes = bytes.Length, token, urls, tail
             });
         }
         catch (Exception ex)

@@ -7,6 +7,9 @@ Native Windows 10/11 desktop app for Aura TV using **Microsoft Edge WebView2** (
 - **Native On-Device Torrent Scrapers & Debrid**: Parallel Knaben, TPB, EZTV, Torrentio, Comet, TorrentsDB, Torz, and custom MediaFusion scraping with strict movie/series boundary filters, Real-Debrid & TorBox instant-cache + season-pack resolution, and DPAPI-encrypted key storage.
 - **Checked In-App Updates**: Downloads one exact version, checks its size, SHA-256, contents and web files, and puts the previous version back if the new one does not start. It replaces itself only when the release is signed by a key it trusts ([SIGNING.md](SIGNING.md)). Until a key is set up, and in folders Windows protects, it leaves the checked ZIP in Downloads for you to unpack. Web updates stay automatic.
 - **Desktop Polish**: Native app icon, remembered window size/position across sessions, DPI-aware 16:9 stage scaling, and desktop media/keyboard/mouse shortcuts.
+- **Helper services** (from 1.5.0.200): TV guides, IMDb ratings, SubSource and SubRip/ASS subtitles, pausing and rewinding channels, playlist editing on a phone and the diagnostic log by QR code. Each one fails by itself when its service is away
+- **Multiview**: two channels side by side, one with sound. The other has an mpv of its own without sound (`WindowsTile.cs`)
+- **Trakt**: signing in works with a code on your phone. The build needs the repository secret `TRAKT_CLIENT_ID` (the public id of the Trakt app)
 
 ## Prerequisites
 - Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (built into Windows 10/11)
@@ -28,7 +31,7 @@ windows\bin\Release\net8.0-windows\AuraTV.exe
 ## Desktop Shortcuts
 - Top-right **Fullscreen button**, `F11`, `Alt+Enter`, or `F` during playback — Toggle app fullscreen. Opening and closing a video retains the window mode.
 - `Ctrl+F` or `Ctrl+K` — Jump to Search (native text box with Backspace, `Ctrl+A`, `Ctrl+C`, `Ctrl+V`, `Delete`, clear button)
-- `Ctrl+M` — Toggle Always-on-Top Mini Player (Windows PiP)
+- `Ctrl+M` — Toggle Always-on-Top Mini Player (Windows PiP), as the button at the top right does; `Esc` leaves it
 - `Space` or `MediaPlayPause` — Play / Pause
 - `M` (in player) — Mute / Unmute | Mouse wheel in player — Volume ±5%
 - Top-left Back, `Alt+Left` or Mouse Back — Go back one level. In playback the first press closes an open menu, then Back returns to browsing.
