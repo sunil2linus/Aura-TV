@@ -2,7 +2,7 @@
  "version": "1.5.0.190",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "iPhone and iPad play Dolby Digital Plus and Atmos in MP4 and HLS movies with Apple's player, and can convert HDR movies to SDR.",
+ "notes": "iPhone and iPad play Dolby Digital Plus and Atmos in MP4 and HLS movies with Apple's player.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -93,7 +93,7 @@
   "js/lang-pl.js": "595f7a1f2948b515463818dd21e8fcc1add3163f7ff0fb346e7d7fbb65581965",
   "js/lang-it.js": "e20d66a83dcad30672bcfec8249a0b41550c225e7e96036282729554dd0f99d0",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
-  "js/core.js": "d2eb2e6b500f38ba3e3bf8277da8d8c6c6b3f051b9f662e52fef9fe214d2751e",
+  "js/core.js": "ed5cc11f5ed367aea621562952eff75f6ec83c64df60cdac111669dc20807dc3",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
   "js/android.js": "6b407c22caea2e179337ad494b0ffc7f54749c5f02eca8f87d155c091b0fe764",
   "js/nav.js": "ac334d7d303f38ca90030fc00eef94f6e058b8bf3402fd91f7d07682529377b3",
@@ -108,7 +108,7 @@
   "js/epg.js": "79d254047763c4eba2ccb0a2fe330d2ac20d736175332d21d910076a20e8d7b6",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "74da08a6916adaf75701c09ee159c14c11926e5ed706599a8e026d83d7dae207",
+  "js/player.js": "a0dc49d6df24ea8072c1ca19c6628507f2696bfc8faae240b190e4cdf3f05651",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -129,7 +129,7 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "6a6354d9d9bbbdd78e957f77f0c9e8cf4d4f7d593fcdc9de9652412b6a941a17",
+  "js/settings.js": "5f309c119555aa21ead30a8b2ef7700ee083dd62e52e7f1cddd55efb026e760f",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",

@@ -109,7 +109,7 @@ const B = bridgeCtx.APLAndroid;
 assert.ok(B, "APLAndroid must be defined on iOS");
 assert.equal(B.platform(), "ios");
 assert.equal(B.supportsExoSdr(), false);
-assert.equal(B.supportsSdrConversion(), true);
+assert.equal(B.supportsApplePlayer(), true);
 B.openSession("https://test.invalid/episode", 42);
 assert.deepEqual(Array.from(posted[posted.length - 1].args), ["https://test.invalid/episode", 42]);
 assert.equal(B.isTv(), false);

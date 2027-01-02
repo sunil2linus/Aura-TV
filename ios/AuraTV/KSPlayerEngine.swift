@@ -52,7 +52,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
 
     // Apple's player
     private var isLive = false
-    private var convertToSDR = false
     private var openToken = 0
     private var plan: ApplePlayback.Plan?
     private var appleFailed = Set<URL>()
@@ -235,14 +234,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
 
             self.setIdleDisabled(true)
 
-            let options = AuraPlayerOptions()
+            let options = KSOptions()
             options.hardwareDecode = true
             options.registerRemoteControll = false
             options.videoDelay = -Double(self.audioDelayMs) / 1000.0
             options.startPlayTime = startMs > 0 ? Double(startMs) / 1000.0 : 0
             options.userAgent = userAgent ?? "Aura TV (iOS)"
             options.display = .plane
-            options.convertToSDR = self.convertToSDR && !self.isLive
             if let ua = userAgent, !ua.isEmpty {
                 options.appendHeader(["User-Agent": ua])
             }
@@ -261,8 +259,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 self.start(url: url, options: options, plan: plan)
             }
             let avOptions = options.avOptions
-            let toSDR = options.convertToSDR
-            Task { @MainActor in decide(await ApplePlayback.probe(url, avOptions: avOptions, toSDR: toSDR)) }
+            Task { @MainActor in decide(await ApplePlayback.probe(url, avOptions: avOptions)) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 decide(nil)
@@ -271,7 +268,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     }
 
     @MainActor
-    private func start(url: URL, options: AuraPlayerOptions, plan: ApplePlayback.Plan?) {
+    private func start(url: URL, options: KSOptions, plan: ApplePlayback.Plan?) {
         self.plan = plan
         if plan != nil {
             KSOptions.firstPlayerType = KSAVPlayer.self
@@ -294,11 +291,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                     viewportH: container.superview?.bounds.height ?? 1080)
         setupRemoteCommands()
         layer.prepareToPlay()
-        if let plan, let apple = layer.player as? KSAVPlayer {
+        if plan != nil, let apple = layer.player as? KSAVPlayer {
             // KSAVPlayer sets its own audio session category when it is created.
             try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
             apple.player.appliesMediaSelectionCriteriaAutomatically = false
-            apple.player.currentItem?.videoComposition = plan.sdr
             let token = openToken
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 12_000_000_000)
@@ -444,8 +440,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             allowApplePlayer = value != "compat"
         case "AURA_IS_LIVE":
             isLive = value == "1"
-        case "AURA_IOS_SDR":
-            convertToSDR = value == "1"
         case "AURA_START_MS":
             pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
         case "USER_AGENT":
@@ -853,9 +847,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
                 case .hlg: s["hdr"] = "HLG"
                 default: break
                 }
-            }
-            if plan?.sdr != nil || (plan == nil && (layer.options as? AuraPlayerOptions)?.convertingToSDR == true) {
-                s["sdrBuffer"] = "Rec.709 requested"
             }
         }
         s["engine"] = plan == nil ? "FFmpeg" : "Apple player"
