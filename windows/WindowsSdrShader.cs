@@ -57,6 +57,12 @@ internal static class WindowsSdrShader
         }
         """);
 
+    // Weak integrated GPUs start Performance on the color LUT. The meter would force the
+    // full shader, so they would have to drop frames first to get the light path.
+    internal static bool UsesSceneMeter(int contrast, int tier, bool lowPowerGpu, WindowsDropGuard.SdrStage stage) =>
+        contrast > 0 && stage == WindowsDropGuard.SdrStage.Original &&
+        !(lowPowerGpu && tier == TierPerformance);
+
     public static int ResolveTier(string? quality, bool lowPowerGpu = false)
     {
         string q = (quality ?? "").Trim().ToLowerInvariant();

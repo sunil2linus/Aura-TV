@@ -176,7 +176,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         static final long RETRY_CONFIRM_MS = 10000L;
 
         static final int DEBAND = 1, VIBRANCE = 2, DETAIL = 4, CONTRAST = 8;
-        static final int HDR_METER = 16;
+        // HDR steps, in the order they are taken: scene meter, then the 4K output buffer.
+        static final int HDR_METER = 16, HDR_BUFFER = 32;
         static final int COLLAPSE_WINDOWS_FOR_FALLBACK = 3;
         private volatile int paused;
         private int retried, verifying, consecutiveBad, severeCollapseWindows;
@@ -276,15 +277,16 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         }
 
         synchronized boolean observeHdr(long nowMs, int rendered, int dropped, int graphDropped,
-                                        float fps, boolean adaptive, boolean hasHealthyBuffer) {
-            return observeWindow(nowMs, rendered, dropped, graphDropped, fps, adaptive ? HDR_METER : 0,
+                                        float fps, boolean adaptive, boolean canLowerBuffer, boolean hasHealthyBuffer) {
+            return observeWindow(nowMs, rendered, dropped, graphDropped, fps,
+                    (adaptive ? HDR_METER : 0) | (canLowerBuffer ? HDR_BUFFER : 0),
                     true, 0, hasHealthyBuffer, true);
         }
 
         private boolean observeWindow(long nowMs, int rendered, int dropped, int graphDropped, float fps,
                                       int enabled, boolean autoQuality, int currentTier, boolean hasHealthyBuffer, boolean hdr) {
-            // HDR keeps the tone curve and gamut. Only the optional scene meter can
-            // be suspended. Do not mistake a draining network buffer for GPU load.
+            // HDR keeps the tone curve and gamut. Only the optional scene meter and the
+            // 4K output buffer can go. Do not mistake a draining network buffer for GPU load.
             if (hdr && !hasHealthyBuffer) {
                 noteDisruption(nowMs);
                 return false;
@@ -369,8 +371,11 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                     noteDisruption(nowMs);
                 } else if (available != 0) {
                     // Bit order gives Vibrance, Detail, then Contrast (including its scene meter).
-                    paused |= Integer.lowestOneBit(available);
+                    int step = Integer.lowestOneBit(available);
+                    paused |= step;
                     severeCollapseWindows = 0;
+                    // The surface resizes: let it settle before judging the smaller buffer.
+                    if (step == HDR_BUFFER) noteDisruption(nowMs);
                 } else if (severeCollapse && canObserveCollapse) {
                     if (++severeCollapseWindows >= COLLAPSE_WINDOWS_FOR_FALLBACK) {
                         fallbackPending = true;
