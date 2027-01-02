@@ -212,6 +212,27 @@ internal static class SelfTests
         Assert(store.Set(k, ""), "DPAPI SecureStore delete");
         Assert(store.Get(k) == "", "DPAPI SecureStore deleted key returns empty");
 
+        string dir = Path.Combine(Path.GetTempPath(), "aura-secure-" + Guid.NewGuid().ToString("N")), file = Path.Combine(dir, "secure.dat");
+        try
+        {
+            var mine = new SecureStore(dir);
+            using (var keys = new DebridClient(mine))
+            {
+                Assert(keys.SetKeys("rd-1", null) && keys.SetKeys(null, "tb-1") && keys.RdKey == "rd-1", "Adding one service keeps the other");
+                Assert(keys.SetKeys("rd-2", null) && keys.TbKey == "tb-1", "Changing one service keeps the other");
+                using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert(!keys.SetKeys(null, "tb-2") && keys.TbKey == "tb-1", "A key that cannot be stored changes nothing, and says so");
+                Assert(keys.SetKeys("", null) && !keys.HasRd && keys.HasTb, "Logging out of one service keeps the other");
+            }
+            Assert(!Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains("tb-1"), "No readable key on disk");
+            Assert(new SecureStore(dir).Get("debrid.tb_key") == "tb-1", "The key is there after a restart");
+            File.WriteAllBytes(file, [1, 2, 3]);
+            var damaged = new SecureStore(dir);
+            Assert(damaged.Get("debrid.tb_key") == "" && File.ReadAllBytes(file).Length == 3, "Reading never replaces a store that cannot be opened");
+            Assert(damaged.Set("x", "y") && File.ReadAllBytes(file + ".unreadable").Length == 3, "It is kept aside when a new one is made");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+
         using var debrid = new DebridClient(store);
         using var doc = JsonDocument.Parse(debrid.StatusJson());
         Assert(doc.RootElement.TryGetProperty("rd", out _), "debridStatus has rd");

@@ -158,7 +158,8 @@ public sealed class Bridge
 
     // ---- Debrid & On-Device Torrent Scrapers (1:1 Android MainActivity contract) ----
     public string debridStatus() => _debrid.StatusJson();
-    public void setDebridKeys(string rdKey, string tbKey) => _debrid.SetKeys(rdKey, tbKey);
+    public bool setDebridKey(string service, string key)
+        => service is "rd" or "tb" && key != null && _debrid.SetKeys(service == "rd" ? key : null, service == "tb" ? key : null);
     public void setScrapersEnabled(bool on) => _debrid.SetScrapersEnabled(on);
     public void setScraperIndexes(string json) => _scraper.SetIndexes(json);
 

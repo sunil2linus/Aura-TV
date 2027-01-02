@@ -343,7 +343,11 @@ internal sealed class AuraShell : IDisposable
                             return raw[m](a0, a1, a2, a3, a4, a5, a6, arguments.length >= 8 ? !!a7 : false);
                         }
                         if (m === 'setDebridKeys') {
-                            return raw[m](a0 == null ? '' : String(a0), a1 == null ? '' : String(a1));
+                            // null leaves that service alone. It does not survive the trip into .NET, so each key goes on its own.
+                            var kept = true;
+                            if (a0 != null) kept = raw.setDebridKey('rd', String(a0));
+                            if (a1 != null) kept = raw.setDebridKey('tb', String(a1)) && kept;
+                            return kept;
                         }
                         if (m === 'exportVodLog') {
                             return raw[m](!!a0);

@@ -11,62 +11,82 @@ internal sealed class SecureStore
     private readonly string _path;
     private readonly object _lock = new();
     private Dictionary<string, string> _data = new();
+    private bool _unreadable;
 
-    public SecureStore()
+    public SecureStore() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AuraTV")) { }
+
+    internal SecureStore(string dir)
     {
-        string dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AuraTV");
         Directory.CreateDirectory(dir);
         _path = Path.Combine(dir, "secure.dat");
-        Load();
+        lock (_lock) Load();
     }
 
     private void Load()
     {
-        lock (_lock)
+        _unreadable = false;
+        try
         {
-            try
-            {
-                if (!File.Exists(_path)) return;
-                byte[] enc = File.ReadAllBytes(_path);
-                byte[] dec = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(dec));
-                if (parsed != null) _data = parsed;
-            }
-            catch
-            {
-                _data = new Dictionary<string, string>();
-            }
+            if (!File.Exists(_path)) return;
+            byte[] dec = ProtectedData.Unprotect(File.ReadAllBytes(_path), null, DataProtectionScope.CurrentUser);
+            _data = JsonSerializer.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(dec)) ?? new();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
+        {
+            _unreadable = true;       // not empty: nothing may be written over it unseen
         }
     }
 
-    private void Save()
+    private bool Save(Dictionary<string, string> data)
     {
+        string next = _path + ".new";
         try
         {
-            string json = JsonSerializer.Serialize(_data);
-            byte[] raw = Encoding.UTF8.GetBytes(json);
-            byte[] enc = ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser);
-            File.WriteAllBytes(_path, enc);
+            byte[] enc = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(data), null, DataProtectionScope.CurrentUser);
+            using (var f = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                f.Write(enc);
+                f.Flush(true);
+            }
+            File.Move(next, _path, true);      // the old file or the new one, never half of one
+            return true;
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            try { File.Delete(next); } catch { }
+            return false;
+        }
     }
 
     public string Get(string key)
     {
         if (string.IsNullOrEmpty(key)) return "";
-        lock (_lock) return _data.TryGetValue(key, out string? v) ? v : "";
+        lock (_lock)
+        {
+            if (_unreadable) Load();
+            return _data.TryGetValue(key, out string? v) ? v : "";
+        }
     }
 
+    /// <summary>True only once it is on disk. Otherwise the previous value stays.</summary>
     public bool Set(string key, string? value)
     {
         if (string.IsNullOrEmpty(key)) return false;
         lock (_lock)
         {
-            if (string.IsNullOrEmpty(value)) _data.Remove(key);
-            else _data[key] = value;
-            Save();
+            if (_unreadable) Load();
+            if (_unreadable)
+            {
+                // Still not readable: kept beside the new one, in case it is again
+                try { File.Copy(_path, _path + ".unreadable", true); } catch { return false; }
+            }
+            var next = new Dictionary<string, string>(_data);
+            if (string.IsNullOrEmpty(value)) next.Remove(key);
+            else next[key] = value;
+            if (!Save(next)) return false;
+            _data = next;
+            _unreadable = false;
             return true;
         }
     }

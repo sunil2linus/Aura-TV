@@ -111,34 +111,63 @@ final class Debrid {
         return (app != null ? app : ctx).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    static void setKeys(Context ctx, String rdKey, String tbKey) {
-        String oldTb = tbKey(ctx), oldRd = rdKey(ctx);
-        SharedPreferences.Editor ed = prefs(ctx).edit();
-        if (rdKey != null) {
-            String trimmed = rdKey.trim();
-            if (trimmed.isEmpty()) {
-                ed.remove(KEY_RD);
-            } else {
-                ed.putString(KEY_RD, trimmed);
-            }
+    /* ---------- the two accounts' keys (AccountKey.java: encrypted, moved there from PREFS_NAME) ---------- */
+    static final String SECURE_PREFIX = "debrid.";
+    private static volatile AccountKey rdAccount, tbAccount;
+    private static AccountKey account(Context ctx, boolean tb) {
+        AccountKey a = tb ? tbAccount : rdAccount;
+        if (a != null) return a;
+        synchronized (Debrid.class) {
+            a = tb ? tbAccount : rdAccount;
+            if (a != null) return a;
+            final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            final String legacy = tb ? KEY_TB : KEY_RD, name = SECURE_PREFIX + (tb ? "tb" : "rd");
+            a = new AccountKey(new AccountKey.Secure() {
+                @Override public AccountKey.Read get() { return SecureStore.read(app, name); }
+                @Override public boolean set(String value) { return SecureStore.write(app, name, value); }
+            }, new AccountKey.Legacy() {
+                @Override public String key() { String k = prefs(app).getString(legacy, ""); return k == null ? "" : k.trim(); }
+                @Override public boolean removeKey() { return prefs(app).edit().remove(legacy).commit(); }
+                @Override public boolean loggedOut() { return prefs(app).getBoolean(legacy + "_logged_out", false); }
+                @Override public boolean setLoggedOut(boolean on) {
+                    SharedPreferences.Editor ed = prefs(app).edit();
+                    return (on ? ed.putBoolean(legacy + "_logged_out", true) : ed.remove(legacy + "_logged_out")).commit();
+                }
+            }, android.os.SystemClock::elapsedRealtime);
+            if (tb) tbAccount = a; else rdAccount = a;
+            return a;
         }
-        if (tbKey != null) {
-            String trimmed = tbKey.trim();
-            if (trimmed.isEmpty()) {
-                ed.remove(KEY_TB);
-            } else {
-                ed.putString(KEY_TB, trimmed);
-            }
-        }
-        ed.apply();
-        if (!oldTb.equals(tbKey(ctx)) || !oldRd.equals(rdKey(ctx))) {
-            synchronized (Debrid.class) {
-                if (!oldTb.equals(tbKey(ctx))) traffic.remove("tb:" + oldTb);
-                if (!oldRd.equals(rdKey(ctx))) traffic.remove("rd:" + oldRd);
-            }
-            if (!oldTb.equals(tbKey(ctx))) playedPrefs(ctx).edit().clear().apply();      // another account's torrents
+    }
+    private static AccountKey.State state(Context ctx, boolean tb) {
+        return ctx == null ? AccountKey.State.NONE : account(ctx, tb).read().state;
+    }
+    /** A key is there and the Keystore does not give it right now: a failure to wait out, never a logout. */
+    static boolean locked(Context ctx) { return state(ctx, false) == AccountKey.State.LOCKED || state(ctx, true) == AccountKey.State.LOCKED; }
+    private static IOException noKey(Context ctx, boolean tb) {
+        String name = tb ? "TorBox" : "Real-Debrid";
+        AccountKey.State s = state(ctx, tb);
+        return new IOException(s == AccountKey.State.LOCKED ? "This device cannot read your saved " + name + " key right now. Try again in a moment."
+                : s == AccountKey.State.LOST ? "This device can no longer read your saved " + name + " key. Add it again in Settings."
+                : name + " API key not configured");
+    }
+
+    /** null leaves that service alone, "" logs it out, anything else replaces its key. False: a change was not saved. */
+    static boolean setKeys(Context ctx, String rdKey, String tbKey) {
+        boolean ok = true;
+        if (rdKey != null) ok = setKey(ctx, false, rdKey);
+        if (tbKey != null) ok &= setKey(ctx, true, tbKey);
+        return ok;
+    }
+    private static boolean setKey(Context ctx, boolean tb, String key) {
+        AccountKey a = account(ctx, tb);
+        String old = a.read().value;
+        if (!a.write(key)) return false;
+        if (!old.equals(key.trim())) {
+            synchronized (Debrid.class) { traffic.remove((tb ? "tb:" : "rd:") + old); }
+            if (tb) playedPrefs(ctx).edit().clear().apply();      // another account's torrents
             Scraper.credentialsChanged();
         }
+        return true;
     }
 
     /* ---------- TorBox files already played: hash|season|episode -> "torrent id:file id:when" ----------
@@ -200,17 +229,8 @@ final class Debrid {
         return prefs(ctx).getBoolean(KEY_SCRAPERS, true);
     }
 
-    static String rdKey(Context ctx) {
-        if (ctx == null) return "";
-        String key = prefs(ctx).getString(KEY_RD, "");
-        return key == null ? "" : key.trim();
-    }
-
-    static String tbKey(Context ctx) {
-        if (ctx == null) return "";
-        String key = prefs(ctx).getString(KEY_TB, "");
-        return key == null ? "" : key.trim();
-    }
+    static String rdKey(Context ctx) { return ctx == null ? "" : account(ctx, false).read().value; }
+    static String tbKey(Context ctx) { return ctx == null ? "" : account(ctx, true).read().value; }
 
     static boolean hasRd(Context ctx) {
         return !rdKey(ctx).isEmpty();
@@ -227,8 +247,12 @@ final class Debrid {
     static String statusJson(Context ctx) {
         JSONObject obj = new JSONObject();
         try {
-            obj.put("rd", hasRd(ctx));
-            obj.put("tb", hasTb(ctx));
+            for (boolean tb : new boolean[] { false, true }) {
+                AccountKey.State st = state(ctx, tb);
+                // still connected while the Keystore does not answer
+                obj.put(tb ? "tb" : "rd", st == AccountKey.State.OK || st == AccountKey.State.LOCKED);
+                obj.put(tb ? "tbState" : "rdState", st.name().toLowerCase(Locale.US));
+            }
             obj.put("scrapers", scrapersEnabled(ctx));
         } catch (JSONException ignored) {
         }
@@ -388,7 +412,7 @@ final class Debrid {
     private static String resolveRd(Context ctx, String hash, int season, int episode) throws IOException {
         String key = rdKey(ctx);
         if (key.isEmpty()) {
-            throw new IOException("Real-Debrid API key not configured");
+            throw noKey(ctx, false);
         }
 
         // Reuse an already-downloaded Real-Debrid torrent with the same hash (both movies and episodes)
@@ -574,7 +598,7 @@ final class Debrid {
     private static String resolveTb(Context ctx, String hash, int season, int episode) throws IOException {
         String key = tbKey(ctx);
         if (key.isEmpty()) {
-            throw new IOException("TorBox API key not configured");
+            throw noKey(ctx, true);
         }
 
         String played = playedLink(ctx, key, hash, season, episode);

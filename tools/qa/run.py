@@ -78,6 +78,10 @@ def collect(group, temp):
              "android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java",
              "tools/ProviderTrafficChecks.java"],
             ["java", "-cp", temp, "com.knikt.apltv.ProviderTrafficChecks"]]))
+        jobs.append(("AccountKeyChecks", [
+            ["javac", "-encoding", "UTF-8", "-d", temp + "/keys",
+             "android/app/src/main/java/com/knikt/apltv/AccountKey.java", "tools/AccountKeyChecks.java"],
+            ["java", "-cp", temp + "/keys", "com.knikt.apltv.AccountKeyChecks"]]))
         # The Windows parts that need no Windows. GitHub's runners have the SDK.
         if shutil.which("dotnet"):
             jobs.append(("windows-portable", [
