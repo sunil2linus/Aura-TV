@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
         Crash.traceExits(this);           // why the last run ended, in the diagnostic log
         restoreDownloadedApk();
+        bridgePool.execute(() -> Debrid.locked(this));      // the saved keys read (and moved, once) before the page asks
         if (state != null) pendingApkUrl = state.getString("pendingApkUrl");
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
         leftEdgeAt = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getFloat("left_edge_at", leftEdgeAt);
@@ -754,8 +755,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean isCatalogScanRunning() { return CatalogService.running; }
         @JavascriptInterface public boolean supportsCatalogScan() { return !isTvDevice(); }
         @JavascriptInterface public String helperToken() { return helper != null ? helper.token() : ""; }
-        @JavascriptInterface public String secureGet(String key) { return MainActivity.this.secureGet(key); }
-        @JavascriptInterface public boolean secureSet(String key, String value) { return MainActivity.this.secureSet(key, value); }
+        @JavascriptInterface public String secureGet(String key) { return webMayUse(key) ? SecureStore.read(MainActivity.this, key).value : ""; }
+        @JavascriptInterface public boolean secureSet(String key, String value) { return webMayUse(key) && SecureStore.write(MainActivity.this, key, value); }
+        // The debrid keys stay on the native side: the page only learns whether there is one (debridStatus)
+        private boolean webMayUse(String key) { return key != null && !key.isEmpty() && !key.startsWith(Debrid.SECURE_PREFIX); }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
@@ -1161,7 +1164,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
-        @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
+        @JavascriptInterface public boolean setDebridKeys(String rdKey, String tbKey) { return Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
         @JavascriptInterface public void setScrapersEnabled(boolean on) { Debrid.setScrapersEnabled(MainActivity.this, on); }
         /* Torrentio-style indexes the on-device scraper asks (js/stremio.js NATIVE_INDEXES), JSON [{name,url}] */
         @JavascriptInterface public void setScraperIndexes(String json) { Scraper.setIndexes(MainActivity.this, json); }
@@ -1297,60 +1300,6 @@ public class MainActivity extends Activity {
     private static long pkgVersionCode(android.content.pm.PackageInfo info) {
         if (info == null) return 0L;
         return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
-    }
-
-    private static final String SECURE_ALIAS = "aura_secure_v1";
-    private synchronized javax.crypto.SecretKey secureKey() throws Exception {
-        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
-        ks.load(null);
-        if (ks.containsAlias(SECURE_ALIAS)) {
-            java.security.Key k = ks.getKey(SECURE_ALIAS, null);
-            if (k instanceof javax.crypto.SecretKey) return (javax.crypto.SecretKey) k;
-        }
-        javax.crypto.KeyGenerator kg = javax.crypto.KeyGenerator.getInstance(
-            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        kg.init(new android.security.keystore.KeyGenParameterSpec.Builder(
-            SECURE_ALIAS,
-            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build());
-        return kg.generateKey();
-    }
-
-    private String secureGet(String key) {
-        if (key == null || key.isEmpty()) return "";
-        try {
-            String raw = getSharedPreferences("aura_secure", Context.MODE_PRIVATE).getString(key, null);
-            if (raw == null || raw.isEmpty()) return "";
-            byte[] blob = android.util.Base64.decode(raw, android.util.Base64.NO_WRAP);
-            if (blob.length < 13) return "";
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(javax.crypto.Cipher.DECRYPT_MODE, secureKey(), new javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12));
-            return new String(c.doFinal(blob, 12, blob.length - 12), java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
-    private boolean secureSet(String key, String value) {
-        if (key == null || key.isEmpty()) return false;
-        try {
-            android.content.SharedPreferences sp = getSharedPreferences("aura_secure", Context.MODE_PRIVATE);
-            if (value == null || value.isEmpty()) {
-                return sp.edit().remove(key).commit();
-            }
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(javax.crypto.Cipher.ENCRYPT_MODE, secureKey());
-            byte[] iv = c.getIV();
-            byte[] ct = c.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] blob = new byte[iv.length + ct.length];
-            System.arraycopy(iv, 0, blob, 0, iv.length);
-            System.arraycopy(ct, 0, blob, iv.length, ct.length);
-            // The web bridge deletes a legacy copy only after a durable write.
-            return sp.edit().putString(key, android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)).commit();
-        } catch (Exception ignored) { return false; }
     }
 
     private boolean canRequestInstalls() {

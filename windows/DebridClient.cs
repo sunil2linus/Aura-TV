@@ -188,36 +188,33 @@ internal sealed class DebridClient : IDisposable
         return string.IsNullOrEmpty(tb) ? 0L : GuardFor(true, tb).RetryAtMs();
     }
 
-    public void SetKeys(string? rdKey, string? tbKey)
+    /// <summary>null leaves that service alone, "" logs it out. False: a change was not saved, and the account stays.</summary>
+    public bool SetKeys(string? rdKey, string? tbKey)
     {
-        bool changed = false;
-        bool tbChanged = false;
+        bool ok = true, changed = false, tbChanged = false;
         lock (_lock)
         {
-            if (rdKey != null)
+            if (rdKey?.Trim() is { } rd && rd != _rdKey)
             {
-                string trimmed = rdKey.Trim();
-                if (trimmed != _rdKey)
+                if (_secure.Set(KeyRd, rd))
                 {
                     _guards.TryRemove("rd:" + _rdKey, out _);
-                    _rdKey = trimmed;
-                    _secure.Set(KeyRd, trimmed);
+                    _rdKey = rd;
                     changed = true;
                 }
+                else ok = false;
             }
-            if (tbKey != null)
+            if (tbKey?.Trim() is { } tb && tb != _tbKey)
             {
-                string trimmed = tbKey.Trim();
-                if (trimmed != _tbKey)
+                if (_secure.Set(KeyTb, tb))
                 {
                     _guards.TryRemove("tb:" + _tbKey, out _);
-                    _tbKey = trimmed;
-                    _secure.Set(KeyTb, trimmed);
+                    _tbKey = tb;
                     _played.Clear();
                     SavePlayedLocked();
-                    changed = true;
-                    tbChanged = true;
+                    changed = tbChanged = true;
                 }
+                else ok = false;
             }
         }
         if (changed)
@@ -225,6 +222,7 @@ internal sealed class DebridClient : IDisposable
             _log?.Invoke("DEBRID", $"keys updated rd={HasRd} tb={HasTb} tbReset={tbChanged}");
             CredentialsChanged?.Invoke();
         }
+        return ok;
     }
 
     public void SetScrapersEnabled(bool on)

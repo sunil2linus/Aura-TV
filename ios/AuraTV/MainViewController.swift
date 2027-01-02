@@ -158,7 +158,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             "brightness": Double(brightnessLevel),
             "volume": Double(AVAudioSession.sharedInstance().outputVolume),
             "debridStatus": DebridClient.statusJson(),
-            "supportsPiP": AVPictureInPictureController.isPictureInPictureSupported(),
+            // The device may support it, the player does not yet: the page then shows no control for it.
+            "supportsPiP": false,
             "inPiP": false,
             "duration": 0,
             "position": 0,

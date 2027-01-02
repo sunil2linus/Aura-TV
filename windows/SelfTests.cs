@@ -13,7 +13,7 @@ namespace AuraTV;
 /// <summary>
 /// Built-in self-test harness (`AuraTV.exe --self-test`) verifying Windows Phase 2 native engines:
 /// TorrentScraper title/year/series/CAM matching, DebridClient season-pack file selection, DPAPI SecureStore,
-/// WindowsUpdater archive validation &amp; URL allowlist, and HelperServer loopback ping.
+/// the updater (UpdateTests) and the helper (HelperTests).
 /// </summary>
 internal static class SelfTests
 {
@@ -35,7 +35,7 @@ internal static class SelfTests
             TestDebridFilePicking();
             TestSecureStoreAndDebridStatus();
             TestUpdaterValidation();
-            TestHelperPing();
+            HelperTests.Run(Assert);
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
             TestHdrDropProtection();
@@ -212,6 +212,27 @@ internal static class SelfTests
         Assert(store.Set(k, ""), "DPAPI SecureStore delete");
         Assert(store.Get(k) == "", "DPAPI SecureStore deleted key returns empty");
 
+        string dir = Path.Combine(Path.GetTempPath(), "aura-secure-" + Guid.NewGuid().ToString("N")), file = Path.Combine(dir, "secure.dat");
+        try
+        {
+            var mine = new SecureStore(dir);
+            using (var keys = new DebridClient(mine))
+            {
+                Assert(keys.SetKeys("rd-1", null) && keys.SetKeys(null, "tb-1") && keys.RdKey == "rd-1", "Adding one service keeps the other");
+                Assert(keys.SetKeys("rd-2", null) && keys.TbKey == "tb-1", "Changing one service keeps the other");
+                using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert(!keys.SetKeys(null, "tb-2") && keys.TbKey == "tb-1", "A key that cannot be stored changes nothing, and says so");
+                Assert(keys.SetKeys("", null) && !keys.HasRd && keys.HasTb, "Logging out of one service keeps the other");
+            }
+            Assert(!Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains("tb-1"), "No readable key on disk");
+            Assert(new SecureStore(dir).Get("debrid.tb_key") == "tb-1", "The key is there after a restart");
+            File.WriteAllBytes(file, [1, 2, 3]);
+            var damaged = new SecureStore(dir);
+            Assert(damaged.Get("debrid.tb_key") == "" && File.ReadAllBytes(file).Length == 3, "Reading never replaces a store that cannot be opened");
+            Assert(damaged.Set("x", "y") && File.ReadAllBytes(file + ".unreadable").Length == 3, "It is kept aside when a new one is made");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+
         using var debrid = new DebridClient(store);
         using var doc = JsonDocument.Parse(debrid.StatusJson());
         Assert(doc.RootElement.TryGetProperty("rd", out _), "debridStatus has rd");
@@ -230,70 +251,7 @@ internal static class SelfTests
                 installed >= Version.Parse(required!), "Windows bridge must meet the bundled updater requirement");
             Console.WriteLine($"Updater: installed={Bridge.PackageVersion} required={required}");
         }
-        Assert(WindowsUpdater.IsAllowedUpdateUrl("https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"), "Allow official GitHub release URL");
-        Assert(!WindowsUpdater.IsAllowedUpdateUrl("http://github.com/sunil2linus/Aura-TV/releases/download/x/y.zip"), "Reject plain HTTP update URL");
-        Assert(!WindowsUpdater.IsAllowedUpdateUrl("https://evil.example.com/aura-tv-windows-x64.zip"), "Reject untrusted update host");
-
-        string tmpDir = Path.Combine(Path.GetTempPath(), "aura-updater-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tmpDir);
-        try
-        {
-            // Valid zip
-            string goodZip = Path.Combine(tmpDir, "good.zip");
-            using (var z = ZipFile.Open(goodZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("AuraTV.exe");
-                z.CreateEntry("app/index.html");
-            }
-            Assert(WindowsUpdater.ValidateArchive(goodZip, out _), "Accept valid Aura TV Windows archive");
-
-            // Invalid zip missing AuraTV.exe
-            string badZip = Path.Combine(tmpDir, "bad.zip");
-            using (var z = ZipFile.Open(badZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("app/index.html");
-            }
-            Assert(!WindowsUpdater.ValidateArchive(badZip, out _), "Reject archive missing AuraTV.exe");
-
-            // Zip Slip traversal archive
-            string slipZip = Path.Combine(tmpDir, "slip.zip");
-            using (var z = ZipFile.Open(slipZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("AuraTV.exe");
-                z.CreateEntry("app/index.html");
-                z.CreateEntry("../evil.dll");
-            }
-            Assert(!WindowsUpdater.ValidateArchive(slipZip, out _), "Reject Zip Slip traversal archive");
-        }
-        finally
-        {
-            try { Directory.Delete(tmpDir, true); } catch { }
-        }
-    }
-
-    private static void TestHelperPing()
-    {
-        using var helper = new HelperServer();
-        helper.Start();
-        Assert(helper.BoundPort >= 8765 && helper.BoundPort <= 8769, "HelperServer bound port 8765..8769");
-        using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
-        string baseUrl = $"http://127.0.0.1:{helper.BoundPort}";
-        string body = http.GetStringAsync($"{baseUrl}/ping").GetAwaiter().GetResult();
-        Assert(body.Contains("\"ok\":1") && body.Contains("\"platform\":\"windows\""), "HelperServer /ping returns ok=1 windows");
-
-        // QR Phone Setup round-trip: POST /session -> GET /?k= -> POST /submit -> GET /pending
-        var sessRes = http.PostAsync($"{baseUrl}/session", new StringContent("{}")).GetAwaiter().GetResult();
-        Assert(sessRes.IsSuccessStatusCode, "HelperServer POST /session succeeds");
-        using var sessDoc = JsonDocument.Parse(sessRes.Content.ReadAsStringAsync().GetAwaiter().GetResult());
-        string tok = sessDoc.RootElement.GetProperty("token").GetString() ?? "";
-        Assert(tok.Length == 8, "QR session token generated");
-        string pageHtml = http.GetStringAsync($"{baseUrl}/?k={tok}").GetAwaiter().GetResult();
-        Assert(pageHtml.Contains("border:1.5px solid") && pageHtml.Contains("id=server"), "QR phone page serves bordered text inputs");
-        var subPayload = JsonSerializer.Serialize(new { k = tok, type = "xtream", server = "http://iptv.test:8080", user = "u1", pass = "p1" });
-        var subRes = http.PostAsync($"{baseUrl}/submit", new StringContent(subPayload)).GetAwaiter().GetResult();
-        Assert(subRes.IsSuccessStatusCode, "QR phone page POST /submit succeeds");
-        string pendBody = http.GetStringAsync($"{baseUrl}/pending?k={tok}").GetAwaiter().GetResult();
-        Assert(pendBody.Contains("http://iptv.test:8080") && pendBody.Contains("\"user\":\"u1\""), "QR pending returns submitted IPTV details");
+        UpdateTests.Run(Assert);
     }
 
     private static void TestWindowsAudioPipeline()
@@ -776,6 +734,16 @@ internal static class SelfTests
             Assert(MpvPlayer.IsPictureSubtitle(picture), "mpv draws picture subtitles: " + picture);
     }
 
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    private static extern uint CallNtPowerInformation(int level, nint input, uint inputSize, out uint output, uint outputSize);
+
+    private static uint ExecutionState()
+    {
+        const int systemExecutionState = 16;
+        Assert(CallNtPowerInformation(systemExecutionState, 0, 0, out uint state, sizeof(uint)) == 0, "Read the display requests");
+        return state;
+    }
+
     private static void TestMpvRuntimeBehavior()
     {
         string mpvDll = Path.Combine(AppContext.BaseDirectory, "mpv-2.dll");
@@ -837,6 +805,17 @@ internal static class SelfTests
             Assert(preparedEv.Wait(8000), "Real libmpv VOD session prepares within 8s");
             player.Play();
             Thread.Sleep(350);
+
+            // mpv itself asks Windows to keep the screen on while it plays and lets go when it pauses, so Aura adds no
+            // power request of its own. Windows' own record of all requests, as in powercfg /requests.
+            uint playing = ExecutionState();
+            player.Pause();
+            Thread.Sleep(400);
+            uint paused = ExecutionState();
+            player.Play();
+            Console.WriteLine($"Display request: playing={playing:x} paused={paused:x}");
+            Assert((playing & 2) != 0, "Playing keeps the display on");
+            Assert((paused & 2) == 0, "Paused lets the display sleep");
 
             int sess = player.ToneSession();
             Assert(sess == 1 && player.ToneMode() == "sdr", "VOD SDR session exposes tone controls");

@@ -70,6 +70,7 @@ internal sealed class AuraShell : IDisposable
     private Rectangle _videoLogicalRect = new(0, 0, 1920, 1080);
 
     public Form MainForm => _videoForm;
+    public bool SwapRequested => _updater.SwapRequested;
 
     public AuraShell()
     {
@@ -118,7 +119,7 @@ internal sealed class AuraShell : IDisposable
         _player = new MpvPlayer(_videoPanel.Handle, EmitPlayerEvent, ApplyVideoRect, () => _isFullscreen, (t, m) => bridgeLog?.Invoke(t, m));
         _debrid = new DebridClient(_secure, (t, m) => bridgeLog?.Invoke(t, m));
         _scraper = new TorrentScraper(_debrid, (t, m) => bridgeLog?.Invoke(t, m));
-        _updater = new WindowsUpdater(EmitUpdateState, ExitApp, (t, m) => bridgeLog?.Invoke(t, m));
+        _updater = new WindowsUpdater(EmitUpdateState, ExitApp, (t, m) => bridgeLog?.Invoke(t, m), () => _player.HasMedia, Bridge.PackageVersion);
         _bridge = new Bridge(this, _player, _helper, _secure, _debrid, _scraper, _updater);
         bridgeLog = _bridge.vodLog;
 
@@ -301,8 +302,27 @@ internal sealed class AuraShell : IDisposable
         core.NavigationCompleted += (_, _) =>
         {
             if (!_closing) EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
+            if (UpdateSwap.Read(AppContext.BaseDirectory)?.Phase == "swapped") ConfirmUpdate();
         };
         core.Navigate("https://auratv.local/index.html");
+    }
+
+    /// <summary>A new version counts as working once its page is up. Until then the previous one is kept.</summary>
+    private async void ConfirmUpdate()
+    {
+        for (int i = 0; i < 120 && !_closing; i++)
+        {
+            try
+            {
+                if (await _webView.CoreWebView2.ExecuteScriptAsync("window.TV_BOOT_OK === true") == "true")
+                {
+                    UpdateSwap.Confirm(AppContext.BaseDirectory);
+                    return;
+                }
+            }
+            catch { }
+            await Task.Delay(1000);
+        }
     }
 
     private static string ResolveAppDirectory()
@@ -332,7 +352,7 @@ internal sealed class AuraShell : IDisposable
                 'viewportInfo','exit','background','openLink','openExternal','editing','leftEdge',
                 'audioVad','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',
                 'testDebridAsync','resolveDebridAsync','scrapeAsync','scrapeWithStatusAsync',
-                'canInstallApks','openUnknownSources','installApkUpdate','readyApkVersion','reopenApkInstaller',
+                'canInstallApks','openUnknownSources','installApkUpdate','installPackageUpdate','readyApkVersion','reopenApkInstaller','showUpdatePackage','takeUndoneUpdate',
                 'vodLog','clearVodLog','exportVodLog','exportDiagLog','crashReport','crashDone'
             ];
             var api = {};
@@ -343,7 +363,11 @@ internal sealed class AuraShell : IDisposable
                             return raw[m](a0, a1, a2, a3, a4, a5, a6, arguments.length >= 8 ? !!a7 : false);
                         }
                         if (m === 'setDebridKeys') {
-                            return raw[m](a0 == null ? '' : String(a0), a1 == null ? '' : String(a1));
+                            // null leaves that service alone. It does not survive the trip into .NET, so each key goes on its own.
+                            var kept = true;
+                            if (a0 != null) kept = raw.setDebridKey('rd', String(a0));
+                            if (a1 != null) kept = raw.setDebridKey('tb', String(a1)) && kept;
+                            return kept;
                         }
                         if (m === 'exportVodLog') {
                             return raw[m](!!a0);

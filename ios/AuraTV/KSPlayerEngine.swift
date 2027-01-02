@@ -19,14 +19,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     private var wantPlay = false
     private var prepared = false
     private var suspended = false
-    private var wasPlaying = false
     private var isFullScreenRect = true
     private var lastRect: (x: Double, y: Double, w: Double, h: Double) = (0, 0, 1920, 1080)
     private var fillMode = false
     private var audioDelayMs = 0
     private var subtitlesEnabled = false
     private var lastSubtitleIndex = 0
-    private var autoPipEnabled = true
     private let captions = SubtitleModel()
     private let captionImage = UIImageView()
     private var terminal = false
@@ -149,14 +147,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             self.setIdleDisabled(false)
             self.emit("focuslost", nil)
             self.updateNowPlaying()
-        }
-    }
-
-    func setAutoPiPEnabled(_ enabled: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.autoPipEnabled = enabled
-            KSOptions.canStartPictureInPictureAutomaticallyFromInline = enabled
         }
     }
 
@@ -288,7 +278,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
             KSOptions.audioPlayerType = AudioEnginePlayer.self
         }
         KSOptions.isAutoPlay = false
-        KSOptions.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
+        // No picture-in-picture yet: leaving the app suspends playback (suspend), which would fight a floating window.
+        KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
 
         VodTrace.log("KSP", "open engine=\(plan == nil ? "ffmpeg" : "apple") atmosTracks=\(plan?.atmosTrackIDs.count ?? 0) startMs=\(Int(options.startPlayTime * 1000))")
         let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
@@ -326,10 +317,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         layer.player = KSMEPlayer(url: url, options: layer.options)
     }
 
-    func play() {
+    /// `fromPage`: the page asks as soon as a video is ready, also when the app was left while it loaded. It then
+    /// starts when the app is back (restore). The lock screen's own play button starts it at once.
+    func play(fromPage: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.wantPlay = true
+            if fromPage && self.suspended { return }
             self.suspended = false
             self.playerLayer?.play()
             self.setIdleDisabled(true)
@@ -561,7 +555,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let layer = self.playerLayer, !self.suspended else { return }
             self.suspended = true
-            self.wasPlaying = self.wantPlay
             layer.pause()
         }
     }
@@ -570,7 +563,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let layer = self.playerLayer, self.suspended else { return }
             self.suspended = false
-            if self.wasPlaying { layer.play() }
+            // What the user wants now, not when the app was left: paused meanwhile from the lock screen stays paused.
+            if self.wantPlay { layer.play() }
         }
     }
 
@@ -929,7 +923,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
         statsTimer?.invalidate()
         statsTimer = nil
         suspended = false
-        wasPlaying = false
         throughputSample = nil
         subtitlesEnabled = false
         forgetApple()

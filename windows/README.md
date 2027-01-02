@@ -5,7 +5,7 @@ Native Windows 10/11 desktop app for Aura TV using **Microsoft Edge WebView2** (
 ## Features
 - **Hardware Video Engine (`libmpv` D3D11)**: 4K HEVC/AV1/H.264 hardware decode, `libplacebo` dynamic HDR/Dolby Vision tone-mapping (`bt.2446a`), live picture tuning, subtitle/audio track & delay control.
 - **Native On-Device Torrent Scrapers & Debrid**: Parallel Knaben, TPB, EZTV, Torrentio, Comet, TorrentsDB, Torz, and custom MediaFusion scraping with strict movie/series boundary filters, Real-Debrid & TorBox instant-cache + season-pack resolution, and DPAPI-encrypted key storage.
-- **Seamless In-App Auto-Updater**: Downloads `aura-tv-windows-x64.zip` with a live progress bar, validates archive integrity, swaps files in place, and relaunches automatically (plus instant web OTA updates for UI releases).
+- **Checked In-App Updates**: Downloads one exact version, checks its size, SHA-256, contents and web files, and puts the previous version back if the new one does not start. It replaces itself only when the release is signed by a key it trusts ([SIGNING.md](SIGNING.md)). Until a key is set up, and in folders Windows protects, it leaves the checked ZIP in Downloads for you to unpack. Web updates stay automatic.
 - **Desktop Polish**: Native app icon, remembered window size/position across sessions, DPI-aware 16:9 stage scaling, and desktop media/keyboard/mouse shortcuts.
 
 ## Prerequisites

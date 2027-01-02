@@ -331,7 +331,7 @@
                                         redraw();
                                         return;
                                     }
-                                    global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+                                    if (!storeDebridKey(service, v)) { TV.toast(KEY_NOT_SAVED); redraw(); return; }
                                     if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
                                     else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                                     TV.toast("Key saved");
@@ -349,7 +349,7 @@
                         label: "Remove Key",
                         danger: true,
                         run: function () {
-                            global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
+                            if (!storeDebridKey(service, "")) { TV.toast(KEY_NOT_REMOVED); redraw(); return; }
                             if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                             TV.toast("Key removed");
                             redraw();
@@ -359,15 +359,16 @@
                 TV.menu(label, items);
             }
             var dsNames = [dst.rd ? "Real-Debrid" : "", dst.tb ? "TorBox" : ""].filter(Boolean);
+            var dsLost = dst.rdState === "lost" || dst.tbState === "lost";
             sourceRows.push({
                 label: "Service Provider",
-                value: dsNames.length ? dsNames.join(" · ") : "Not set",
+                value: dsLost ? "Add the key again" : dsNames.length ? dsNames.join(" · ") : "Not set",
                 acc: "chevron",
                 desc: "Your Real-Debrid and/or TorBox account: Aura TV plays their cached streams directly, using the built-in scrapers. Choose one to add, change or remove its API key.",
                 run: function (row) {
                     TV.menu("Service Provider", [
-                        { label: "Real-Debrid · " + (dst.rd ? "Connected" : "Not set"), run: function () { debridKey("Real-Debrid API Key", "rd", !!dst.rd, row); } },
-                        { label: "TorBox · " + (dst.tb ? "Connected" : "Not set"), run: function () { debridKey("TorBox API Key", "tb", !!dst.tb, row); } }
+                        { label: "Real-Debrid · " + debridLabel(dst, "rd"), run: function () { debridKey("Real-Debrid API Key", "rd", !!dst.rd, row); } },
+                        { label: "TorBox · " + debridLabel(dst, "tb"), run: function () { debridKey("TorBox API Key", "tb", !!dst.tb, row); } }
                     ]);
                 }
             });
@@ -1212,7 +1213,7 @@
                 icon: "download",
                 acc: "chevron",
                 action: true,
-                value: availUpd.version + (availUpd.kind === "apk" ? (TV.IOS ? " · IPA" : " · APK") : " · OTA"),
+                value: availUpd.version + " · " + TV.updater.kindLabel(availUpd.kind),
                 desc: availUpd.notes || T("A new update is ready to download and install. Your playlists and settings stay."),
                 run: function () { TV.updater.promptUpdate(true); }
             });
@@ -1221,7 +1222,7 @@
         updateRows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
         if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded() && !(availUpd && availUpd.kind === "apk")) {
             updateRows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
-                value: TV.updater.packageNeeded(), desc: TV.IOS ? T("Package {v} is installed. Some changes only come with the new .ipa.", { v: apkVersion() }) : T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
+                value: TV.updater.packageNeeded(), desc: TV.WINDOWS ? T("Version {v} of the Windows app is installed. Some changes only come with the new one.", { v: apkVersion() }) : TV.IOS ? T("Package {v} is installed. Some changes only come with the new .ipa.", { v: apkVersion() }) : T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
                 run: function () { TV.updater.promptUpdate ? TV.updater.promptUpdate(true) : TV.updater.showPackage(); } });
         }
         if (TV.updater && TV.updater.fromBundle()) updateRows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
@@ -2557,13 +2558,25 @@
             extra: o.onRemove ? [{ label: "Remove Key", danger: true, run: o.onRemove }] : [],
             onSave: function (v) { o.onSave(String(v || "").replace(/\s+/g, "")); }, onCancel: o.onCancel });
     }
+    /* A debrid key to the native side: only this service, "" removes it. An app package from before 1.5.0.195 answers
+       nothing; a newer one says false when its encrypted storage refused, and then the account that was there stays. */
+    var KEY_NOT_SAVED = "This device could not store the key securely, so nothing was changed. Try again, or restart Aura TV.";
+    var KEY_NOT_REMOVED = "The key could not be removed. Try again.";
+    function storeDebridKey(service, v) {
+        try { return global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null) !== false; }
+        catch (e) { TV.log("debrid key not stored: " + e.message); return false; }
+    }
+    function debridLabel(d, service) {
+        var st = d[service + "State"];
+        return st === "locked" ? "Cannot be read right now" : st === "lost" ? "Add the key again" : d[service] ? "Connected" : "Not set";
+    }
     /* One debrid key typed on this device: checked with the service, then kept (js/stremio.js auraCall) */
     function verifyDebridKey(service, name, raw) {
         var v = String(raw || "").replace(/\s+/g, "");
         if (!v) return Promise.resolve(false);
         var call = TV.stremio && TV.stremio.auraCall;
         if (!call || !global.APLAndroid.testDebridAsync) {
-            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+            if (!storeDebridKey(service, v)) { TV.toast(KEY_NOT_SAVED); return Promise.resolve(false); }
             if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
             else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             TV.toast(name + " key saved");
@@ -2574,7 +2587,7 @@
             global.APLAndroid.testDebridAsync(reqId, service, v);
         }, 15000).then(function (res) {
             if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return false; }
-            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+            if (!storeDebridKey(service, v)) { TV.toast(KEY_NOT_SAVED); return false; }
             if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
             else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             TV.toast(name + " key saved");
@@ -2599,7 +2612,7 @@
                 });
             },
             onRemove: connected ? function () {
-                global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
+                if (!storeDebridKey(service, "")) { TV.toast(KEY_NOT_REMOVED); if (after) after(); return; }
                 if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 TV.toast("Key removed");
                 if (after) after();
@@ -2612,8 +2625,8 @@
         var dst = { rd: false, tb: false };
         try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
         TV.menu("Service Provider", [
-            { label: "Real-Debrid · " + (dst.rd ? "Connected" : "Not set"), run: function () { debridPrompt("rd", "Real-Debrid", !!dst.rd, after); } },
-            { label: "TorBox · " + (dst.tb ? "Connected" : "Not set"), run: function () { debridPrompt("tb", "TorBox", !!dst.tb, after); } }
+            { label: "Real-Debrid · " + debridLabel(dst, "rd"), run: function () { debridPrompt("rd", "Real-Debrid", !!dst.rd, after); } },
+            { label: "TorBox · " + debridLabel(dst, "tb"), run: function () { debridPrompt("tb", "TorBox", !!dst.tb, after); } }
         ]);
     }
     function takeDebridKeys(rdKey, tbKey) {

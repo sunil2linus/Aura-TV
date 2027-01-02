@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -13,30 +12,87 @@ using System.Web;
 namespace AuraTV;
 
 /// <summary>
-/// HTTP helper on port 8765..8769 mirroring Android's Helper.java (loopback proxy + LAN QR phone setup).
-/// Uses raw TcpListener (no Windows HTTP.SYS / URLACL dependency).
+/// Local HTTP helper, in two separate parts. The app's own operations listen on loopback only
+/// (8765..8769) and need this process's token. The phone setup page listens on the home network, and
+/// only while a setup code is on the screen. Raw TcpListener: no HTTP.SYS or URLACL dependency.
 /// </summary>
 internal sealed class HelperServer : IDisposable
 {
     private static readonly int[] Ports = [8765, 8766, 8767, 8768, 8769];
-    private const long SessionTtlMs = 15L * 60L * 1000L;
+    internal const long SessionTtlMs = 15L * 60L * 1000L;
+    internal const int MaxWrongCodes = 10;
+    private const int MaxAppBody = 5_000_000, MaxPhoneBody = 24_000, MaxHeaderBytes = 32_768;
+    private const int ReadTimeoutMs = 15_000;
+    private const string AppOrigin = "https://auratv.local";
+    private const string TokenHeader = "X-Aura-Token";
+
+    /// <summary>What the app may call. Anything that is not here does not exist.</summary>
+    private sealed record Route(string Methods, bool NeedsToken, Func<HelperServer, Request, Task> Run);
+    private static readonly Dictionary<string, Route> AppRoutes = new(StringComparer.Ordinal)
+    {
+        // Finds the port. It answers the same to everybody and carries nothing else.
+        ["/ping"] = new("GET", false, (_, r) => r.Json(200, "{\"ok\":1,\"v\":\"1.5.0\",\"platform\":\"windows\"}")),
+        ["/session"] = new("POST", true, (h, r) => h.OpenSession(r)),
+        ["/session/close"] = new("GET POST", true, (h, r) => h.CloseSession(r)),
+        ["/pending"] = new("GET", true, (h, r) => h.Pending(r)),
+        ["/fetch"] = new("GET", true, (h, r) => h.Fetch(r)),
+        ["/sget"] = new("POST", true, (h, r) => h.FetchWithHeaders(r)),
+        ["/subs/hash"] = new("GET", true, (h, r) => h.OpenSubtitlesHash(r)),
+        ["/subs/get"] = new("GET", true, (h, r) => h.SubsGet(r)),
+        ["/log"] = new("POST", true, (_, r) => r.Json(200, "{\"ok\":1}")),
+        ["/shelf"] = new("POST", true, (_, r) => r.Json(200, "{\"ok\":1}")),
+    };
+
+    /// <summary>One request, read under limits. Header names that came twice are kept apart.</summary>
+    private sealed class Request(Stream stream)
+    {
+        public readonly Stream Stream = stream;
+        public readonly Dictionary<string, string> Headers = new(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> Repeated = new(StringComparer.OrdinalIgnoreCase);
+        public string Method = "", Path = "", Body = "";
+        public System.Collections.Specialized.NameValueCollection Query = new();
+        public bool FromApp;
+        public string? Header(string name) => !Repeated.Contains(name) && Headers.TryGetValue(name, out var v) ? v : null;
+        public Task Json(int code, string json) => WriteResponse(this, code, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
+    }
+
+    /// <summary>One setup code: its page's listeners and the one answer it accepts.</summary>
+    private sealed class Pairing
+    {
+        public string Token = "";
+        public byte[] Key = [];
+        public long ExpiresAt;
+        public int Wrong;
+        public bool Submitted;
+        public string? Item;
+        public readonly List<TcpListener> Listeners = new();
+        public readonly SemaphoreSlim Slots = new(16);
+        public System.Threading.Timer? Expiry;
+    }
+
     private readonly HttpClient _http;
-    private readonly ConcurrentDictionary<string, Dictionary<string, string>> _relayHeaders = new();
+    private readonly Func<List<IPAddress>> _lan;
+    private readonly Func<long> _now;
+    private readonly byte[] _tokenBytes;
     private readonly object _sessionLock = new();
-    private string? _sessionToken;
-    private long _sessionAtMs;
-    private int _wrongCodes;
-    private readonly List<string> _pendingItems = new();
+    private readonly SemaphoreSlim _appSlots = new(64);
+    private readonly CancellationTokenSource _cts = new();
+    private Pairing? _pairing;
     private TcpListener? _listener;
-    private CancellationTokenSource? _cts;
 
     public string Token { get; }
     public int BoundPort { get; private set; }
+    /// <summary>Requests that reached an operation that needs the token (tests).</summary>
+    internal int PrivilegedRuns;
 
-    public HelperServer()
+    public HelperServer() : this(null, null) { }
+
+    internal HelperServer(Func<List<IPAddress>>? lan, Func<long>? now)
     {
-        byte[] rnd = RandomNumberGenerator.GetBytes(16);
-        Token = Convert.ToHexString(rnd).ToLowerInvariant();
+        _lan = lan ?? LanAddresses;
+        _now = now ?? (() => Environment.TickCount64);
+        Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        _tokenBytes = Encoding.ASCII.GetBytes(Token);
         var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
@@ -48,257 +104,275 @@ internal sealed class HelperServer : IDisposable
 
     public void Start()
     {
-        if (_listener != null) return;
-        foreach (int port in Ports)
+        lock (_sessionLock)
         {
-            if (TryBind(IPAddress.Any, port) || TryBind(IPAddress.Loopback, port))
+            if (_listener != null || _cts.IsCancellationRequested) return;
+            foreach (int port in Ports)
+            {
+                if (Listen(IPAddress.Loopback, port) is not { } l) continue;
+                _listener = l;
+                BoundPort = port;
+                _ = Task.Run(() => AcceptLoop(l, _appSlots, HandleApp));
                 break;
+            }
         }
-        if (_listener == null) return;
-        _cts = new CancellationTokenSource();
-        Task.Run(() => AcceptLoop(_cts.Token));
     }
 
-    private bool TryBind(IPAddress addr, int port)
+    private static TcpListener? Listen(IPAddress addr, int port)
     {
         try
         {
-            var l = new TcpListener(addr, port);
-            l.ExclusiveAddressUse = true;
+            var l = new TcpListener(addr, port) { ExclusiveAddressUse = true };
             l.Start(64);
-            _listener = l;
-            BoundPort = port;
+            return l;
+        }
+        catch (SocketException) { return null; }
+    }
+
+    private async Task AcceptLoop(TcpListener listener, SemaphoreSlim slots, Func<TcpClient, Task> handle)
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(_cts.Token); }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionReset) { continue; }
+            catch { break; }          // closed
+            if (!slots.Wait(0)) { client.Dispose(); continue; }
+            _ = Task.Run(async () =>
+            {
+                try { using (client) await handle(client); }
+                catch { }             // the other side left
+                finally { slots.Release(); }
+            });
+        }
+    }
+
+    /* ---------- the app: loopback only ---------- */
+    private async Task HandleApp(TcpClient client)
+    {
+        if (client.Client.RemoteEndPoint is not IPEndPoint peer || !IsLoopback(peer.Address)) return;
+        await using var stream = client.GetStream();
+        var r = new Request(stream) { FromApp = true };
+        if (!await ReadRequest(r, MaxAppBody)) return;
+
+        // A web page in any browser on this PC can reach loopback too: only the app's own page is answered.
+        string? origin = r.Header("Origin");
+        if (r.Repeated.Contains("Origin") || (origin != null && origin != AppOrigin)) { await r.Json(403, "{\"error\":\"forbidden\"}"); return; }
+        if (r.Method == "OPTIONS") { await WriteResponse(r, 204, "text/plain", []); return; }
+
+        AppRoutes.TryGetValue(r.Path, out var route);
+        if (route is not { NeedsToken: false } && !TokenOk(r)) { await r.Json(403, "{\"error\":\"forbidden\"}"); return; }
+        if (route == null) { await r.Json(404, "{\"error\":\"not found\"}"); return; }
+        if (!route.Methods.Split(' ').Contains(r.Method)) { await r.Json(405, "{\"error\":\"method not allowed\"}"); return; }
+        if (route.NeedsToken) Interlocked.Increment(ref PrivilegedRuns);
+        try { await route.Run(this, r); }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        { await r.Json(400, "{\"error\":\"bad request\"}"); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException)
+        {
+            // Never the exception's own words: they can name the provider's address.
+            string why = e is TaskCanceledException ? "timeout" : e is InvalidDataException ? "unreadable file" : "no answer";
+            await r.Json(502, "{\"error\":\"" + why + "\"}");
+        }
+    }
+
+    internal static bool IsLoopback(IPAddress a) => IPAddress.IsLoopback(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a);
+
+    private bool TokenOk(Request r)
+        => r.Header(TokenHeader) is { Length: > 0 } t && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(t), _tokenBytes);
+
+    private static async Task<bool> ReadRequest(Request r, int maxBody)
+    {
+        using var limit = new CancellationTokenSource(ReadTimeoutMs);
+        try
+        {
+            int left = MaxHeaderBytes;
+            string? line = await ReadLineAsync(r.Stream, left, limit.Token);
+            string[] parts = (line ?? "").Split(' ');
+            if (parts.Length < 2) return false;
+            left -= line!.Length;
+            r.Method = parts[0];
+            string target = parts[1];
+            if (!target.StartsWith('/')) { await r.Json(400, "{\"error\":\"bad request\"}"); return false; }
+            int qi = target.IndexOf('?');
+            r.Path = qi >= 0 ? target[..qi] : target;
+            r.Query = HttpUtility.ParseQueryString(qi >= 0 ? target[(qi + 1)..] : "");
+            while (true)
+            {
+                line = await ReadLineAsync(r.Stream, left, limit.Token);
+                if (line == null) return false;
+                if (line.Length == 0) break;
+                left -= line.Length;
+                int c = line.IndexOf(':');
+                if (c > 0 && !r.Headers.TryAdd(line[..c].Trim(), line[(c + 1)..].Trim())) r.Repeated.Add(line[..c].Trim());
+            }
+            if (r.Headers.ContainsKey("Transfer-Encoding") || r.Repeated.Contains("Content-Length"))
+            { await r.Json(400, "{\"error\":\"bad request\"}"); return false; }
+            if (r.Header("Content-Length") is not { } cl) return true;
+            if (!int.TryParse(cl, System.Globalization.NumberStyles.None, null, out int len))
+            { await r.Json(400, "{\"error\":\"bad request\"}"); return false; }
+            if (len > maxBody) { await r.Json(413, "{\"error\":\"too large\"}"); return false; }
+            byte[] buf = new byte[len];
+            await r.Stream.ReadExactlyAsync(buf, limit.Token);
+            r.Body = Encoding.UTF8.GetString(buf);
             return true;
         }
-        catch { return false; }
+        catch (Exception e) when (e is OperationCanceledException or IOException) { return false; }
+        catch (InvalidDataException) { await r.Json(431, "{\"error\":\"too large\"}"); return false; }
     }
 
-    private async Task AcceptLoop(CancellationToken ct)
+    /* ---------- the phone: a page and one answer, while a code is open ---------- */
+    private Task OpenSession(Request r)
     {
-        while (!ct.IsCancellationRequested && _listener != null)
+        var p = new Pairing { Token = NewSessionToken(), Key = RandomNumberGenerator.GetBytes(32) };
+        var urls = new List<string>();
+        lock (_sessionLock)
         {
-            try
+            EndPairing(_pairing);
+            if (_cts.IsCancellationRequested) return r.Json(503, "{\"error\":\"closing\"}");
+            foreach (var ip in _lan())
             {
-                TcpClient client = await _listener.AcceptTcpClientAsync(ct);
-                _ = Task.Run(() => HandleClient(client), ct);
+                var l = Listen(ip, BoundPort) ?? Listen(ip, 0);
+                if (l == null) continue;
+                p.Listeners.Add(l);
+                urls.Add($"http://{ip}:{((IPEndPoint)l.LocalEndpoint).Port}/?k={p.Token}");
+                _ = Task.Run(() => AcceptLoop(l, p.Slots, c => HandlePhone(c, p)));
             }
-            catch { break; }
-        }
-    }
-
-    private async Task HandleClient(TcpClient client)
-    {
-        using (client)
-        {
-            client.ReceiveTimeout = 30000;
-            client.SendTimeout = 30000;
-            await using var stream = client.GetStream();
-            try
+            if (urls.Count > 0)       // without a network there is nothing to scan: the app says so
             {
-                string? reqLine = await ReadLineAsync(stream);
-                if (string.IsNullOrWhiteSpace(reqLine)) return;
-                string[] parts = reqLine.Split(' ');
-                if (parts.Length < 2) return;
-                string method = parts[0];
-                string target = parts[1];
-
-                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                while (true)
-                {
-                    string? line = await ReadLineAsync(stream);
-                    if (string.IsNullOrEmpty(line)) break;
-                    int c = line.IndexOf(':');
-                    if (c > 0) headers[line[..c].Trim()] = line[(c + 1)..].Trim();
-                }
-
-                string body = "";
-                if (headers.TryGetValue("Content-Length", out string? clStr) && int.TryParse(clStr, out int len) && len > 0 && len <= 5_000_000)
-                {
-                    byte[] buf = new byte[len];
-                    int got = 0;
-                    while (got < len)
-                    {
-                        int n = await stream.ReadAsync(buf.AsMemory(got, len - got));
-                        if (n <= 0) break;
-                        got += n;
-                    }
-                    body = Encoding.UTF8.GetString(buf, 0, got);
-                }
-
-                if (method == "OPTIONS")
-                {
-                    await WriteResponse(stream, 204, "text/plain", Array.Empty<byte>());
-                    return;
-                }
-
-                if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(target, UriKind.Absolute, out var absUri))
-                    target = absUri.PathAndQuery;
-
-                int qi = target.IndexOf('?');
-                string path = qi >= 0 ? target[..qi] : target;
-                var q = HttpUtility.ParseQueryString(qi >= 0 ? target[(qi + 1)..] : "");
-
-                if (path == "/ping")
-                {
-                    await WriteJson(stream, 200, "{\"ok\":1,\"v\":\"1.5.0\",\"platform\":\"windows\"}");
-                    return;
-                }
-
-                // Public QR phone setup page & submit endpoint (authenticated via one-time session code k)
-                if (path == "/" || path == "/index.html")
-                {
-                    string? k = q["k"];
-                    bool ok = SessionOk(k);
-                    if (!string.IsNullOrEmpty(k) && !ok) NoteWrongCode();
-                    byte[] html = Encoding.UTF8.GetBytes(BuildPhonePageHtml(ok ? k : null));
-                    await WriteResponse(stream, 200, "text/html; charset=utf-8", html);
-                    return;
-                }
-
-                if (path == "/submit" && method == "POST")
-                {
-                    await HandlePhoneSubmit(body, stream);
-                    return;
-                }
-
-                if (!path.StartsWith("/px/f/", StringComparison.Ordinal)
-                    && headers.TryGetValue("X-Aura-Token", out string? tok)
-                    && !string.IsNullOrEmpty(tok) && tok != Token)
-                {
-                    await WriteJson(stream, 403, "{\"error\":\"forbidden\"}");
-                    return;
-                }
-
-                if (path == "/session" && method == "POST")
-                {
-                    string newTok = NewSessionToken();
-                    var urls = LanAddresses().Select(ip => $"http://{ip}:{BoundPort}/?k={newTok}").ToList();
-                    if (urls.Count == 0) urls.Add($"http://127.0.0.1:{BoundPort}/?k={newTok}");
-                    lock (_sessionLock)
-                    {
-                        _sessionToken = newTok;
-                        _sessionAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        _wrongCodes = 0;
-                        _pendingItems.Clear();
-                    }
-                    await WriteJson(stream, 200, JsonSerializer.Serialize(new { token = newTok, urls }));
-                    return;
-                }
-
-                if (path == "/session/close")
-                {
-                    string? k = q["k"];
-                    lock (_sessionLock)
-                    {
-                        if (string.IsNullOrEmpty(k) || k == _sessionToken)
-                        {
-                            _sessionToken = null;
-                            _pendingItems.Clear();
-                        }
-                    }
-                    await WriteJson(stream, 200, "{\"ok\":1}");
-                    return;
-                }
-
-                if (path == "/pending")
-                {
-                    if (!SessionOk(q["k"]))
-                    {
-                        await WriteJson(stream, 200, "{\"items\":[],\"expired\":true}");
-                        return;
-                    }
-                    string itemsArr;
-                    lock (_sessionLock)
-                    {
-                        itemsArr = "[" + string.Join(",", _pendingItems) + "]";
-                        _pendingItems.Clear();
-                    }
-                    await WriteJson(stream, 200, "{\"items\":" + itemsArr + "}");
-                    return;
-                }
-
-                if (path == "/fetch")
-                {
-                    string? url = q["u"];
-                    if (string.IsNullOrWhiteSpace(url)) { await WriteJson(stream, 400, "{\"error\":\"missing u\"}"); return; }
-                    await ProxySimple(url, null, stream);
-                    return;
-                }
-
-                if (path == "/sget" && method == "POST")
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    string url = doc.RootElement.GetProperty("url").GetString() ?? "";
-                    var hdrs = new Dictionary<string, string>();
-                    if (doc.RootElement.TryGetProperty("headers", out var hp) && hp.ValueKind == JsonValueKind.Object)
-                        foreach (var p in hp.EnumerateObject()) hdrs[p.Name] = p.Value.GetString() ?? "";
-                    await ProxySimple(url, hdrs, stream);
-                    return;
-                }
-
-                if (path == "/px/hd" && method == "POST")
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    string id = doc.RootElement.GetProperty("id").GetString() ?? "";
-                    var hdrs = new Dictionary<string, string>();
-                    if (doc.RootElement.TryGetProperty("headers", out var hp) && hp.ValueKind == JsonValueKind.Object)
-                        foreach (var p in hp.EnumerateObject()) hdrs[p.Name] = p.Value.GetString() ?? "";
-                    _relayHeaders[id] = hdrs;
-                    await WriteJson(stream, 200, "{\"ok\":1}");
-                    return;
-                }
-
-                if (path.StartsWith("/px/f/", StringComparison.Ordinal))
-                {
-                    string? url = q["u"];
-                    if (string.IsNullOrWhiteSpace(url)) { await WriteJson(stream, 400, "{\"error\":\"missing u\"}"); return; }
-                    _relayHeaders.TryGetValue(q["h"] ?? "", out var hdrs);
-                    headers.TryGetValue("Range", out string? range);
-                    await StreamRelay(url, hdrs, range, stream);
-                    return;
-                }
-
-                if (path.StartsWith("/hls/best/", StringComparison.Ordinal))
-                {
-                    string? url = q["u"];
-                    if (string.IsNullOrWhiteSpace(url)) { await WriteJson(stream, 400, "{\"error\":\"missing u\"}"); return; }
-                    await HlsBest(url, stream);
-                    return;
-                }
-
-                if (path == "/subs/hash")
-                {
-                    string? url = q["u"];
-                    if (string.IsNullOrWhiteSpace(url)) { await WriteJson(stream, 400, "{\"error\":\"missing u\"}"); return; }
-                    await OpenSubtitlesHash(url, q["ua"], stream);
-                    return;
-                }
-
-                if (path == "/subs/get")
-                {
-                    string? url = q["u"];
-                    if (string.IsNullOrWhiteSpace(url)) { await WriteJson(stream, 400, "{\"error\":\"missing u\"}"); return; }
-                    await SubsGet(url, q["ep"], stream);
-                    return;
-                }
-
-                if (path == "/log" || path == "/shelf")
-                {
-                    await WriteJson(stream, 200, "{\"ok\":1}");
-                    return;
-                }
-
-                await WriteJson(stream, 404, "{\"error\":\"not found\"}");
-            }
-            catch (Exception ex)
-            {
-                try { await WriteJson(stream, 502, JsonSerializer.Serialize(new { error = ex.Message })); } catch { }
+                p.ExpiresAt = _now() + SessionTtlMs;
+                p.Expiry = new System.Threading.Timer(_ => { lock (_sessionLock) EndPairing(p); }, null, SessionTtlMs, Timeout.Infinite);
+                _pairing = p;
             }
         }
+        // The key goes into the QR code's #fragment, which a browser never sends.
+        return r.Json(200, JsonSerializer.Serialize(new { token = p.Token, urls, pairingKey = Convert.ToBase64String(p.Key) }));
     }
 
-    private async Task ProxySimple(string url, Dictionary<string, string>? headers, NetworkStream outStream)
+    /// <summary>Call under _sessionLock.</summary>
+    private void EndPairing(Pairing? p)
     {
+        if (p == null) return;
+        p.Expiry?.Dispose();
+        foreach (var l in p.Listeners) { try { l.Stop(); } catch { } }
+        p.Item = null;
+        CryptographicOperations.ZeroMemory(p.Key);
+        if (_pairing == p) _pairing = null;
+    }
+
+    private Task CloseSession(Request r)
+    {
+        string? k = r.Query["k"];
+        // A late close never ends the code that replaced it.
+        lock (_sessionLock) if (_pairing is { } p && (string.IsNullOrEmpty(k) || k == p.Token)) EndPairing(p);
+        return r.Json(200, "{\"ok\":1}");
+    }
+
+    private Task Pending(Request r)
+    {
+        string? item = null;
+        lock (_sessionLock)
+        {
+            if (!PairingOk(_pairing, r.Query["k"])) return r.Json(200, "{\"items\":[],\"expired\":true}");
+            if (_pairing!.Submitted) { item = _pairing.Item; EndPairing(_pairing); }
+        }
+        return r.Json(200, "{\"items\":[" + item + "]}");
+    }
+
+    /// <summary>Call under _sessionLock.</summary>
+    private bool PairingOk(Pairing? p, string? k)
+    {
+        if (p == null || p != _pairing) return false;
+        if (_now() >= p.ExpiresAt) { EndPairing(p); return false; }
+        return !string.IsNullOrWhiteSpace(k) &&
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(k.Trim()), Encoding.UTF8.GetBytes(p.Token));
+    }
+
+    /// <summary>Call under _sessionLock.</summary>
+    private void WrongCode(Pairing p) { if (++p.Wrong >= MaxWrongCodes) EndPairing(p); }
+
+    private async Task HandlePhone(TcpClient client, Pairing p)
+    {
+        await using var stream = client.GetStream();
+        var r = new Request(stream);
+        if (!await ReadRequest(r, MaxPhoneBody)) return;
+        if (r.Path is "/" or "/index.html")
+        {
+            if (r.Method != "GET") { await r.Json(405, "{\"ok\":0}"); return; }
+            string? k = r.Query["k"];
+            bool ok;
+            lock (_sessionLock)
+            {
+                ok = PairingOk(p, k) && !p.Submitted;
+                if (!ok && !string.IsNullOrEmpty(k) && !p.Submitted) WrongCode(p);
+            }
+            await WriteResponse(r, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(BuildPhonePageHtml(ok ? k!.Trim() : null)));
+            return;
+        }
+        if (r.Path != "/submit") { await r.Json(404, "{\"error\":\"not found\"}"); return; }
+        if (r.Method != "POST") { await r.Json(405, "{\"ok\":0}"); return; }
+        bool taken = false;
+        lock (_sessionLock)
+        {
+            if (p == _pairing && !p.Submitted)
+            {
+                var (k, item) = ReadSubmission(r.Body, p.Key);
+                if (item != null && PairingOk(p, k)) { p.Item = item; p.Submitted = taken = true; }
+                else WrongCode(p);
+            }
+        }
+        await r.Json(taken ? 200 : 403, taken ? "{\"ok\":1}" : "{\"ok\":0}");
+        // One answer per code: the page has nothing left to serve.
+        if (taken) lock (_sessionLock) foreach (var l in p.Listeners) { try { l.Stop(); } catch { } }
+    }
+
+    private static readonly Dictionary<string, int> PhoneFields = new()
+    {
+        ["name"] = 80, ["epg"] = 2000, ["server"] = 400, ["user"] = 200, ["pass"] = 200, ["url"] = 4000, ["portal"] = 400, ["mac"] = 40,
+        ["sn"] = 200, ["id1"] = 200, ["id2"] = 200, ["tmdb"] = 400, ["rdKey"] = 400, ["tbKey"] = 400, ["subdlKey"] = 400, ["ssKey"] = 400
+    };
+
+    /// <summary>The phone's form, encrypted with the key that only the QR code carried (tools/ios-pairing/seal-gcm.js).</summary>
+    private static (string? Code, string? Item) ReadSubmission(string body, byte[] key)
+    {
+        try
+        {
+            using var outer = JsonDocument.Parse(body);
+            byte[] sealedBytes = Convert.FromBase64String(outer.RootElement.GetProperty("sealed").GetString() ?? "");
+            if (sealedBytes.Length < 12 + 16) return default;
+            byte[] plain = new byte[sealedBytes.Length - 12 - 16];
+            using (var aes = new AesGcm(key, 16))
+                aes.Decrypt(sealedBytes.AsSpan(0, 12), sealedBytes.AsSpan(12, plain.Length), sealedBytes.AsSpan(12 + plain.Length), plain);
+            using var doc = JsonDocument.Parse(plain);
+            string Text(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
+            string type = Text("type");
+            if (type is not ("m3u" or "stalker" or "jellyfin" or "plex" or "key")) type = "xtream";
+            var item = new Dictionary<string, string> { ["type"] = type };
+            foreach (var (name, max) in PhoneFields)
+                if (Text(name) is { Length: > 0 } v) item[name] = v.Length > max ? v[..max] : v;
+            return (Text("k"), JsonSerializer.Serialize(item));
+        }
+        catch (Exception e) when (e is JsonException or FormatException or CryptographicException or KeyNotFoundException or InvalidOperationException)
+        { return default; }
+    }
+
+    /* ---------- the app's operations ---------- */
+    private static bool WebUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https";
+
+    private Task Fetch(Request r) => ProxySimple(r.Query["u"], null, r);
+
+    private Task FetchWithHeaders(Request r)
+    {
+        using var doc = JsonDocument.Parse(r.Body);
+        var hdrs = new Dictionary<string, string>();
+        if (doc.RootElement.TryGetProperty("headers", out var hp) && hp.ValueKind == JsonValueKind.Object)
+            foreach (var p in hp.EnumerateObject()) hdrs[p.Name] = p.Value.GetString() ?? "";
+        return ProxySimple(doc.RootElement.GetProperty("url").GetString(), hdrs, r);
+    }
+
+    private async Task ProxySimple(string? url, Dictionary<string, string>? headers, Request r)
+    {
+        if (!WebUrl(url)) { await r.Json(400, "{\"error\":\"bad address\"}"); return; }
         using var m = new HttpRequestMessage(HttpMethod.Get, url);
         if (headers != null)
         {
@@ -312,66 +386,13 @@ internal sealed class HelperServer : IDisposable
         byte[] bytes = await upstream.Content.ReadAsByteArrayAsync();
         string ct = upstream.Content.Headers.ContentType?.ToString() ?? "text/plain; charset=utf-8";
         string? ra = upstream.Headers.RetryAfter?.ToString();
-        await WriteResponse(outStream, (int)upstream.StatusCode, ct, bytes, ra);
+        await WriteResponse(r, (int)upstream.StatusCode, ct, bytes, ra);
     }
 
-    private async Task StreamRelay(string url, Dictionary<string, string>? headers, string? range, NetworkStream outStream)
+    private async Task OpenSubtitlesHash(Request r)
     {
-        using var m = new HttpRequestMessage(HttpMethod.Get, url);
-        if (!string.IsNullOrEmpty(range)) m.Headers.TryAddWithoutValidation("Range", range);
-        if (headers != null) foreach (var kv in headers) m.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
-        using var upstream = await _http.SendAsync(m, HttpCompletionOption.ResponseHeadersRead);
-        string ct = upstream.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
-        long? cl = upstream.Content.Headers.ContentLength;
-        var sb = new StringBuilder();
-        sb.Append($"HTTP/1.1 {(int)upstream.StatusCode} OK\r\n");
-        sb.Append("Access-Control-Allow-Origin: *\r\n");
-        sb.Append($"Content-Type: {ct}\r\n");
-        if (cl.HasValue) sb.Append($"Content-Length: {cl.Value}\r\n");
-        sb.Append("Connection: close\r\n\r\n");
-        await outStream.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
-        await using var s = await upstream.Content.ReadAsStreamAsync();
-        await s.CopyToAsync(outStream);
-    }
-
-    private async Task HlsBest(string url, NetworkStream outStream)
-    {
-        string text = await _http.GetStringAsync(url);
-        var lines = text.Split('\n');
-        long bestBw = -1;
-        string? bestInf = null, bestUri = null;
-        var baseUri = new Uri(url);
-        var audioLines = new List<string>();
-        for (int i = 0; i < lines.Length; i++)
-        {
-            string l = lines[i].Trim();
-            if (l.StartsWith("#EXT-X-MEDIA:", StringComparison.Ordinal)) audioLines.Add(l);
-            else if (l.StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal) && i + 1 < lines.Length)
-            {
-                long bw = 0;
-                var m = System.Text.RegularExpressions.Regex.Match(l, @"BANDWIDTH=(\d+)");
-                if (m.Success) long.TryParse(m.Groups[1].Value, out bw);
-                string next = lines[++i].Trim();
-                if (!string.IsNullOrEmpty(next) && bw >= bestBw)
-                {
-                    bestBw = bw; bestInf = l; bestUri = new Uri(baseUri, next).ToString();
-                }
-            }
-        }
-        if (bestInf == null || bestUri == null)
-        {
-            await WriteResponse(outStream, 200, "application/vnd.apple.mpegurl", Encoding.UTF8.GetBytes(text));
-            return;
-        }
-        var sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n");
-        foreach (string a in audioLines) sb.AppendLine(a);
-        sb.AppendLine(bestInf);
-        sb.AppendLine(bestUri);
-        await WriteResponse(outStream, 200, "application/vnd.apple.mpegurl", Encoding.UTF8.GetBytes(sb.ToString()));
-    }
-
-    private async Task OpenSubtitlesHash(string url, string? ua, NetworkStream outStream)
-    {
+        string? url = r.Query["u"], ua = r.Query["ua"];
+        if (!WebUrl(url)) { await r.Json(400, "{\"error\":\"bad address\"}"); return; }
         long t0 = Environment.TickCount64;
         using var headReq = new HttpRequestMessage(HttpMethod.Get, url);
         headReq.Headers.TryAddWithoutValidation("Range", "bytes=0-65535");
@@ -379,23 +400,25 @@ internal sealed class HelperServer : IDisposable
         using var headRes = await _http.SendAsync(headReq);
         long size = headRes.Content.Headers.ContentRange?.Length ?? headRes.Content.Headers.ContentLength ?? 0;
         byte[] head = await headRes.Content.ReadAsByteArrayAsync();
-        if (size < 65536 || head.Length < 65536) { await WriteJson(outStream, 422, "{\"error\":\"file too small\"}"); return; }
+        if (size < 65536 || head.Length < 65536) { await r.Json(422, "{\"error\":\"file too small\"}"); return; }
 
         using var tailReq = new HttpRequestMessage(HttpMethod.Get, url);
         tailReq.Headers.TryAddWithoutValidation("Range", $"bytes={size - 65536}-{size - 1}");
         if (!string.IsNullOrEmpty(ua)) tailReq.Headers.UserAgent.TryParseAdd(ua);
         using var tailRes = await _http.SendAsync(tailReq);
         byte[] tail = await tailRes.Content.ReadAsByteArrayAsync();
-        if (tail.Length < 65536) { await WriteJson(outStream, 422, "{\"error\":\"tail range failed\"}"); return; }
+        if (tail.Length < 65536) { await r.Json(422, "{\"error\":\"tail range failed\"}"); return; }
 
         ulong hash = (ulong)size;
         for (int i = 0; i < 65536; i += 8) hash += BitConverter.ToUInt64(head, i);
         for (int i = 0; i < 65536; i += 8) hash += BitConverter.ToUInt64(tail, i);
-        await WriteJson(outStream, 200, JsonSerializer.Serialize(new { hash = hash.ToString("x16"), size, ms = Environment.TickCount64 - t0 }));
+        await r.Json(200, JsonSerializer.Serialize(new { hash = hash.ToString("x16"), size, ms = Environment.TickCount64 - t0 }));
     }
 
-    private async Task SubsGet(string url, string? ep, NetworkStream outStream)
+    private async Task SubsGet(Request r)
     {
+        string? url = r.Query["u"], ep = r.Query["ep"];
+        if (!WebUrl(url)) { await r.Json(400, "{\"error\":\"bad address\"}"); return; }
         byte[] data = await _http.GetByteArrayAsync(url);
         if (data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B)
         {
@@ -419,60 +442,42 @@ internal sealed class HelperServer : IDisposable
                 data = outMs.ToArray();
             }
         }
-        await WriteResponse(outStream, 200, "text/plain; charset=utf-8", data);
+        await WriteResponse(r, 200, "text/plain; charset=utf-8", data);
     }
 
-    private static async Task<string?> ReadLineAsync(NetworkStream s)
+    private static async Task<string?> ReadLineAsync(Stream s, int max, CancellationToken ct)
     {
         var ms = new MemoryStream(128);
         byte[] b = new byte[1];
         while (true)
         {
-            int n = await s.ReadAsync(b.AsMemory(0, 1));
-            if (n <= 0) return ms.Length > 0 ? Encoding.ASCII.GetString(ms.ToArray()) : null;
-            if (b[0] == '\n') break;
+            if (await s.ReadAsync(b, ct) <= 0) return null;
+            if (b[0] == '\n') return Encoding.ASCII.GetString(ms.ToArray());
             if (b[0] != '\r') ms.WriteByte(b[0]);
-            if (ms.Length > 16384) break;
+            if (ms.Length > max) throw new InvalidDataException();
         }
-        return Encoding.ASCII.GetString(ms.ToArray());
     }
 
-    private static Task WriteJson(NetworkStream s, int code, string json)
-        => WriteResponse(s, code, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
-
-    private static async Task WriteResponse(NetworkStream s, int code, string contentType, byte[] body, string? retryAfter = null)
+    private static async Task WriteResponse(Request r, int code, string contentType, byte[] body, string? retryAfter = null)
     {
         var sb = new StringBuilder();
-        sb.Append($"HTTP/1.1 {code} OK\r\n");
-        sb.Append("Access-Control-Allow-Origin: *\r\n");
-        sb.Append("Access-Control-Allow-Private-Network: true\r\n");
-        sb.Append("Access-Control-Allow-Headers: Content-Type, X-Aura-Token\r\n");
-        sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-        sb.Append($"Content-Type: {contentType}\r\n");
+        sb.Append($"HTTP/1.1 {code} {(code < 300 ? "OK" : "Status")}\r\n");
+        if (r.FromApp && r.Header("Origin") == AppOrigin)
+        {
+            sb.Append($"Access-Control-Allow-Origin: {AppOrigin}\r\nVary: Origin\r\nAccess-Control-Expose-Headers: Retry-After\r\n");
+            if (r.Method == "OPTIONS")
+            {
+                sb.Append($"Access-Control-Allow-Headers: Content-Type, {TokenHeader}\r\nAccess-Control-Allow-Methods: GET, POST\r\n");
+                if (r.Headers.ContainsKey("Access-Control-Request-Private-Network")) sb.Append("Access-Control-Allow-Private-Network: true\r\n");
+            }
+        }
+        if (!r.FromApp) sb.Append("Content-Security-Policy: frame-ancestors 'none'\r\n");
+        sb.Append($"Content-Type: {contentType}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n");
         if (!string.IsNullOrEmpty(retryAfter)) sb.Append($"Retry-After: {retryAfter}\r\n");
         sb.Append($"Content-Length: {body.Length}\r\n");
         sb.Append("Connection: close\r\n\r\n");
-        await s.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
-        if (body.Length > 0) await s.WriteAsync(body);
-    }
-
-    private bool SessionOk(string? k)
-    {
-        if (string.IsNullOrWhiteSpace(k)) return false;
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        lock (_sessionLock)
-        {
-            if (_sessionToken == null || now - _sessionAtMs >= SessionTtlMs) return false;
-            return string.Equals(k.Trim(), _sessionToken, StringComparison.Ordinal);
-        }
-    }
-
-    private void NoteWrongCode()
-    {
-        lock (_sessionLock)
-        {
-            if (++_wrongCodes >= 20) { _sessionToken = null; _pendingItems.Clear(); }
-        }
+        await r.Stream.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
+        if (body.Length > 0) await r.Stream.WriteAsync(body);
     }
 
     private static string NewSessionToken()
@@ -484,56 +489,40 @@ internal sealed class HelperServer : IDisposable
         return new string(outChars);
     }
 
-    private static List<string> LanAddresses()
+    /// <summary>This PC's own addresses, the ones with a router first: a virtual adapter's address is no use to a phone.</summary>
+    private static List<IPAddress> LanAddresses()
     {
-        var list = new List<string>();
+        var routed = new List<IPAddress>();
+        var others = new List<IPAddress>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
                 if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                var props = ni.GetIPProperties();
+                bool routes = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                foreach (var ua in props.UnicastAddresses)
                 {
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     string ip = ua.Address.ToString();
-                    if (!ip.StartsWith("127.") && !ip.StartsWith("169.254.") && !list.Contains(ip))
-                        list.Add(ip);
+                    if (ip.StartsWith("127.") || ip.StartsWith("169.254.") || routed.Contains(ua.Address) || others.Contains(ua.Address)) continue;
+                    (routes ? routed : others).Add(ua.Address);
                 }
             }
         }
-        catch { }
-        return list;
+        catch (NetworkInformationException) { }
+        routed.AddRange(others);
+        return routed;
     }
 
-    private async Task HandlePhoneSubmit(string body, NetworkStream stream)
+    private static readonly Lazy<string> SealScript = new(() =>
     {
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            string k = root.TryGetProperty("k", out var kp) ? (kp.GetString() ?? "") : "";
-            if (!SessionOk(k)) { NoteWrongCode(); await WriteJson(stream, 403, "{\"ok\":0}"); return; }
-
-            var item = new Dictionary<string, object>();
-            string[] fields = ["type", "name", "epg", "server", "user", "pass", "url", "portal", "mac", "sn", "id1", "id2", "tmdb", "rdKey", "tbKey", "subdlKey", "ssKey"];
-            foreach (string f in fields)
-            {
-                if (root.TryGetProperty(f, out var vp) && vp.ValueKind == JsonValueKind.String)
-                {
-                    string v = (vp.GetString() ?? "").Trim();
-                    if (!string.IsNullOrEmpty(v)) item[f] = v;
-                }
-            }
-            string jsonItem = JsonSerializer.Serialize(item);
-            lock (_sessionLock) _pendingItems.Add(jsonItem);
-            await WriteJson(stream, 200, "{\"ok\":1}");
-        }
-        catch
-        {
-            await WriteJson(stream, 400, "{\"ok\":0}");
-        }
-    }
+        using var s = typeof(HelperServer).Assembly.GetManifestResourceStream("AuraTV.PhoneSeal.js")
+            ?? throw new InvalidOperationException("The phone page's encryption script is missing");
+        using var reader = new StreamReader(s);
+        return reader.ReadToEnd();
+    });
 
     private static string BuildPhonePageHtml(string? token)
     {
@@ -588,6 +577,7 @@ internal sealed class HelperServer : IDisposable
             </div>
             <button class=go id=go type=button>Send to the screen</button><div class=msg id=msg></div></div>
             <div id=done class='done hide'><div class=big>&#10003;</div><h2>Sent!</h2><p id=donep>Look at your screen: Aura TV is applying your settings.</p></div>
+            <script>{{{SealScript.Value}}}</script>
             <script>
             var K={{{tokJson}}},mode='xtream',pm=((location.search.match(/[?&]mode=([a-z]+)/i)||[])[1]||'').toLowerCase();
             function $(i){return document.getElementById(i)}
@@ -608,15 +598,19 @@ internal sealed class HelperServer : IDisposable
             else if(mode=='m3u'){b.url=$('url').value;if(!b.url){$('msg').textContent='Paste the playlist link.';return}}
             $('go').disabled=true;$('msg').textContent='';var x=new XMLHttpRequest();x.open('POST','/submit');x.setRequestHeader('Content-Type','application/json');
             x.onload=function(){if(x.status==200){$('form').className='hide';$('done').className='done';}else{$('go').disabled=false;$('msg').textContent=x.status==403?'This code has expired.':'Could not reach Aura TV.';}};
-            x.onerror=function(){$('go').disabled=false;$('msg').textContent='Could not reach Aura TV.';};x.send(JSON.stringify(b));};
+            x.onerror=function(){$('go').disabled=false;$('msg').textContent='Could not reach Aura TV.';};try{x.send(window.sealSubmission(b))}catch(e){$('go').disabled=false;$('msg').textContent='Scan the QR code again or enter the details on Aura TV.'}};
             </script></body></html>
             """;
     }
 
     public void Dispose()
     {
-        try { _cts?.Cancel(); } catch { }
-        try { _listener?.Stop(); } catch { }
+        lock (_sessionLock)
+        {
+            _cts.Cancel();
+            EndPairing(_pairing);
+            try { _listener?.Stop(); } catch { }
+        }
         try { _http.Dispose(); } catch { }
     }
 }

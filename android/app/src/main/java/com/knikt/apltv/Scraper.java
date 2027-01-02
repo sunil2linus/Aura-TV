@@ -346,6 +346,10 @@ final class Scraper {
             if (ctx != null && appCtx == null) {
                 appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
             }
+            if (ctx != null && Debrid.scrapersEnabled(ctx) && !Debrid.hasAny(ctx) && Debrid.locked(ctx)) {
+                // not "nothing found": the saved key cannot be read for the moment
+                return new ScrapeResult(new JSONArray(), true, System.currentTimeMillis() + 15000L, "this device");
+            }
             if (ctx == null || !Debrid.scrapersEnabled(ctx) || !Debrid.hasAny(ctx)) {
                 return progress.result(new JSONArray());
             }

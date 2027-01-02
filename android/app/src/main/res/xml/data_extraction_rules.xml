@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup="false" does not cover Android 12's phone-to-phone transfer. The sign-ins stay out of both: they are
+     sealed with a key that never leaves this device's Keystore, and aura_debrid may still hold an older plain copy. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="aura_secure.xml" />
+        <exclude domain="sharedpref" path="aura_debrid.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="aura_secure.xml" />
+        <exclude domain="sharedpref" path="aura_debrid.xml" />
+    </device-transfer>
+</data-extraction-rules>

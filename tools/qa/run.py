@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -77,6 +78,19 @@ def collect(group, temp):
              "android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java",
              "tools/ProviderTrafficChecks.java"],
             ["java", "-cp", temp, "com.knikt.apltv.ProviderTrafficChecks"]]))
+        jobs.append(("AccountKeyChecks", [
+            ["javac", "-encoding", "UTF-8", "-d", temp + "/keys",
+             "android/app/src/main/java/com/knikt/apltv/AccountKey.java", "tools/AccountKeyChecks.java"],
+            ["java", "-cp", temp + "/keys", "com.knikt.apltv.AccountKeyChecks"]]))
+        # The Windows parts that need no Windows. GitHub's runners have the SDK.
+        if shutil.which("dotnet"):
+            app = temp + "/dotnet/bin/portable/debug/portable.dll"
+            steps = [["dotnet", "build", "tools/qa/windows/portable/portable.csproj", "-v", "q", "--artifacts-path", temp + "/dotnet"], ["dotnet", app]]
+            if os.name == "posix" and shutil.which("openssl"):
+                steps.append([sys.executable, "tools/windows-update-signing-check.py", app])
+            jobs.append(("windows-portable", steps))
+        else:
+            print("SKIP windows-portable (no .NET SDK)", flush=True)
     if group == "discovery":
         jobs.extend((name, [["node", "tools/" + name]]) for name in
                     ("test-discovery.js", "test-vod.js", "test-later-seasons.js", "test-p1-p5-boot-cache.js"))

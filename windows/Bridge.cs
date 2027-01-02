@@ -158,7 +158,8 @@ public sealed class Bridge
 
     // ---- Debrid & On-Device Torrent Scrapers (1:1 Android MainActivity contract) ----
     public string debridStatus() => _debrid.StatusJson();
-    public void setDebridKeys(string rdKey, string tbKey) => _debrid.SetKeys(rdKey, tbKey);
+    public bool setDebridKey(string service, string key)
+        => service is "rd" or "tb" && key != null && _debrid.SetKeys(service == "rd" ? key : null, service == "tb" ? key : null);
     public void setScrapersEnabled(bool on) => _debrid.SetScrapersEnabled(on);
     public void setScraperIndexes(string json) => _scraper.SetIndexes(json);
 
@@ -212,9 +213,27 @@ public sealed class Bridge
     // ---- In-app Windows Auto-Updater (matches Android installApkUpdate contract) ----
     public bool canInstallApks() => true;
     public void openUnknownSources() { }
-    public void installApkUpdate(string url) => _updater.StartDownloadAndInstall(url);
+    public void installPackageUpdate(string version) => _updater.Start(version ?? "");
+    /// <summary>Pages before 1.5.0.195, after a web rollback. The address they send is not used.</summary>
+    public void installApkUpdate(string url) => _updater.StartFromOlderPage();
     public string readyApkVersion() => _updater.ReadyVersion;
-    public void reopenApkInstaller() => _updater.ReopenInstaller();
+    public void reopenApkInstaller() => _updater.Restart();
+    /// <summary>Shows the checked ZIP and the program's folder, for an update by hand.</summary>
+    public bool showUpdatePackage()
+    {
+        string zip = _updater.SavedPackage;
+        if (zip.Length == 0 || !File.Exists(zip)) return false;
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppContext.BaseDirectory.TrimEnd('\\')}\"") { UseShellExecute = false });
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{zip}\"") { UseShellExecute = false });
+            return true;
+        }
+        catch { return false; }
+    }
+    /// <summary>Once after an update was undone: {"version","reason"}, otherwise nothing.</summary>
+    public string takeUndoneUpdate() => UpdateSwap.TakeUndone(AppContext.BaseDirectory) is { } u
+        ? JsonSerializer.Serialize(new { version = u.Version, reason = u.Reason }) : "";
 
     // ---- Diagnostics, Logs & Crash reporting ----
     public void vodLog(string tag, string msg)

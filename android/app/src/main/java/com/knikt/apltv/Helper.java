@@ -78,6 +78,9 @@ final class Helper {
 
     private final Object lock = new Object();
     private String sessionToken = null; private long sessionAt = 0; private int wrong = 0;
+    // the QR code's own key: the phone's form comes encrypted with it (PhoneSeal.java), each submission once
+    private byte[] pairingKey = null;
+    private final java.util.Set<String> submitted = new java.util.HashSet<>();
     // the phone editor (1.0.11): what the app sent, what the phone sends back
     private String editToken = null, editData = null, editSaved = null; private long editAt = 0; private int editWrong = 0;
     private static final long EDIT_MS = 30 * 60 * 1000L;
@@ -498,8 +501,15 @@ final class Helper {
             return;
         }
         if (p.equals("/submit") && post) {
-            JSONObject b = parse(r.body);
+            JSONObject form = parse(r.body);
+            String sealed = form == null ? "" : form.optString("sealed");
+            byte[] key;
+            synchronized (lock) { key = pairingKey; }
+            JSONObject b = parse(PhoneSeal.open(sealed, key));
             if (b == null || !sessionOk(b.optString("k", null))) { wrongCode(); json(out, r, 403, "{\"ok\":0}"); return; }
+            synchronized (lock) {
+                if (key != pairingKey || submitted.size() >= 100 || !submitted.add(sealed)) { json(out, r, 403, "{\"ok\":0}"); return; }
+            }
             JSONObject item = new JSONObject();
             String ty = b.optString("type");
             boolean m3u = "m3u".equals(ty), stalker = "stalker".equals(ty);
@@ -640,13 +650,15 @@ final class Helper {
             JSONArray urls = new JSONArray();
             synchronized (lock) {
                 sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear();
+                pairingKey = new byte[32]; new SecureRandom().nextBytes(pairingKey); submitted.clear();
                 for (String a : lanAddresses()) urls.put("http://" + a + ":" + boundPort + "/?k=" + sessionToken);
-                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"urls\":" + urls + "}");
+                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"urls\":" + urls
+                        + ",\"pairingKey\":" + JSONObject.quote(java.util.Base64.getEncoder().encodeToString(pairingKey)) + "}");
             }
             return;
         }
         // with k: only that session (a late close never ends the code that replaced it)
-        if (p.equals("/session/close")) { String k = r.q.get("k"); synchronized (lock) { if (k == null || k.equals(sessionToken)) { sessionToken = null; pending.clear(); } } json(out, r, 200, "{\"ok\":1}"); return; }
+        if (p.equals("/session/close")) { String k = r.q.get("k"); synchronized (lock) { if (k == null || k.equals(sessionToken)) { sessionToken = null; pairingKey = null; pending.clear(); } } json(out, r, 200, "{\"ok\":1}"); return; }
         if (p.equals("/pending")) {
             if (!sessionOk(r.q.get("k"))) { json(out, r, 200, "{\"items\":[],\"expired\":true}"); return; }
             JSONArray a = new JSONArray();
@@ -887,7 +899,7 @@ final class Helper {
         synchronized (lock) { return sessionToken != null && k != null && k.equals(sessionToken) && System.currentTimeMillis() - sessionAt < SESSION_MS; }
     }
     private void wrongCode() {
-        synchronized (lock) { if (sessionToken != null && ++wrong >= 20) { log("too many wrong phone codes: session closed"); sessionToken = null; pending.clear(); } }
+        synchronized (lock) { if (sessionToken != null && ++wrong >= 20) { log("too many wrong phone codes: session closed"); sessionToken = null; pairingKey = null; pending.clear(); } }
     }
     /* ---------- timeshift: the live channel kept in pieces of about 4 s (60 min or 800 MB at most, in the app's
        cache), read back by the player from /ts/stream.ts?t=<time>, then followed as it comes. One channel at a time:

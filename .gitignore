@@ -38,3 +38,7 @@ ios/AuraTV/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 tools/ui-qa/node_modules/
 tools/qa/results/
 tools/qa/archive/
+
+# .NET build output
+bin/
+obj/

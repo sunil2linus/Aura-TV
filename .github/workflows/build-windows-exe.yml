@@ -1,31 +1,44 @@
 name: Aura TV Windows (x64)
 
-# Builds the portable Aura TV Windows 10/11 desktop app (WebView2 + libmpv hardware player)
-# and publishes aura-tv-windows-x64.zip to the "aura-tv-windows-latest" GitHub Release. Started by hand on another
-# branch, it goes to the "aura-tv-windows-test" pre-release instead, which no app looks at.
+# Builds the portable Aura TV Windows 10/11 desktop app (WebView2 + libmpv hardware player) and runs its self-tests.
+# On aura-tv a second job publishes it to the "aura-tv-windows-latest" GitHub Release, signed when the app trusts a key
+# (windows/SIGNING.md). Started by hand on another branch, it goes to the "aura-tv-windows-test" pre-release instead,
+# which no app looks at. A pull request only builds and tests.
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "windows/**"
+      - "tools/ios-pairing/phone-seal.js"
+      - "tools/windows-update-manifest.py"
+      - ".github/workflows/build-windows-exe.yml"
   push:
     branches: [aura-tv]
     paths:
       - "app/fork-version.txt"
       - "app/config.xml"
       - "windows/**"
+      - "tools/ios-pairing/phone-seal.js"
+      - "tools/windows-update-manifest.py"
       - ".github/workflows/build-windows-exe.yml"
 
 concurrency:
   group: aura-windows-release-${{ github.ref == 'refs/heads/aura-tv' && 'live' || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/aura-tv' }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-x64:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -36,6 +49,7 @@ jobs:
         run: ./windows/fetch-mpv.ps1
 
       - name: Publish portable Aura TV (win-x64)
+        id: build
         shell: pwsh
         run: |
           dotnet publish windows/AuraTV.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist/aura-tv-windows-x64
@@ -53,6 +67,31 @@ jobs:
           Compress-Archive -Path dist/aura-tv-windows-x64/* -DestinationPath dist/aura-tv-windows-x64.zip -Force
           $hash = (Get-FileHash dist/aura-tv-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  aura-tv-windows-x64.zip" | Set-Content -Path dist/SHA256SUMS-windows.txt -Encoding ascii
+          # The program's own version: the web part inside can be newer
+          "version=$([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path dist/aura-tv-windows-x64/AuraTV.dll)).Version)" >> $env:GITHUB_OUTPUT
+
+      - name: An installed copy replaces its own running files, and puts them back
+        shell: pwsh
+        run: |
+          dotnet publish windows/AuraTV.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:Version=9.9.9.9 -o dist/next
+          $target = Join-Path $env:RUNNER_TEMP "Aura TV"
+          Copy-Item dist/aura-tv-windows-x64 $target -Recurse
+          function Ver { [Reflection.AssemblyName]::GetAssemblyName("$target\AuraTV.dll").Version.ToString() }
+          function Aura([string[]]$with) {
+            $p = Start-Process -FilePath "$target\AuraTV.exe" -ArgumentList $with -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$with ended with $($p.ExitCode)" }
+          }
+          $before = Ver
+          Aura "--self-test-prepare", "`"$((Resolve-Path dist/next).Path)`""
+          if ((Ver) -ne $before) { throw "prepare replaced files" }
+          Aura "--self-test-swap"
+          if ((Ver) -ne "9.9.9.9") { throw "swap left $(Ver)" }
+          Aura "--self-test-rollback"
+          if ((Ver) -ne $before) { throw "rollback left $(Ver)" }
+          $a = Get-ChildItem dist/aura-tv-windows-x64 -Recurse -File | Get-FileHash | ForEach-Object Hash | Sort-Object
+          $b = Get-ChildItem $target -Recurse -File -Exclude journal.json, lock | Where-Object FullName -NotMatch '\\\.aura-update\\' | Get-FileHash | ForEach-Object Hash | Sort-Object
+          if (Compare-Object $a $b) { throw "the files differ after the rollback" }
+          "Swap and rollback of a running installation passed ($before, 9.9.9.9, $(Ver))"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -61,33 +100,91 @@ jobs:
             dist/aura-tv-windows-x64.zip
             dist/SHA256SUMS-windows.txt
 
-      - name: GitHub Release "aura-tv-windows-latest"
-        if: github.ref == 'refs/heads/aura-tv'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          $base = ([xml](Get-Content app/config.xml)).widget.version
-          $fork = (Get-Content app/fork-version.txt).Trim()
-          $version = "$base.$fork"
-          gh release view aura-tv-windows-latest *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create aura-tv-windows-latest --title "Aura TV for Windows (x64)" --notes "Portable Aura TV for Windows 10/11 (WebView2 + libmpv hardware D3D11 player)."
-          }
-          gh release upload aura-tv-windows-latest dist/aura-tv-windows-x64.zip dist/SHA256SUMS-windows.txt --clobber
-          gh release edit aura-tv-windows-latest --notes "Aura TV $version for Windows 10/11 (x64 portable, WebView2 + libmpv). Built from $env:GITHUB_SHA."
+  release:
+    name: Release
+    needs: windows-x64
+    if: github.ref == 'refs/heads/aura-tv' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: windows-release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: aura-tv-windows-latest
+      NATIVE: ${{ needs.windows-x64.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Test build, on its own pre-release
-        if: github.ref != 'refs/heads/aura-tv'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
+      - uses: actions/download-artifact@v4
+        with:
+          name: aura-tv-windows-x64
+          path: dist
+
+      - name: Describe the package
         run: |
-          $version = "$(([xml](Get-Content app/config.xml)).widget.version).$((Get-Content app/fork-version.txt).Trim())"
-          Copy-Item dist/aura-tv-windows-x64.zip dist/aura-tv-windows-x64-test.zip
-          gh release view aura-tv-windows-test *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create aura-tv-windows-test --prerelease --target $env:GITHUB_SHA --title "Aura TV test build for Windows" --notes "Not released yet."
-          }
+          (cd dist && sha256sum -c SHA256SUMS-windows.txt)
+          name="aura-tv-windows-x64-$NATIVE"
+          cp dist/aura-tv-windows-x64.zip "dist/$name.zip"
+          python3 tools/windows-update-manifest.py make "dist/$name.zip" "$NATIVE" "$GITHUB_SHA" "dist/$name.json"
+
+      - name: Sign it, when the app trusts a key
+        env:
+          AURA_UPDATE_SIGNING_KEY: ${{ secrets.AURA_UPDATE_SIGNING_KEY }}
+        run: |
+          if python3 tools/windows-update-manifest.py pinned; then
+            python3 tools/windows-update-manifest.py sign "dist/aura-tv-windows-x64-$NATIVE.json"
+          else
+            echo "::notice::No update key is pinned yet: this version is installed by hand (windows/SIGNING.md)"
+          fi
+
+      # The versioned files first, their description last, and only then what points to them. A version that is already
+      # described is never changed: a web-only release keeps the program's version and its package.
+      - name: GitHub Release "aura-tv-windows-latest"
+        run: |
+          set -euo pipefail
+          web="$(python3 -c "import json; print(json.load(open('app/version.json'))['version'])")"
+          name="aura-tv-windows-x64-$NATIVE"
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --title "Aura TV for Windows (x64)" --notes "Portable Aura TV for Windows 10/11 (WebView2 + libmpv hardware D3D11 player)."
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name.json"; then
+            echo "$name is already published"
+          else
+            gh release upload "$TAG" "dist/$name.zip" --clobber
+            if [ -f "dist/$name.json.sig" ]; then gh release upload "$TAG" "dist/$name.json.sig" --clobber; fi
+            mkdir check && gh release download "$TAG" --pattern "$name.zip" --dir check
+            cmp "check/$name.zip" "dist/$name.zip"
+            gh release upload "$TAG" "dist/$name.json"
+          fi
+          gh release upload "$TAG" dist/aura-tv-windows-x64.zip dist/SHA256SUMS-windows.txt --clobber
+          gh release edit "$TAG" --notes "Aura TV $web for Windows 10/11 (x64 portable, WebView2 + libmpv). Built from $GITHUB_SHA."
+
+  test-release:
+    name: Test build, on its own pre-release
+    needs: windows-x64
+    if: github.ref != 'refs/heads/aura-tv' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: aura-tv-windows-x64
+          path: dist
+      - run: |
+          version="$(python3 -c "import json; print(json.load(open('app/version.json'))['version'])")"
+          cp dist/aura-tv-windows-x64.zip dist/aura-tv-windows-x64-test.zip
+          gh release view aura-tv-windows-test >/dev/null 2>&1 ||
+            gh release create aura-tv-windows-test --prerelease --target "$GITHUB_SHA" --title "Aura TV test build for Windows" --notes "Not released yet."
           gh release upload aura-tv-windows-test dist/aura-tv-windows-x64-test.zip --clobber
-          gh release edit aura-tv-windows-test --notes "Test build of Aura TV $version for Windows. Not released yet. Built from $env:GITHUB_SHA."
+          gh release edit aura-tv-windows-test --notes "Test build of Aura TV $version for Windows. Not released yet. Built from $GITHUB_SHA."

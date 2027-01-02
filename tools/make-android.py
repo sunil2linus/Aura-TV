@@ -23,6 +23,9 @@ only), --unsigned only checks that it builds. Keep a copy of the key safe.
 """
 import json, os, re, secrets, shutil, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from phone_pages import protect_form
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 A = os.path.join(ROOT, "app")
 AND = os.path.join(ROOT, "android")
@@ -142,9 +145,13 @@ js = (
     "process.exit(0);"          # service.js keeps a timer running: leave right away
 )
 subprocess.check_call(["node", "-e", js, os.path.join(A, "service", "service.js"), helper_dir])
+seal = open(os.path.join(ROOT, "tools", "ios-pairing", "phone-seal.js"), encoding="utf-8").read()
 for name in ("phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html", "edit-en.html", "edit-fr.html", "edit-pl.html", "edit-it.html"):
-    if '"__APLTV_TOKEN__"' not in open(os.path.join(helper_dir, name), encoding="utf-8").read():
+    text = open(os.path.join(helper_dir, name), encoding="utf-8").read()
+    if '"__APLTV_TOKEN__"' not in text:
         sys.exit(name + ": the code placeholder is missing, update tools/make-android.py")
+    if name.startswith("phone-"):
+        open(os.path.join(helper_dir, name), "w", encoding="utf-8", newline="\n").write(protect_form(text, name, seal))
 
 # ---- Aura TV icon & Android TV Leanback banner are pre-baked in android/app/src/main/res/
 # (mipmap-*/ic_launcher*.png, drawable*/banner.png); keep committed artwork intact. The banner is drawn by

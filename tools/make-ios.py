@@ -19,6 +19,9 @@ import subprocess
 import sys
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from phone_pages import protect_form
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 APP_DIR = os.path.join(ROOT, "app")
 IOS_DIR = os.path.join(ROOT, "ios")
@@ -108,11 +111,7 @@ def stage_helper_pages(output=WEB_ASSETS):
         if '"__APLTV_TOKEN__"' not in text:
             sys.exit(name + ": the code placeholder is missing, update tools/make-ios.py")
         if name.startswith("phone-"):
-            if text.count("x.send(JSON.stringify(b))") != 1 or "<script>var K=" not in text:
-                sys.exit("Unexpected phone form. Refusing to publish an unprotected form.")
-            text = text.replace("<script>var K=", "<script>/*" + license_text + "*/\n" + bundle + "</script><script>var K=")
-            text = text.replace("x.send(JSON.stringify(b))", "try{x.send(window.sealSubmission(b))}"
-                                "catch(e){$('go').disabled=false;$('msg').textContent='Scan the QR code again or enter details on the device.'}")
+            text = protect_form(text, name, "/*" + license_text + "*/\n" + bundle)
             with open(os.path.join(helper_dir, name), "w", encoding="utf-8", newline="\n") as out:
                 out.write(text)
     subprocess.check_call(["node", os.path.join(pairing, "test.cjs"), helper_dir])

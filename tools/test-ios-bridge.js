@@ -350,3 +350,16 @@ updWin.TV.updater.check(false).then(() => {
     console.error(err);
     process.exit(1);
 });
+
+// Picture-in-picture: not offered until the player has a controller for it, and only one place pauses and resumes
+// playback around the background (1.5.0.195).
+{
+    const engine = read("ios/AuraTV/KSPlayerEngine.swift"), bridge = read("ios/AuraTV/WebBridge.swift"), main = read("ios/AuraTV/MainViewController.swift");
+    assert.match(main, /"supportsPiP": false/);
+    assert.doesNotMatch(bridge, /setAutoPiPEnabled/);
+    assert.match(engine, /canStartPictureInPictureAutomaticallyFromInline = false/);
+    const restore = engine.slice(engine.indexOf("func restore()"), engine.indexOf("func release()"));
+    assert.match(restore, /if self\.wantPlay \{ layer\.play\(\) \}/, "a pause made in the background stays");
+    assert.match(engine, /if fromPage && self\.suspended \{ return \}/, "a video that got ready in the background waits");
+    console.log("iOS background playback and picture-in-picture passed");
+}
