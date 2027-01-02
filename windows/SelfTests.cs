@@ -39,6 +39,7 @@ internal static class SelfTests
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
             TestHdrDropProtection();
+            TestSubtitleDrawing();
             TestMpvRuntimeBehavior();
             Console.WriteLine($"AuraTV Windows self-tests passed ({_passed} assertions)");
             return 0;
@@ -748,6 +749,14 @@ internal static class SelfTests
             previous = rgb.X;
         }
         Assert(previous == 1, "Full PQ ramp reaches peak");
+    }
+
+    private static void TestSubtitleDrawing()
+    {
+        foreach (string? text in new[] { "subrip", "ass", "webvtt", "mov_text", "text", "", null })
+            Assert(!MpvPlayer.IsPictureSubtitle(text), "Only the page draws text subtitles: " + text);
+        foreach (string picture in new[] { "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle" })
+            Assert(MpvPlayer.IsPictureSubtitle(picture), "mpv draws picture subtitles: " + picture);
     }
 
     private static void TestMpvRuntimeBehavior()

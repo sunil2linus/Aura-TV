@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.188",
+ "version": "1.5.0.189",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Android turns off True 4K Buffer before leaving SDR conversion when HDR frames drop, and weak integrated GPUs on Windows start with the lighter SDR enhancement.",
+ "notes": "Windows no longer shows the video's own subtitles twice.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.188",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -23,7 +22,7 @@
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.188",
+   "package": "1.5.0.189",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
