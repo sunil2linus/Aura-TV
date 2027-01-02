@@ -1126,6 +1126,7 @@
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
         return items;
     }
+    var auraAt = 0;
     function audioItems() {
         var tr = TV.player.tracks(), audio = tr.filter(function (t) { return t.type === "AUDIO"; }), curA = TV.player.currentTrack("AUDIO");
         var codecs = { "audio/x-ac3": "Dolby Digital", "audio/ac3": "Dolby Digital", "audio/x-eac3": "Dolby Digital Plus", "audio/eac3": "Dolby Digital Plus", "audio/mpeg": "MPEG",
@@ -1153,6 +1154,28 @@
                 label: "Atmos Soundstage",
                 sub: TV.audioStage.summary() + " · Adjust live",
                 run: openStage
+            });
+        }
+        var aura = mode === "vod" && !tsh && TV.player.auraAtmos && TV.player.auraAtmos();
+        if (aura) {
+            items.unshift({
+                label: "Aura Atmos", value: aura.on ? "On" : "Off",
+                sub: aura.on && !aura.rendering && Date.now() - auraAt > 3000 ? "No Atmos objects found in this track right now" :
+                    aura.on ? "3D sound made by Aura TV. Turn off to hear the ordinary sound." :
+                    "Ordinary sound. Turn on to hear Aura TV's 3D sound." + (aura.live ? "" : " The video opens again here."),
+                keep: true,
+                run: function () {
+                    if (mode !== "vod") return;
+                    if (!aura.live) {
+                        lastSeekAt = Date.now();  // this intentional restart is not a bandwidth stall
+                        if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onSeekOrSwitch(vod._traktSession, "engine");
+                    }
+                    var how = TV.player.switchAuraAtmos(aura.on, subsOn && !ext);
+                    TV.toast(!how ? "Atmos switch unavailable" : aura.on ? "Aura Atmos off · Ordinary sound" : "Aura Atmos on");
+                    if (how === "reopened") { closePop(); return; }
+                    auraAt = Date.now();                   // the new decoder needs a moment to say what it found
+                    setTimeout(function () { if (pop && pop.kind === "audio") refreshPop(); }, 3100);
+                }
             });
         }
         // the language you hear now, for the next movies and episodes

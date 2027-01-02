@@ -195,6 +195,8 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         }
     }
 
+    // Off: the player gives Atmos tracks to the ordinary decoder behind this one (Player.setAuraAtmos)
+    private volatile boolean enabled;
     private final Context appCtx;
     private final String bridgePath;
     private volatile AndroidSoundstage.StageProfile stage;
@@ -208,8 +210,9 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     ObjectAudioRenderer(
             Context ctx, Handler eventHandler, AudioRendererEventListener listener,
-            AudioSink sink, AndroidSoundstage.StageProfile initialStage, int initialBassDb) {
+            AudioSink sink, AndroidSoundstage.StageProfile initialStage, int initialBassDb, boolean enabled) {
         super(eventHandler, listener, sink);
+        this.enabled = enabled;
         this.appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         File directory = importedDirectory;
         if (directory == null) directory = new File(this.appCtx.getApplicationInfo().nativeLibraryDir);
@@ -221,6 +224,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     @Override public String getName() { return "AuraObjectAudio"; }
 
     boolean isActive() { return active; }
+    void setEnabled(boolean on) { enabled = on; }
     int getObjectCount() { return active ? objectCount : 0; }
     boolean hasObjects() { return active && (hasObjects || objectCount > 0); }
     String getActiveCodec() { return active ? activeCodec : ""; }
@@ -243,7 +247,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     @Override protected int supportsFormatInternal(Format f) {
         if (!isAvailable(appCtx) || f == null) return C.FORMAT_UNSUPPORTED_TYPE;
-        if (!AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
+        if (!enabled || !AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
         if (f.drmInitData != null || (f.sampleRate != Format.NO_VALUE && f.sampleRate != 48000)) {
             return C.FORMAT_UNSUPPORTED_SUBTYPE;
         }

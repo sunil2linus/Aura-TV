@@ -11,6 +11,19 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var objectAudioTimer = null, brirTimer = null;
+    // The same switch as the player's Audio menu
+    function auraAtmosRow() {
+        var on = TV.pref("auraAtmos") !== "off";
+        return {
+            label: "Aura Atmos", value: on ? "On" : "Off",
+            desc: "On plays Dolby Atmos tracks as 3D sound made by Aura TV on headphones. Off gives them the ordinary sound. Also in the player's Audio menu, to compare while a video plays.",
+            run: function () {
+                TV.setPref("auraAtmos", on ? "off" : "on");
+                try { global.APLAndroid.setAuraAtmos(!on); } catch (e) {}
+                redraw();
+            }
+        };
+    }
     function watchObjectPack() {
         if (objectAudioTimer) return;
         objectAudioTimer = setTimeout(function checkPack() {
@@ -812,6 +825,7 @@
                     });
                 }
             });
+            if ((winMode === "objects" || winMode === "auto") && objectReady && global.APLAndroid.setAuraAtmos) audioRows.push(auraAtmosRow());
             if ((winMode === "objects" || winMode === "auto") && objectReady && TV.audioStage) {
                 var stFields = TV.audioStage.fields;
                 var stVals = TV.audioStage.values();
@@ -999,6 +1013,7 @@
                     }
                 });
             }
+            if (andObjReady && (andMode === "auto" || andMode === "objects") && global.APLAndroid.setAuraAtmos) audioRows.push(auraAtmosRow());
             if (andObjReady && (andMode === "auto" || andMode === "objects") && TV.audioStage) {
                 var aStFields = TV.audioStage.fields;
                 var aStVals = TV.audioStage.values();

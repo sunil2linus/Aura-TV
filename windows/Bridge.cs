@@ -104,6 +104,7 @@ public sealed class Bridge
     public string stats() => _player.StatsJson();
     public string audioDevices() => _player.AudioDevicesJson();
     public string audioStatus() => _player.AudioStatusJson();
+    public bool setAuraAtmos(bool on) => _player.SetAuraAtmos(on);
     public bool adjustAudioStage(string spec) => _player.AdjustAudioStage(spec);
     public bool audioRouteChanged() => _player.AudioRouteChanged();
     public void suspend() => _player.Pause();
