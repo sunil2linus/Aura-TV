@@ -13,6 +13,7 @@
     var TV = global.TV;
     var av = global.webapis && global.webapis.avplay;
     var useAv = !!av && !TV.PREVIEW;
+    var T = TV.t;
     var video = null;
     var cur = null;            // { url, opts, token }
     var token = 0, rect = null, watchdog = null, lastTime = 0, buffering = false;
@@ -601,9 +602,11 @@
                     try { av.setStreamingProperty("AURA_AUDIO_DEVICE", TV.pref("winAudioDevice") || "auto"); } catch (e) {}
                     try { if (TV.audioStage) av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
                     try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
+                    TV.surround.send(opts);
                 } else if (TV.ANDROID) {
                     try { av.setStreamingProperty("AURA_AUDIO_MODE", audioMode()); } catch (e) {}
                     try { av.setStreamingProperty("AURA_ATMOS", atmosRequest); } catch (e) {}
+                    if (!TV.IOS) TV.surround.send(opts);
                     if (!TV.IOS && TV.audioStage && TV.audioStage.packReady && TV.audioStage.packReady()) {
                         try { av.setStreamingProperty("AURA_AUDIO_STAGE", TV.audioStage.spec()); } catch (e) {}
                         try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
@@ -1416,6 +1419,52 @@
             return false;
         }
     };
+
+    /* Aura Surround: ordinary 5.1 and 7.1 on headphones, made by the Android and Windows apps (AuraSurround.java,
+       WindowsSurround.cs). They decide per track and output; this page only says what was asked for and why it runs or not.
+       Apps from before 1.5.0.198 have no "surround" in their status: nothing of it is shown there. */
+    var surroundReasons = {
+        spatial_unknown: function (o) { return T("The system does not say whether its own 3D sound is on for {name}.", { name: o }); },
+        system_spatial: function () { return T("The system's own 3D sound is on, so Aura leaves the sound alone."); },
+        explicit_output: function () { return T("Needs Automatic as the audio output."); },
+        unknown_output: function () { return T("The audio output is not known."); },
+        not_headphones: function () { return T("Only for headphones. Other outputs keep their normal sound."); },
+        underruns: function () { return T("Stopped for this video: the sound could not keep up."); },
+        renderer_error: function () { return T("Stopped for this video: it could not start."); },
+        device: function () { return T("This device is not fast enough."); },
+        device_sdr: function () { return T("This device cannot do it together with the SDR picture."); },
+        decoder_stereo: function () { return T("The decoder on this device only gives two channels for this track."); },
+        sample_rate: function () { return T("This track's sample rate is not supported."); },
+        layout: function () { return T("This track's speaker layout is not supported."); },
+        dry_comparison: function () { return T("Aura Atmos is off: you hear the ordinary sound."); },
+        live: function () { return T("Not used for live TV."); },
+        stereo: function () { return T("This track is stereo."); }
+    };
+    TV.surround = {
+        status: function () {
+            try {
+                if (TV.IOS || !global.APLAndroid || !global.APLAndroid.audioStatus) return null;
+                var s = (JSON.parse(global.APLAndroid.audioStatus() || "{}") || {}).surround;
+                return s && typeof s.processor === "string" ? s : null;
+            } catch (e) { return null; }
+        },
+        bass: function () { var b = TV.pref("surroundBass"); return String((b === "same" ? TV.pref("winBass") : b) || "0"); },
+        spec: function (opts) {
+            return [TV.pref("auraSurround") === "auto" ? "auto" : "off", TV.pref("surroundWidth") === "wide" ? "wide" : "normal",
+                    TV.pref("surroundCenter") === "direct" ? "direct" : "front", TV.surround.bass()].join(",") + (opts && opts._atmosFailed ? ",bed" : "");
+        },
+        send: function (opts) {
+            if (!TV.surround.status() || !global.APLAndroid.property) return;
+            try {
+                global.APLAndroid.property("AURA_SURROUND_OUTPUT", TV.pref("surroundOutput") || "");
+                global.APLAndroid.property("AURA_SURROUND", TV.surround.spec(opts));
+            } catch (e) {}
+        },
+        why: function (s) { var f = s && surroundReasons[s.reason]; return f ? f(s.output || "") : ""; }
+    };
+    TV.onPref(function (k) {
+        if (/^(auraSurround|surroundWidth|surroundCenter|surroundBass|surroundOutput|winBass)$/.test(k)) TV.surround.send(cur && cur.opts);
+    });
 
     TV.player = {
         pictureMode: pictureMode,

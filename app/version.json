@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.197",
+ "version": "1.5.0.198",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Steadier Atmos on headphones: Soundstage and bass stay on in quiet scenes, damaged sound no longer ends Atmos, and your audio track is kept when the output changes.",
+ "notes": "Aura Surround: ordinary 5.1 and 7.1 films play on headphones as if speakers stood around you. Off until you turn it on in Settings or the player's Audio menu.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,19 +12,19 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.197",
+   "package": "1.5.0.198",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.197",
+   "package": "1.5.0.198",
    "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
    "off": true
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.197",
+   "package": "1.5.0.198",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -89,12 +89,12 @@
   "css/tv2.css"
  ],
  "hashes": {
-  "js/lang-fr.js": "2f2db3c30a72bebd442aab3bb3d07e486c1ffe4fa7013cc98297f49865c3655e",
-  "js/lang-es.js": "b42ab4b40853ad18aa68ac34dbac24905c8e00d35f5c51b755b734302dd7265d",
-  "js/lang-pl.js": "8bc068f2457e3ba79be0b037cceb77404f1e46c1e8f1136dc6bf109c41740f22",
-  "js/lang-it.js": "cf76db7f8e309f318cd5384f45fc16348cd1362235968f5f5dd0e928e08c46aa",
+  "js/lang-fr.js": "d85e62d105b47d0858422c1a230984dfadd83ff9834ed0cf46d28f890878dade",
+  "js/lang-es.js": "d88d51739c8ea148bb27a1ebe6f4b5a48a6b6d5afe898272dcd974448a23776b",
+  "js/lang-pl.js": "a3cdf4ce385aef089fe4bca06bc4f3eeeb60f95e098d1e9b62ce403adf3b4642",
+  "js/lang-it.js": "1319e7f11d81bdfd753db62c777ae7f46fe4c12e503c1e385798957aa2c0b493",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
-  "js/core.js": "e317122afc60adb72d622b9a268d966b5a572807b8af20d74cae6af2f4823c32",
+  "js/core.js": "954ca1a16167dd43852629c7b1fbc53b5a925c6daa8acc57ddc344d1f541a80d",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
   "js/android.js": "a9ff1d40ab09288ae0e7bb0248bb46d159e15b101a4ecb83ebecb183e0d7ac3a",
   "js/nav.js": "ac334d7d303f38ca90030fc00eef94f6e058b8bf3402fd91f7d07682529377b3",
@@ -109,7 +109,7 @@
   "js/epg.js": "79d254047763c4eba2ccb0a2fe330d2ac20d736175332d21d910076a20e8d7b6",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "491d720000589f4973d23cf43603e5fbc8568212ea5cc7ea3444e84168c8c1ff",
+  "js/player.js": "798796d26f774c92b2f00b5a382326548e2134fcdd180699f42eae469bbbeb2b",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -130,11 +130,11 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "3ef68f356a28f7297573a3ceaf7ea679c4cb8a619dbce36a0a2720f5abad40f0",
+  "js/settings.js": "7ab4d2fd43382751eff437e9b302721e2ebd3983caa6927f2a975e118a753ad6",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "024f6e65662a9e05c22503e787c93fc9f34c7fb2252a4edd01e6d4cad12c0a18",
+  "js/osd.js": "432046b9b1a84f9bb51dfc607cd7e4b8a2dff93a38d84c40f89fe56a0ad8cb76",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "8a49ffa09a00df8505c56ee0fcd72352447f40dd36db310694d95c3ea2292979",
@@ -142,7 +142,7 @@
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",
   "css/tv.css": "b79f79e45acddc447e6d3af281fed4fa553748915f05f1b133f2b5e670956db4",
-  "css/tv2.css": "7ae44748021ca050531f3d9c2dadd64c581c1d84981f7d022aed2268163fc4fd"
+  "css/tv2.css": "98beb02ef193fb8a613a3c61c22b9009a2459413bc4d3b329400fceb259beed4"
  },
  "body": "<!-- The video plane sits under the page: wherever the page is transparent, the picture shows -->\n    <object id=\"av\" type=\"application/avplayer\"></object>\n    <div id=\"mv\" class=\"mv\"></div>\n\n    <!-- Backdrop: dark gradient, or the artwork of what is selected -->\n    <div id=\"bg\" class=\"bg\"><div id=\"bgImgA\" class=\"bg__img\"></div><div id=\"bgImgB\" class=\"bg__img\"></div><div class=\"bg__scrim\"></div></div>\n\n    <header id=\"top\" class=\"top\">\n        <nav id=\"tabs\" class=\"tabs\"></nav>\n        <div id=\"status\" class=\"status\"><span id=\"clock\" class=\"status__clock\">09:41</span></div>\n    </header>\n\n    <main id=\"views\" class=\"views\">\n        <section id=\"v-home\" class=\"view view--home\"></section>\n        <section id=\"v-live\" class=\"view view--live\"></section>\n        <section id=\"v-guide\" class=\"view view--guide\"></section>\n        <section id=\"v-sports\" class=\"view view--sports\"></section>\n        <section id=\"v-movies\" class=\"view view--vod\"></section>\n        <section id=\"v-series\" class=\"view view--vod\"></section>\n        <section id=\"v-search\" class=\"view view--search\"></section>\n        <section id=\"v-settings\" class=\"view view--settings\"></section>\n    </main>\n\n    <section id=\"detail\" class=\"detail\"></section>\n    <section id=\"match\" class=\"match\"></section>\n    <section id=\"sfav\" class=\"sfav\"></section>\n    <section id=\"person\" class=\"person\"></section>\n    <section id=\"osd\" class=\"osd\"></section>\n    <section id=\"mvui\" class=\"mvui\"></section>\n    <section id=\"sheet\" class=\"sheet\"></section>\n\n    <div id=\"menu\" class=\"menu\"><div class=\"menu__panel\"></div></div>\n    <div id=\"alert\" class=\"alert\"></div>\n    <div id=\"toast\" class=\"toast\" aria-live=\"polite\"></div>\n    <div id=\"boot\" class=\"boot\"><div class=\"boot__logo\"><span class=\"boot__mark\">Aura</span><span class=\"boot__tv\">TV</span></div><div id=\"bootMsg\" class=\"boot__msg\"></div></div>\n    <input id=\"ime\" class=\"ime\" type=\"text\" autocomplete=\"off\" autocorrect=\"off\" autocapitalize=\"off\" spellcheck=\"false\">"
 }
