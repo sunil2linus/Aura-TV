@@ -657,7 +657,7 @@
                 label: "VOD Player Engine",
                 value: engine === "exo_sdr" ? "ExoPlayer SDR (Experimental)" : "ExoPlayer (Default)",
                 acc: "chevron",
-                desc: canSdr ? "Default keeps native HDR and Dolby Vision. Experimental maps HEVC HDR10 and compatible Dolby Vision P7/P8 base layers to SDR. P5, HLG and AV1/VP9 HDR use native playback." :
+                desc: canSdr ? "Default keeps native HDR and Dolby Vision. Experimental maps HEVC HDR10 and compatible Dolby Vision P7/P8 base layers to SDR. P5 always uses native playback, and so do HLG and AV1/VP9 HDR unless they are turned on below." :
                     "Experimental SDR requires the updated Android app and Android 10 or newer.",
                 run: function () {
                     if (TV.pref("vodPlayer") !== engine) TV.setPref("vodPlayer", engine);
@@ -677,6 +677,11 @@
                         run: function () { choose(field.label, field.key, field.options, null, v); } });
                 });
                 sdrRows(playbackRows, null);
+                TV.hdrFormats().forEach(function (f) {
+                    var on = TV.pref(f[1]) === "on";
+                    playbackRows.push({ label: f[2], value: on ? T("On") : T("Off"), acc: "chevron", desc: T("Experimental.") + " " + f[3],
+                        run: function () { choose(f[2], f[1], [["off", T("Off")], ["on", T("On")]], null, on ? "on" : "off"); } });
+                });
                 var uhdChoices = [
                     ["native", "Native 4K / Default Player (Default)"],
                     ["supersample", "Experimental 1080p (4K Supersampled)"]

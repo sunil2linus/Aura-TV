@@ -1373,6 +1373,21 @@
             "Compare the same Profile 7 video with or without Dolby Vision metadata."));
         return items;
     }
+    /* What happens to an HDR picture in the SDR engine, and why nothing does. The player sends stable names. */
+    function hdrPathRows(p, row) {
+        if (!p) return;
+        var name = { hlg: "HLG", pq: "HDR10" }[p.signal];
+        var why = {
+            off_hlg: T("HLG to SDR is off in Settings"), off_vp9: T("VP9 HDR to SDR is off in Settings"), off_av1: T("AV1 HDR to SDR is off in Settings"),
+            dv_profile: T("This Dolby Vision profile has no HDR10 picture inside"), conflict: T("The video describes its colors in two different ways"),
+            profile: T("This kind of HDR video is not supported"), "protected": T("Protected video")
+        }[p.code];
+        if (p.converts && name) row(T("HDR conversion"), T("{name} to SDR", { name: name }));
+        else if (why) row(T("HDR conversion"), T("Not converted: {why}", { why: why }));
+        if (!p.converts || !+p.peak) return;
+        row(T("HDR peak"), T("{n} nits", { n: p.peak }) + " \u00b7 " + ({ maxcll: T("from the film (MaxCLL)"), mastering: T("from the film (mastering screen)"),
+            reference: T("HLG reference") }[p.peakSource] || T("full range")));
+    }
     function infoItems() {
         var s = TV.player.stats() || {}, items = [];
         if (TV.WINDOWS) items = windowsPictureItems(s);
@@ -1400,6 +1415,7 @@
         row(T("Video Format"), vf);
         if (s.sdrOutput) row("Video output", s.sdrOutput);
         if (s.sdrDetection) row("SDR detection", s.sdrDetection);
+        hdrPathRows(s.hdrPath, row);
         if (s.sdrBuffer) row("SDR Buffer", TV.WINDOWS ? String(s.sdrBuffer)
             .replace("R10G10B10A2_UNORM", "10-bit RGB").replace("RGB_FULL_G22_NONE_P", "Full G2.2 · Rec.") : s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
