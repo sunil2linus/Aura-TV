@@ -66,7 +66,7 @@ def main():
         ("tools/SurroundProcessorChecks.java", "com.knikt.apltv.SurroundProcessorChecks"),
     ]
     with tempfile.TemporaryDirectory() as out_dir:
-        sources = [str(ROOT / src) for src, _ in checks]
+        sources = [str(ROOT / src) for src, _ in checks] + [str(ROOT / "tools/android-stubs/android/util/SparseArray.java")]
         cmd = ["javac", "--release", "17", "-encoding", "UTF-8", "-cp", cp, "-d", out_dir] + sources
         r = subprocess.run(cmd, cwd=ROOT)
         if r.returncode != 0:
