@@ -1,0 +1,52 @@
+# Aura Surround's routing table, checked on Android (tools/AuraSurroundChecks.java) and Windows (windows/SurroundTests.cs).
+# What differs from: on, auto, headphones, no objects, system effect off, film, 6 channels from the decoder at 48 kHz -> processor, reason
+surround		
+surround		source=8 decoded=8
+surround		rate=44100
+surround		rate=96000
+surround		rate=0
+surround		source=0
+surround		decoded=0
+surround		spatial=unknown allowed=1
+surround		sdr=1
+ordinary	off	on=0
+ordinary	off	on=0 decoded=2 source=2
+ordinary	off	on=0 spatial=unknown
+ordinary	dry_comparison	dry=1
+ordinary	dry_comparison	dry=1 objects=1
+ordinary	explicit_output	mode=stereo
+ordinary	explicit_output	mode=pcm
+ordinary	explicit_output	mode=objects
+ordinary	explicit_output	mode=passthrough route=hdmi
+ordinary	explicit_output	mode=hrtf
+ordinary	explicit_output	mode=spatial
+ordinary	not_headphones	route=hdmi
+ordinary	not_headphones	route=speaker
+ordinary	not_headphones	route=hdmi on=0
+ordinary	unknown_output	route=unknown
+system	system_spatial	spatial=on
+system	system_spatial	spatial=on on=0
+ordinary	spatial_unknown	spatial=unknown
+objects	objects	objects=1
+objects	objects	objects=1 mode=objects
+objects	objects	objects=1 on=0
+objects	objects	objects=1 failed=underruns
+ordinary	live	live=1
+ordinary	underruns	failed=underruns
+ordinary	renderer_error	failed=renderer_error
+ordinary	device	capable=0
+ordinary	device_sdr	capableWithSdr=0 sdr=1
+surround		capableWithSdr=0 sdr=0
+ordinary	waiting	source=0 decoded=0
+ordinary	stereo	source=2 decoded=2
+ordinary	stereo	source=1 decoded=1
+ordinary	stereo	source=2 decoded=0
+ordinary	decoder_stereo	source=6 decoded=2
+ordinary	decoder_stereo	source=8 decoded=2
+ordinary	layout	decoded=3
+ordinary	layout	decoded=5
+ordinary	layout	decoded=7
+ordinary	layout	decoded=12
+ordinary	layout	knownLayout=0
+ordinary	sample_rate	rate=192000
+ordinary	sample_rate	rate=32000
