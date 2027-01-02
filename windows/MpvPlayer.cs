@@ -1237,6 +1237,7 @@ internal sealed partial class MpvPlayer : IDisposable
         if (_isLive)
         {
             ResetPicturePropertiesInternal();
+            if (!_isHdrSource) ApplySdrBase();
             return;
         }
         if (string.IsNullOrWhiteSpace(values)) values = DefaultToneString;
@@ -1292,23 +1293,13 @@ internal sealed partial class MpvPlayer : IDisposable
                 ClearLut();
                 // Restore HDR tone-mapping defaults cleanly so previous HDR sessions cannot leak.
                 bool defaultPeak = ShouldUseHdrComputePeak(true, "", _gpuInfo.IsLowPowerIntegrated);
-                _activeTargetPeak = 135;
                 _activeAdaptive = true;
                 _activeComputePeak = defaultPeak;
                 _api.mpv_set_property_string(_mpv, "hdr-compute-peak", defaultPeak ? "yes" : "no");
-                _api.mpv_set_property_string(_mpv, "target-peak", "135");
+                ApplySdrBase();
                 _api.mpv_set_property_string(_mpv, "hdr-contrast-recovery", "0");
 
-                int detail = v.Length >= 10 && int.TryParse(v[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dp) ? Math.Clamp(dp, 0, 100) : 0;
-                int contrast = v.Length >= 10 && int.TryParse(v[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cp) ? Math.Clamp(cp, 0, 100) : 0;
-                int vibrance = v.Length >= 10 && int.TryParse(v[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int vp) ? Math.Clamp(vp, 0, 100) : 0;
-                int deband = v.Length >= 10 && int.TryParse(v[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dbp) ? Math.Clamp(dbp, 0, 100) : 0;
-                string qual = v.Length >= 11 ? v[10] : "auto";
-                int tier = WindowsSdrShader.ResolveTier(qual, _gpuInfo.IsLowPowerIntegrated);
-
-                int brightness = v.Length >= 12 && int.TryParse(v[11], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bp)
-                    ? Math.Clamp(bp, 0, 100) : 0;
-                ApplySdr(detail, contrast, vibrance, deband, tier, brightness);
+                ApplySdr(PlanSdr(v));
             }
         }
         catch { }
@@ -1417,7 +1408,8 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["buffered"] = Math.Round(buffered, 1),
                 ["sdrOutput"] = sdrOutput,
                 ["sdrColor"] = AutomaticColor && !_isLive ? "Automatic (mpv)" : _guard.Temporary709
-                    ? "Rec.709 · temporary" : $"Requested: {GamutDisplayLabel(activeGamut)}",
+                    ? "Rec.709 · temporary" : !_isHdrSource && _sdrTransfer == "bt.1886"
+                    ? "Requested: Rec.709 · source transfer unchanged" : $"Requested: {GamutDisplayLabel(activeGamut)}",
                 ["videoSync"] = _api.GetString(_mpv, "video-sync") ?? "",
                 ["hdrGuard"] = _lutActive ? "Wide gamut · 3D LUT" :
                     _guard.Current == WindowsDropGuard.Stage.Neutral ? "Efficient · trims paused" :
@@ -1462,9 +1454,19 @@ internal sealed partial class MpvPlayer : IDisposable
                 profile > 0 && hdr == "Dolby Vision" ? $"Dolby Vision P{profile}" : hdr;
             else if (!_isLive)
             {
-                o["sdrQuality"] = SdrStatus;
+                o["sdrQuality"] = SdrStatus + (_sdrPlan.TierReasonLabel.Length > 0 ? " · " + _sdrPlan.TierReasonLabel : "");
+                if (_activeSdrEnhance)
+                {
+                    o["sdrScene"] = _sdrPlan.SceneLabel;
+                    if (_sdrRequest.Detail > 0 && !_sdrSpatial) o["sdrPaused"] = "Detail";
+                }
+                string size = SourceToOutput(_api.GetString(_mpv, "osd-dimensions"), w, h);
+                if (size.Length > 0) o["sdrSize"] = size;
+                string levels = _api.GetString(_mpv, "video-params/colorlevels") ?? "";
+                if (levels.Length > 0) o["sdrRange"] = levels == "full" ? "Full" : "Limited, expanded once";
                 o["sdrGuard"] = _guard.Sdr switch
                 {
+                    WindowsDropGuard.SdrStage.High => "High for smooth playback",
                     WindowsDropGuard.SdrStage.Performance => "Performance for smooth playback",
                     WindowsDropGuard.SdrStage.ColorOnly => "Detail and de-banding paused",
                     WindowsDropGuard.SdrStage.Paused => "SDR enhancement paused",
@@ -1661,6 +1663,7 @@ internal sealed partial class MpvPlayer : IDisposable
                                     || txt.Contains("hook", StringComparison.OrdinalIgnoreCase)))
                             {
                                 _lastShaderError = txt.Trim();
+                                OnShaderError();
                             }
                             string fmt = _confirmedSwapchainFormat;
                             string csp = _confirmedSwapchainColorspace;
@@ -1779,13 +1782,26 @@ internal sealed partial class MpvPlayer : IDisposable
                         ApplySubtitleVisibility();
                     }
                     else if ((name == "video-params/gamma" || name == "video-params/colormatrix" ||
-                        name == "video-params/primaries" || name == "current-tracks/video/dolby-vision-profile") && _prepared && !_isLive)
+                        name == "video-params/primaries" || name == "current-tracks/video/dolby-vision-profile") && _prepared)
                     {
                         string g = _api.GetString(_mpv, "video-params/gamma") ?? "";
                         string m = _api.GetString(_mpv, "video-params/colormatrix") ?? "";
                         double pk = _api.GetDouble(_mpv, "video-params/sig-peak");
                         string kind = DetectHdrKind(g, m, pk, DolbyProfile, _baseLayer);
                         bool nextHdr = !string.IsNullOrEmpty(kind);
+                        if (_isLive)
+                        {
+                            // A channel can name its colors only after the first frame, or change them later.
+                            lock (_lock)
+                            {
+                                if (sess != _session || !_prepared) break;
+                                _hdrKind = kind;
+                                if (nextHdr == _isHdrSource && (nextHdr || SdrTransfer() == _sdrTransfer)) break;
+                                _isHdrSource = nextHdr;
+                                ApplyToneString("");
+                            }
+                            break;
+                        }
                         if (nextHdr != _isHdrSource || !string.Equals(kind, _hdrKind, StringComparison.Ordinal)
                             || (_lutActive && !SupportsHdrLut()))
                         {
@@ -1800,13 +1816,14 @@ internal sealed partial class MpvPlayer : IDisposable
                         }
                         // FILE_LOADED may precede the first decoded frame. Retry
                         // the plane selection without resetting drop protection.
-                        else if (!nextHdr && _activeSdrEnhance && _gpuInfo.IsLowPowerIntegrated)
+                        else if (!nextHdr)
                         {
                             lock (_lock)
                             {
                                 if (sess != _session || !_prepared) break;
-                                if (_fastSdrEligible != CanUseFastSdr(m))
+                                if (_activeSdrEnhance && _gpuInfo.IsLowPowerIntegrated && _fastSdrEligible != CanUseFastSdr(m))
                                     ApplyToneString(_pendingTone);
+                                else RefreshSdrPlan();
                             }
                         }
                     }
@@ -1816,6 +1833,7 @@ internal sealed partial class MpvPlayer : IDisposable
                         if (lateFps > 0 && Math.Abs(lateFps - Volatile.Read(ref _lastVideoFps)) > 0.05)
                         {
                             Volatile.Write(ref _lastVideoFps, lateFps);
+                            lock (_lock) { if (sess == _session) RefreshSdrPlan(); }
                             if (_prepared && _afrMode == "always" && _isFullscreen())
                                 _displayRefresh.MatchFrameRate(_hwnd, lateFps);
                         }

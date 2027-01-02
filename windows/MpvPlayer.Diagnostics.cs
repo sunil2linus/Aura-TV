@@ -25,6 +25,26 @@ internal sealed partial class MpvPlayer
         catch (Exception e) when (e is JsonException or InvalidOperationException) { return ""; }
     }
 
+    // For the self-test only: what this mpv build really draws, and the scene level it measured.
+    internal double TestPosition => _api.GetDouble(_mpv, "time-pos");
+    internal void TestSet(string name, string value) => _api.mpv_set_property_string(_mpv, name, value);
+    internal int TestCommand(params string[] args) => _api.Command(_mpv, args);
+    internal void TestShader(string glsl) { lock (_lock) ApplyUserShader("aura-selftest", glsl); }
+
+    // The picture itself, without the black borders around it.
+    internal static string SourceToOutput(string? json, int sourceW, int sourceH)
+    {
+        if (string.IsNullOrWhiteSpace(json) || sourceW <= 0 || sourceH <= 0) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            int Get(string key) => doc.RootElement.TryGetProperty(key, out var v) && v.TryGetInt32(out int x) ? x : 0;
+            int w = Get("w") - Get("ml") - Get("mr"), h = Get("h") - Get("mt") - Get("mb");
+            return w <= 0 || h <= 0 ? "" : $"{sourceW} × {sourceH} → {w} × {h}";
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return ""; }
+    }
+
     private string ReadSurface(int w, int h) =>
         DescribeSurface(_api.GetString(_mpv, "osd-dimensions"), w, h);
 

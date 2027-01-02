@@ -30,6 +30,7 @@ try
 {
     HelperTests.Run(Assert);
     UpdateTests.Run(Assert);
+    SdrTests.Run(Assert);
     Console.WriteLine($"Portable Windows checks passed ({passed} assertions)");
     return 0;
 }

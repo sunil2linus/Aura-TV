@@ -564,14 +564,7 @@ internal static class SelfTests
         Assert(MpvPlayer.ParseVoPassesMs("""{"fresh":[{"avg":2500000}],"redraw":[{"avg":1200000}]}""", "redraw") == 1.2,
             "Redraw timing independently measured");
 
-        foreach (string preset in new[] { "auto", "perf" })
-            Assert(!WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.ResolveTier(preset, true), true, WindowsDropGuard.SdrStage.Original),
-                "Weak iGPU starts " + preset + " on the light SDR path");
-        Assert(WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.TierHigh, true, WindowsDropGuard.SdrStage.Original) &&
-            WindowsSdrShader.UsesSceneMeter(50, WindowsSdrShader.TierPerformance, false, WindowsDropGuard.SdrStage.Original),
-            "Manual quality and stronger GPUs keep adaptive contrast");
-        Assert(!WindowsSdrShader.UsesSceneMeter(0, 3, false, WindowsDropGuard.SdrStage.Original) &&
-            !WindowsSdrShader.UsesSceneMeter(50, 1, false, WindowsDropGuard.SdrStage.Performance), "No meter without contrast or under load");
+        SdrTests.Run(Assert);
 
         var recovery = new WindowsDropGuard();
         Assert(recovery.AdvanceSdr(1, false, true, adaptive: true) &&
@@ -595,8 +588,10 @@ internal static class SelfTests
 
         var guard = new WindowsDropGuard();
         Assert(!guard.AdvanceSdr(0, false, false), "No SDR fallback with enhancement off");
-        Assert(guard.AdvanceSdr(3, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.Performance,
-            "Cinema Pro first switches to Performance");
+        Assert(guard.AdvanceSdr(3, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.High,
+            "Cinema Pro first switches to High");
+        Assert(guard.AdvanceSdr(2, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.Performance,
+            "High then switches to Performance");
         Assert(guard.AdvanceSdr(1, true, true) && guard.Sdr == WindowsDropGuard.SdrStage.ColorOnly,
             "Keep color and skip neighborhood filters");
         Assert(guard.AdvanceSdr(1, false, true) && guard.Sdr == WindowsDropGuard.SdrStage.Paused &&
@@ -851,9 +846,11 @@ internal static class SelfTests
             Assert(player.ToneSession() == sess && player.StatsJson().Contains("Performance (Tier 1)"), "Comparison restores the same session and settings");
             player.SetProperty("AURA_WIN_PICTURE", "mpv");
 
+            TestSdrPicture(player, preparedEv, tmpDir);
+
             // 2. Session isolation: open Live TV without setting AURA_SDR_TONE or AURA_SDR_GAMUT
             preparedEv.Reset();
-            player.OpenSession(y4m, 2);
+            player.OpenSession(y4m, 4);
             player.SetProperty("AURA_IS_LIVE", "1");
             player.Prepare();
             Assert(preparedEv.Wait(8000), "Real libmpv Live TV session prepares within 8s");
@@ -863,7 +860,7 @@ internal static class SelfTests
             Assert(player.ToneSession() == 0, "Live TV session does not expose VOD tone controls");
             string liveStats = player.StatsJson();
             Assert(!liveStats.Contains("winPicture") && !liveStats.Contains("mpv default"), "Live TV clears the comparison");
-            Assert(liveStats.Contains("Rec.709 G2.2") && !liveStats.Contains("Display-P3"), "Live TV does not inherit VOD wide gamut");
+            Assert(liveStats.Contains("Rec.709") && !liveStats.Contains("Display-P3"), "Live TV does not inherit VOD wide gamut");
             Assert(!liveStats.Contains("Tier 1") && !liveStats.Contains("Tier 2") && !liveStats.Contains("Tier 3"), "Live TV does not inherit VOD SDR Cinema shaders");
 
             // 3. Audio devices & status JSON are valid during live runtime
@@ -884,5 +881,109 @@ internal static class SelfTests
         {
             try { Directory.Delete(tmpDir, true); } catch { }
         }
+    }
+
+    /// <summary>What the shipped mpv really draws for SDR: the neutral picture, the projector lift, and a scene meter that
+    /// remembers the frame before. Everything else about these shaders is checked without a GPU.</summary>
+    private static void TestSdrPicture(MpvPlayer player, ManualResetEventSlim prepared, string dir)
+    {
+        const int size = 64;
+        string Clip(string name, int frames, Func<int, int, byte> luma)
+        {
+            string path = Path.Combine(dir, name + ".y4m");
+            using var fs = File.Create(path);
+            fs.Write(System.Text.Encoding.ASCII.GetBytes($"YUV4MPEG2 W{size} H{size} F24:1 Ip A1:1 C420jpeg\n"));
+            byte[] chroma = new byte[size * size / 2];
+            Array.Fill(chroma, (byte)128);
+            for (int n = 0; n < frames; n++)
+            {
+                fs.Write("FRAME\n"u8);
+                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) fs.WriteByte(luma(n, x));
+                fs.Write(chroma);
+            }
+            return path;
+        }
+        void Open(string clip, int session, string tone)
+        {
+            prepared.Reset();
+            player.OpenSession(clip, session);
+            player.SetProperty("AURA_WIN_PICTURE", "aura");
+            player.SetProperty("AURA_IS_LIVE", "0");
+            player.SetProperty("AURA_SDR_GAMUT", "bt709");
+            player.SetProperty("AURA_SDR_TONE", tone);
+            player.SetProperty("AURA_AFR", "off");
+            player.Prepare();
+            Assert(prepared.Wait(8000), "SDR picture clip prepares");
+            player.TestSet("dither-depth", "no");
+            player.TestSet("screenshot-high-bit-depth", "no");
+            player.TestSet("keep-open", "yes");
+            player.Play();
+            Thread.Sleep(300);
+            player.Pause();
+            Thread.Sleep(200);
+        }
+        int shots = 0;
+        int[] Row()
+        {
+            string png = Path.Combine(dir, $"shot{shots++}.png");
+            Assert(player.TestCommand("screenshot-to-file", png, "window") >= 0, "mpv captures its output");
+            using var image = new System.Drawing.Bitmap(png);
+            Assert(image.Width == size, "Captured at source size: " + image.Width);
+            return Enumerable.Range(0, 16).Select(i => (int)image.GetPixel(i * 4 + 2, size / 2).G).ToArray();
+        }
+
+        // Sixteen gray bars from black to white. Each must come out as the code it went in as.
+        byte Bar(int i) => (byte)Math.Round(16 + 219 * i / 15.0);
+        int[] want = Enumerable.Range(0, 16).Select(i => (int)Math.Round((Bar(i) - 16) * 255 / 219.0)).ToArray();
+        string bars = Clip("bars", 48, (_, x) => Bar(x / 4));
+        Open(bars, 2, "auto,75,0,22,0,0");
+        int[] neutral = Row();
+        Console.WriteLine("SDR neutral: " + string.Join(" ", neutral) + " source: " + string.Join(" ", want));
+        Assert(neutral.Zip(want).All(p => Math.Abs(p.First - p.Second) <= 1), "SDR without effects leaves as it came in");
+        Assert(neutral[0] == 0 && neutral[15] == 255, "Exact black and white");
+        Assert(player.AdjustTone(player.ToneSession(), "auto,75,0,22,0,0,0,50,0,0,high,60"), "Projector lift applies");
+        Thread.Sleep(400);
+        int[] lifted = Row();
+        Console.WriteLine("SDR lifted:  " + string.Join(" ", lifted));
+        Assert(lifted[0] == 0 && lifted[15] == 255 && lifted.Zip(lifted.Skip(1)).All(p => p.First < p.Second), "Lift keeps black, white and every step");
+        Assert(lifted.Zip(neutral).All(p => p.First >= p.Second) && lifted[7] > neutral[7] + 8, "Lift never darkens");
+        using (var st = JsonDocument.Parse(player.StatsJson()))
+        {
+            string Stat(string key) => st.RootElement.TryGetProperty(key, out var v) ? v.GetString() ?? "" : "";
+            Console.WriteLine($"SDR stats: {Stat("sdrQuality")} | {Stat("sdrScene")} | {Stat("sdrSize")} | {Stat("sdrRange")} error=\"{player.LastShaderError}\"");
+            Assert(Stat("sdrScene") == "Auto · running", "The scene meter runs on this mpv build: " + player.LastShaderError);
+            Assert(Stat("sdrQuality").Contains("High (Tier 2)") && Stat("sdrSize") == "64 × 64 → 64 × 64" && Stat("sdrRange").Length > 0, "Stream Info names size, range and quality");
+        }
+        Assert(player.AdjustTone(player.ToneSession(), "auto,75,0,22,0,0,0,50,0,0,high,60,fixed") &&
+            player.StatsJson().Contains("\"sdrScene\":\"Fixed\""), "Fixed turns the meter off");
+
+        // The picture gets brighter at frame 6, too little for a scene cut. A meter without memory would jump at once.
+        string step = Clip("step", 48, (n, _) => n < 6 ? (byte)102 : (byte)123);
+        Open(step, 3, "auto,75,0,22,0,0");
+        player.TestShader(WindowsSdrShader.BuildMeterProbe());
+        double Target(byte y) => .5 + 1.5 * (Math.Sqrt(Math.Pow((y - 16) / 219.0, 2.4)) - .42426);
+        double low = Target(102), high = Target(123);
+        player.TestCommand("seek", "0", "absolute+exact");
+        Thread.Sleep(500);
+        var levels = new List<(double Time, double Level)>();
+        for (int i = 0; i < 20; i++)
+        {
+            levels.Add((player.TestPosition, Row()[8] / 255.0));
+            player.TestCommand("frame-step");
+            Thread.Sleep(120);
+        }
+        Console.WriteLine($"Scene meter {low:0.000}->{high:0.000}: " + string.Join(" ", levels.Select(l => $"{l.Time:0.000}={l.Level:0.000}")));
+        foreach (var (time, level) in levels)
+        {
+            int frames = (int)Math.Round(time * 24) - 5;  // frames since the change, counting the first
+            double expected = frames <= 0 ? low : high - (high - low) * Math.Exp(-frames / 24.0 / .15);
+            Assert(Math.Abs(level - expected) < .02, $"Scene level at {time:0.000} s is {level:0.000}, expected {expected:0.000}");
+        }
+        Assert(levels.Count(l => l.Level > low + .02 && l.Level < high - .02) >= 3, "The scene meter remembers the frame before");
+        player.TestCommand("seek", "0", "absolute+exact");
+        Thread.Sleep(500);
+        Assert(Math.Abs(Row()[8] / 255.0 - low) < .02, "A seek back starts the meter again");
+        player.TestSet("keep-open", "no");
+        player.TestSet("dither-depth", "auto");
     }
 }

@@ -112,6 +112,8 @@ public sealed class Bridge
 
     // ---- Live picture tuning (wired to libmpv) ----
     public bool supportsSdrBrightness() => true;
+    // Picture choices an older app does not know. The page sends them only when they are listed here.
+    public string sdrFeatures() => "scene";
     public bool previewSdrSplit(int session, string values) => _player.AdjustTone(session, values, split: true);
     public int toneSession() => _player.ToneSession();
     public string toneMode() => _player.ToneMode();

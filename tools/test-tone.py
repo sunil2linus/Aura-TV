@@ -1,6 +1,7 @@
 """Numerical regression checks for RgbToneMap's linear-light curve and soft gamut boundary."""
 from math import isclose
 from pathlib import Path
+import sys
 
 shader = (Path(__file__).resolve().parents[1] / "android/app/src/main/java/com/knikt/apltv/RgbToneMap.java").read_text(encoding="utf-8")
 for fragment in ["203.0 * (1.0 - uWhite)", "1.0 + 0.46 * uAdaptive * scene", "over + 0.15", "36.0 * gray", "uMid * gray", "uGamma - 1.0"]:
@@ -102,3 +103,69 @@ for row in reference:
     y *= 1 + .8 * brightness / 100 * (1 - y)
     assert isclose(y, expected, abs_tol=1e-8), row
 print("24 shared SDR reference levels passed")
+
+
+# Colors: the limiter stops vibrance at the first channel that reaches black or white. sdr-color-reference.csv is the
+# shared expectation (encoded input and output): this model, the Windows LUT curve and both shaders. --write remakes it.
+def smooth(a, b, x):
+    t = min(1, max(0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
+def luma(c):
+    return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+
+
+def enhance(rgb, contrast, brightness, vibrance, pro):
+    lin = [v ** 2.2 for v in rgb]
+    gain = 1 + contrast / 100 * (1 - max(lin)) * (.20 + .42 * smooth(.28, .82, luma(lin)))
+    lin = [v * gain for v in lin]
+    gain = 1 + .8 * brightness / 100 * (1 - max(lin))
+    lin = [v * gain for v in lin]
+    y, hi, lo = luma(lin), max(lin), min(lin)
+    sat = (hi - lo) / hi if hi > 1e-4 else 0
+    skin = smooth(0, .12, lin[0] - lin[1]) * smooth(0, .08, lin[1] - lin[2]) * (1 - smooth(.45, .80, sat))
+    boost = vibrance / 100 * .38 * smooth(.012, .085, y) * (1 - sat * .75) * (1 - .72 * skin)
+    if pro:
+        boost *= 1 + .45 * (1 - skin) * (1 - smooth(.35, .85, sat))
+    boost = min(boost, max(0, min((1 - hi) / max(hi - y, 1e-4), lo / max(y - lo, 1e-4))))
+    return [min(1, max(0, y + (v - y) * (1 + boost))) ** (1 / 2.2) for v in lin]
+
+
+COLORS = {"black": (0, 0, 0), "white": (1, 1, 1), "gray": (.46, .46, .46), "red": (1, 0, 0), "soft red": (.9, .25, .2),
+          "cyan": (0, 1, 1), "soft cyan": (.3, .85, .9), "near-black blue": (.02, .02, .12), "navy": (.05, .1, .35),
+          "skin": (.8, .6, .5), "foliage": (.35, .45, .25), "sky": (.45, .65, .9), "bright yellow": (.98, .96, .4)}
+SETTINGS = [(50, 0, 40), (90, 0, 80), (0, 60, 20), (100, 100, 100)]
+rows = [",".join([name] + ["%g" % v for v in rgb] + [str(v) for v in setting] + [str(pro)] +
+                 ["%.6f" % v for v in enhance(rgb, *setting, pro)])
+        for name, rgb in COLORS.items() for setting in SETTINGS for pro in (0, 1)]
+color_file = Path(__file__).with_name("sdr-color-reference.csv")
+text = "name,r,g,b,contrast,brightness,vibrance,pro,outR,outG,outB\n" + "\n".join(rows) + "\n"
+if "--write" in sys.argv:
+    color_file.write_text(text, encoding="utf-8")
+assert color_file.read_text(encoding="utf-8") == text, "run test-tone.py --write"
+for name, rgb in COLORS.items():
+    for contrast, brightness, vibrance in SETTINGS:
+        for pro in (0, 1):
+            plain = [v ** 2.2 for v in enhance(rgb, contrast, brightness, 0, pro)]
+            strong = [v ** 2.2 for v in enhance(rgb, contrast, brightness, vibrance, pro)]
+            assert isclose(luma(plain), luma(strong), abs_tol=1e-9), "vibrance keeps brightness: " + name
+            assert luma(plain) >= luma([v ** 2.2 for v in rgb]) - 1e-12, "never darker than the source: " + name
+            order = sorted(range(3), key=lambda i: plain[i])
+            assert all(strong[a] <= strong[b] + 1e-9 for a, b in zip(order, order[1:])), "hue order: " + name
+            if len(set(rgb)) == 1:
+                assert max(strong) - min(strong) < 1e-9, "neutral stays neutral: " + name
+# A gradient into full color must not fold back or clip to a flat patch.
+for channel in range(3):
+    last = -1
+    for step in range(1025):
+        rgb = [.35] * 3
+        rgb[channel] = .35 + .65 * step / 1024
+        out = enhance(rgb, 100, 100, 100, 1)
+        assert out[channel] >= last - 1e-9 and max(out) <= 1
+        last = out[channel]
+for source, text in (("Android", shader), ("Windows", windows)):
+    flat = " ".join(text.split())
+    for term in ("(1.0 - mxC) / max(mxC - y, 0.0001)", "mnC / max(y - mnC, 0.0001)", "min(boost, max(0.0, min(hea"):
+        assert term in flat, source + " limiter: " + term
+print(len(rows), "shared color references passed")

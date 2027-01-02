@@ -5,7 +5,7 @@ namespace AuraTV;
 internal sealed class WindowsDropGuard
 {
     internal enum Stage { Original, WideLut, Rec709, Efficient, Neutral }
-    internal enum SdrStage { Original, Performance, ColorOnly, Paused }
+    internal enum SdrStage { Original, High, Performance, ColorOnly, Paused }
     internal SdrStage Sdr { get; private set; }
     private long _smoothMs;
     private bool _retried;
@@ -30,7 +30,10 @@ internal sealed class WindowsDropGuard
     public bool AdvanceSdr(int tier, bool spatialFilters, bool color, bool adaptive = false)
     {
         if (Sdr == SdrStage.Paused || (!spatialFilters && !color)) return false;
-        if (Sdr == SdrStage.Original && (adaptive || tier > WindowsSdrShader.TierPerformance))
+        // One step at a time: the wide 9-sample passes first, then the meter with the rest of the full shader.
+        if (Sdr == SdrStage.Original && tier > WindowsSdrShader.TierHigh)
+            Sdr = SdrStage.High;
+        else if (Sdr <= SdrStage.High && (adaptive || tier > WindowsSdrShader.TierPerformance))
             Sdr = SdrStage.Performance;
         else if (Sdr != SdrStage.ColorOnly && spatialFilters && color)
             Sdr = SdrStage.ColorOnly;

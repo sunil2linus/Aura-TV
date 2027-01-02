@@ -109,6 +109,9 @@ internal sealed class WindowsHdrLut : IDisposable
                 * (1 - Smooth(.45f, .80f, sat));
             float boost = vibrance * .0038f * Smooth(.012f, .085f, y)
                 * (1 - sat * .75f) * (1 - .72f * skin);
+            // Same limit as the shaders: stop before any channel reaches black or white.
+            float head = (1 - hi) / Math.Max(hi - y, .0001f), toe = lo / Math.Max(y - lo, .0001f);
+            boost = Math.Min(boost, Math.Max(0, Math.Min(head, toe)));
             lin = Vector3.Clamp(lin + (lin - new Vector3(y)) * boost, Vector3.Zero, Vector3.One);
         }
         return new(MathF.Pow(lin.X, 1/2.2f), MathF.Pow(lin.Y, 1/2.2f), MathF.Pow(lin.Z, 1/2.2f));
