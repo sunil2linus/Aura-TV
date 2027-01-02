@@ -36,21 +36,24 @@ clang="$bin/${TARGET}29-clang"
 export CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
 # 16 KB pages, as Android 15+ phones may use
-export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+flags="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 export CARGO_TARGET_DIR="$work/target"
 libs="$work/libs"
 mkdir -p "$libs"
 
-(cd "$work/harletty-bridge" && cargo "+$RUST" build --release --locked -p harletty-dolby-bridge --target "$TARGET")
+# Android finds an already loaded library by its soname only, and Rust sets none
+(cd "$work/harletty-bridge" && RUSTFLAGS="$flags -C link-arg=-Wl,-soname,libharletty_dolby_bridge.so" \
+  cargo "+$RUST" build --release --locked -p harletty-dolby-bridge --target "$TARGET")
 "$bin/llvm-strip" --strip-unneeded -o "$libs/libharletty_dolby_bridge.so" "$work/target/$TARGET/release/libharletty_dolby_bridge.so"
 
 # The engine loads this one bridge only (see the patch)
 export AURA_PINNED_BRIDGE="$libs/libharletty_dolby_bridge.so"
-(cd "$work/Omniphony/omniphony-renderer" && cargo "+$RUST" build --release --locked -p orender_ffi --target "$TARGET")
+(cd "$work/Omniphony/omniphony-renderer" && RUSTFLAGS="$flags -C link-arg=-Wl,-soname,liborender.so" \
+  cargo "+$RUST" build --release --locked -p orender_ffi --target "$TARGET")
 "$bin/llvm-strip" --strip-unneeded -o "$libs/liborender.so" "$work/target/$TARGET/release/liborender.so"
 
 "$clang" -Wall -Werror -shared -fPIC -O2 \
-  -Wl,-z,max-page-size=16384,-z,relro,-z,now,--no-undefined,-soname,libauraobjects.so \
+  -Wl,-z,max-page-size=16384,-z,relro,-z,now,--no-undefined,-soname,libauraobjects.so,-rpath,'$ORIGIN' \
   -I"$work/Omniphony/omniphony-renderer/orender_ffi/include" "$root/android/app/src/main/cpp/aura_objects.c" \
   -L"$libs" -lorender -lm -o "$libs/libauraobjects.so"
 "$bin/llvm-strip" --strip-unneeded "$libs/libauraobjects.so"
@@ -58,6 +61,7 @@ export AURA_PINNED_BRIDGE="$libs/libharletty_dolby_bridge.so"
 for lib in "$libs"/*.so; do   # what Android's loader needs, checked before anything is published
   "$bin/llvm-readelf" -lW "$lib" | awk -v f="$lib" '$1=="LOAD" && $NF!="0x4000" {print f ": not 16 KB aligned"; bad=1} END {exit bad}'
   "$bin/llvm-readelf" -d "$lib" | grep NEEDED
+  "$bin/llvm-readelf" -d "$lib" | grep -q "SONAME.*\[$(basename "$lib")\]"
 done
 "$bin/llvm-readelf" -d "$libs/libauraobjects.so" | grep -q 'NEEDED.*\[liborender.so\]'
 
