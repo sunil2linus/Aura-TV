@@ -39,6 +39,10 @@ jobs:
           which xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodebuild -version
 
+      # The helper's tests use 127.0.0.2 as the home network's address. A Mac answers only on 127.0.0.1 by itself.
+      - name: Second loopback address
+        run: sudo ifconfig lo0 alias 127.0.0.2 up
+
       - name: Run shared web and iOS bridge checks
         run: python3 tools/qa/run.py unit --jobs 4
 
