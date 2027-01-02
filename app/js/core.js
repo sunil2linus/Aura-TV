@@ -169,32 +169,43 @@
         return true;
     };
     TV.drop = function (key) { key = TV.storeKey(key); delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
-    TV.secureGet = function (key) {
-        var k = String(key || "");
-        if (!k) return "";
+    // Older bridges have a void setter. Verify those writes before retiring a legacy copy.
+    function storeNative(A, key, value) {
         try {
-            var A = global.APLAndroid;
-            if (TV.ANDROID && A && typeof A.secureGet === "function") {
-                var sv = A.secureGet(k);
-                if (sv) return String(sv);
-            }
-        } catch (e) {}
-        try { return global.localStorage.getItem("aura.sec." + k) || ""; } catch (e2) { return ""; }
+            var ok = A.secureSet(key, value);
+            return ok === true || (ok == null && A.secureGet(key) === value);
+        } catch (e) { return false; }
+    }
+    TV.secureGet = function (key) {
+        var k = String(key || ""), A = global.APLAndroid, legacy = "aura.sec." + k;
+        if (!k) return "";
+        var native = A && typeof A.secureGet === "function";
+        if (native) {
+            try {
+                var value = A.secureGet(k);
+                if (value) return String(value);
+            } catch (e) { native = false; }
+        }
+        var old = "";
+        try { old = global.localStorage.getItem(legacy) || ""; } catch (e) {}
+        if (old && native && storeNative(A, k, old)) {
+            try { global.localStorage.removeItem(legacy); } catch (e) {}
+        }
+        return old;
     };
     TV.secureSet = function (key, val) {
-        var k = String(key || ""), v = (val === null || val === undefined) ? "" : String(val);
+        var k = String(key || ""), v = val == null ? "" : String(val);
         if (!k) return false;
-        try {
-            var A = global.APLAndroid;
-            if (TV.ANDROID && A && typeof A.secureSet === "function") {
-                if (A.secureSet(k, v) !== false) {
-                    try { global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
-                    return true;
-                }
-            }
-        } catch (e) {}
-        if (!v) { try { global.localStorage.removeItem("aura.sec." + k); } catch (e1) {} return true; }
-        return TV.writeLocal("aura.sec." + k, v);
+        var A = global.APLAndroid, legacy = "aura.sec." + k;
+        if (A && typeof A.secureSet === "function") {
+            var saved = storeNative(A, k, v);
+            if (saved || !v) { try { global.localStorage.removeItem(legacy); } catch (e) {} }
+            // Never downgrade a failed native credential write to cleartext.
+            if (!saved && TV.toast && !TV.IOS) TV.toast(v ? "Could not save sign-in. It may expire when Aura closes." : "Could not clear saved sign-in. Try again.");
+            return saved;
+        }
+        if (!v) { try { global.localStorage.removeItem(legacy); return true; } catch (e) { return false; } }
+        return TV.writeLocal(legacy, v);
     };
 
     var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",

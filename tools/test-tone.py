@@ -86,3 +86,19 @@ for level in range(11):
             assert output == peak
         last = output
 print("11 projector brightness curves passed")
+
+# Both renderers and the fast Windows LUT must agree at neutral scene exposure.
+windows = (Path(__file__).resolve().parents[1] / "windows/WindowsSdrShader.cs").read_text(encoding="utf-8")
+for term in ["0.20 + 0.42 * headroom * smoothstep(0.28, 0.82, y)",
+             "0.8 * brightness * (1.0 - max(lin.r, max(lin.g, lin.b)))",
+             "clamp(1.0 - 0.45 * scene, 0.65, 1.25)"]:
+    assert term in shader and term in windows
+reference = Path(__file__).with_name("sdr-reference.csv").read_text().splitlines()[1:]
+assert len(reference) == 24
+for row in reference:
+    gray, contrast, brightness, expected = map(float, row.split(","))
+    t = min(1, max(0, (gray - .28) / .54))
+    y = gray * (1 + contrast / 100 * (1 - gray) * (.20 + .42 * t * t * (3 - 2 * t)))
+    y *= 1 + .8 * brightness / 100 * (1 - y)
+    assert isclose(y, expected, abs_tol=1e-8), row
+print("24 shared SDR reference levels passed")

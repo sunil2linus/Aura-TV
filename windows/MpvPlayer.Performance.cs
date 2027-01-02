@@ -8,25 +8,27 @@ internal sealed partial class MpvPlayer
     private bool _lutActive;
     private bool _trimLutActive;
     private bool _hasTrim;
-    private bool _fastSdrEligible;
+    private bool _fastSdrEligible, _sceneSdr;
     private bool _sdrLut, _sdrLuma, _sdrColor, _sdrSpatial;
     private string SdrStatus => !_activeSdrEnhance ? "Off" :
         _sdrLuma ? (_sdrLut ? "Performance (Tier 1) · Luma + color LUT" : "Performance (Tier 1) · Luma") :
         _sdrLut ? "Performance (Tier 1) · Color LUT" : $"libplacebo GPU · {WindowsSdrShader.TierLabel(_activeSdrTier)}";
 
     private bool CanUseFastSdr(string? matrix) =>
+        !_splitSdr && !_sceneSdr && EffectiveGamut == "bt709" &&
         _activeSdrTier == WindowsSdrShader.TierPerformance && _gpuInfo.IsLowPowerIntegrated &&
         (!_sdrSpatial || matrix is "bt.709" or "bt.601") &&
         _api.GetString(_mpv, "current-vo") == "gpu-next";
 
-    private void ApplySdr(int detail, int contrast, int vibrance, int deband, int tier)
+    private void ApplySdr(int detail, int contrast, int vibrance, int deband, int tier, int brightness)
     {
         if (_guard.Sdr != WindowsDropGuard.SdrStage.Original) tier = WindowsSdrShader.TierPerformance;
         if (_guard.Sdr is WindowsDropGuard.SdrStage.ColorOnly or WindowsDropGuard.SdrStage.Paused)
             deband = detail = 0;
-        if (_guard.Sdr == WindowsDropGuard.SdrStage.Paused) vibrance = contrast = 0;
+        if (_guard.Sdr == WindowsDropGuard.SdrStage.Paused) brightness = vibrance = contrast = 0;
         _sdrSpatial = detail > 0 || deband > 0;
-        _sdrColor = vibrance > 0 || contrast > 0;
+        _sdrColor = vibrance > 0 || contrast > 0 || brightness > 0;
+        _sceneSdr = contrast > 0 && _guard.Sdr == WindowsDropGuard.SdrStage.Original;
         _activeSdrEnhance = _sdrSpatial || _sdrColor;
         _activeSdrTier = _activeSdrEnhance ? tier : 0;
         _sdrLuma = false;
@@ -37,7 +39,7 @@ internal sealed partial class MpvPlayer
             {
                 try
                 {
-                    string path = _hdrLut.GetPath(new(0, false, 0, 0, 22, true, contrast, vibrance));
+                    string path = _hdrLut.GetPath(new(0, false, 0, 0, 22, true, contrast, vibrance, brightness));
                     _sdrLut = _api.mpv_set_property_string(_mpv, "target-lut", path) >= 0;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -53,7 +55,7 @@ internal sealed partial class MpvPlayer
             }
         }
         ApplyUserShader("aura-sdr-enhance", _activeSdrEnhance
-            ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier) : null);
+            ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier, brightness, _splitSdr, _sceneSdr) : null);
     }
 
     private long _lastDropReport;
@@ -146,11 +148,11 @@ internal sealed partial class MpvPlayer
 
     private void MonitorOutput(int session, long now, double position)
     {
-        if (!_gpuInfo.IsLowPowerIntegrated || _isLive) return;
+        if (_isLive || _guardMode == "off") return;
         lock (_lock)
         {
             if (session != _session || !_prepared || !_available || _mpvPicture) return;
-            if (!_isHdrSource && !_activeSdrEnhance) return;
+            if (!_isHdrSource && !_activeSdrEnhance && _guard.Sdr != WindowsDropGuard.SdrStage.Paused) return;
             if (!_wantPlay || _pendingSeekId != 0 || _buffering)
             {
                 _guard.RestartSampling();
@@ -160,10 +162,19 @@ internal sealed partial class MpvPlayer
             if (drops < 0) return;
             if (now - _lastReportTicks >= 15000 && drops > _lastDropReport)
                 LogRenderStats(now, drops);
-            if (_guardMode == "off" || !_guard.SustainedDrops(now, position, drops)) return;
+            bool sustained = _guard.SustainedDrops(now, position, drops);
+            if (_guard.TryRecover())
+            {
+                ClearLut();
+                ApplyVideoPipelineInternal();
+                ApplyToneString(_pendingTone);
+                _log?.Invoke("MPV", "Restored requested picture after smooth playback");
+                return;
+            }
+            if (!sustained) return;
             if (!_isHdrSource)
             {
-                if (!_guard.AdvanceSdr(_activeSdrTier, _sdrSpatial, _sdrColor)) return;
+                if (!_guard.AdvanceSdr(_activeSdrTier, _sdrSpatial, _sdrColor, _sceneSdr)) return;
                 LogRenderStats(now, drops);
                 ApplyToneString(_pendingTone);
                 _log?.Invoke("MPV", $"SDR guard voDrop={drops} stage={_guard.Sdr} processing={SdrStatus}");
@@ -173,7 +184,7 @@ internal sealed partial class MpvPlayer
             bool canUseLut = _guard.Current == WindowsDropGuard.Stage.Original &&
                 _sdrGamut != "bt709" && _hdrKind == "HDR10" && SupportsHdrLut();
             if (!_guard.Advance(canUseLut, allow709,
-                canSimplify: !_dvDisplayMapping && !_lutActive, canSkipTrim: _hasTrim)) return;
+                canSimplify: !_lutActive, canSkipTrim: _hasTrim)) return;
             LogRenderStats(now, drops);
             ApplyVideoPipelineInternal();
             ApplyToneString(_pendingTone);

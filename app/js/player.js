@@ -98,8 +98,14 @@
 
     /* Picture Size (Settings > Playback, or the player's third button) */
     var METHODS = { fit: "PLAYER_DISPLAY_MODE_LETTER_BOX", fill: "PLAYER_DISPLAY_MODE_FULL_SCREEN", auto: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO" };
+    function pictureMode() {
+        // A renderer switch resets only this playback, including any reconnects.
+        if (cur && cur.opts._sourceShape) return "auto";
+        var mode = TV.pref("pictureMode");
+        return METHODS[mode] ? mode : "fit";
+    }
     function applyPicture() {
-        var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit";
+        var mode = pictureMode();
         if (useAv) {
             try { av.setDisplayMethod(METHODS[mode]); } catch (e) {
                 TV.log("picture " + mode + ": " + e.message);
@@ -107,7 +113,11 @@
             }
         } else if (video) video.style.objectFit = mode === "fill" ? "fill" : "contain";
     }
-    function setPicture(mode) { TV.setPref("pictureMode", mode); if (cur) applyPicture(); }
+    function setPicture(mode) {
+        if (cur) delete cur.opts._sourceShape;
+        TV.setPref("pictureMode", mode);
+        if (cur) applyPicture();
+    }
 
     function closeAv() {
         if (!useAv) return;
@@ -342,7 +352,13 @@
             if ((stats() || {})[key] !== current) return false;
             av.setStreamingProperty(base ? "AURA_WIN_BASE_LAYER" : "AURA_WIN_PICTURE", base ? (next ? "1" : "0") : next);
             if ((stats() || {})[key] !== next) return false;
-            if (!base) cur.opts._winPicture = next;
+            if (!base) {
+                cur.opts._winPicture = next;
+                cur.opts._sourceShape = true;
+                // mpv changes the picture in place, bypassing open() and its sizing pass.
+                place(cur.opts.rect);
+                applyPicture();
+            }
             return true;
         } catch (e) { return false; }
     }
@@ -357,6 +373,7 @@
         if (!expected || comparisonEngine() !== expected) return false;
         var opts = cur.opts;
         opts._comparePlayer = cur.sdr ? "media3" : "exo_sdr";
+        opts._sourceShape = true;
         opts.forceExo = false;
         opts._paused = userPaused || state() === "PAUSED";
         opts.start = lastTime / 1000;
@@ -391,6 +408,7 @@
         function retryNative(reason) {
             if (!wantExoSdr || opts.forceExo || !cur || cur.token !== my) return false;
             opts.forceExo = true;
+            opts._sourceShape = true;
             if (started && lastTime > 0) opts.start = lastTime / 1000;
             if (userPaused) opts._paused = true;
             vodTrace("FALLBACK", "t+" + (Date.now() - openAt) + "ms exo_sdr->exo " + reason);
@@ -550,6 +568,9 @@
             if (opts.live) { try { av.setTimeoutForBuffering(15); } catch (e) {} }
             av.prepareAsync(function () {
                 if (!cur || cur.token !== my) return;
+                // Android can replace the video surface during preparation. Respect a
+                // manual size change made while the replacement was starting up.
+                if (opts._sourceShape && !TV.WINDOWS) applyPicture();
                 if (opts.start && !opts.live && !TV.ANDROID) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
                 var keep = opts._compareTracks;
                 if (keep) {
@@ -1033,7 +1054,7 @@
     // Older Android bridges reject unknown tuple lengths, including for HDR.
     var supportsSdrLight = false;
     try {
-        supportsSdrLight = !!(TV.ANDROID && !TV.WINDOWS && !TV.IOS && global.APLAndroid &&
+        supportsSdrLight = !!(TV.ANDROID && !TV.IOS && global.APLAndroid &&
             global.APLAndroid.supportsSdrBrightness && global.APLAndroid.supportsSdrBrightness());
     } catch (e) {}
     if (supportsSdrLight) {
@@ -1075,7 +1096,7 @@
         return out.join(",");
     }
     TV.tone = {
-        fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,
+        encoded:toneValues, fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,
         defaultSdrPreset:defaultSdrPreset, presetBrightness:presetBrightness,
         mode:function () {
             try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneMode ? (global.APLAndroid.toneMode() || "") : ""; }
@@ -1220,6 +1241,7 @@
     };
 
     TV.player = {
+        pictureMode: pictureMode,
         comparisonEngine: comparisonEngine, comparePlayer: comparePlayer, switchWindowsPicture: switchWindowsPicture,
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,

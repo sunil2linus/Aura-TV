@@ -10,11 +10,11 @@ namespace AuraTV;
 internal sealed class WindowsHdrLut : IDisposable
 {
     internal readonly record struct Settings(int Peak, bool P3, int Shadows, int Mid, int Gamma10, bool OutputTrim = false,
-        int Contrast = 0, int Vibrance = 0);
+        int Contrast = 0, int Vibrance = 0, int Brightness = 0);
     private const int Size = 33;
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), "AuraTV-" + Guid.NewGuid().ToString("N"));
+    private readonly PictureFiles _files = new();
     private Settings? _last;
-    private int _slot;
+    private string? _lastPath;
 
     // SMPTE ST 2084 EOTF, normalized PQ signal to cd/m².
     internal static float Nits(double code)
@@ -76,9 +76,8 @@ internal sealed class WindowsHdrLut : IDisposable
         return new(MathF.Pow(c.X, 1/2.2f), MathF.Pow(c.Y, 1/2.2f), MathF.Pow(c.Z, 1/2.2f));
     }
 
-    // Performance-tier color curve in the same encoded output domain as the
-    // original SDR OUTPUT hook. No source conversion or HDR trim is involved.
-    internal static Vector3 SdrColor(Vector3 lin, int contrast, int vibrance)
+    // Fixed-headroom fallback for low-power hardware. Receives linear Rec.709.
+    internal static Vector3 SdrColor(Vector3 lin, int contrast, int vibrance, int brightness = 0)
     {
         static float Smooth(float a, float b, float x)
         {
@@ -88,20 +87,18 @@ internal sealed class WindowsHdrLut : IDisposable
         float y = Vector3.Dot(lin, new(.2126f, .7152f, .0722f));
         if (contrast > 0 && y > 1e-5f)
         {
-            float c = contrast * .01f;
-            float raw = y * (1 - c * .14f * (1 - Smooth(.01f, .18f, y)))
-                * (1 + c * .24f * Smooth(.42f, .92f, y))
-                * (1 + c * .12f * (y - .32f) * (1 - y));
-            if (raw > .72f)
-            {
-                float max = .28f + c * .24f;
-                float a = .28f * max / (c * .24f);
-                float d = raw - .72f;
-                raw = .72f + .28f * d / (d + a) * ((max + a) / max);
-            }
-            raw = Math.Clamp(raw, 0, 1);
-            lin = Vector3.Clamp(lin * (raw / y), Vector3.Zero, Vector3.One);
-            y = raw;
+            float lift = .20f + .42f * Smooth(.28f, .82f, y);
+            float peak = Math.Max(lin.X, Math.Max(lin.Y, lin.Z));
+            float gain = 1 + contrast * .01f * (1 - peak) * lift;
+            lin *= gain;
+            y *= gain;
+        }
+        if (brightness > 0)
+        {
+            float peak = Math.Max(lin.X, Math.Max(lin.Y, lin.Z));
+            float gain = 1 + brightness * .008f * (1 - peak);
+            lin *= gain;
+            y *= gain;
         }
         if (vibrance > 0)
         {
@@ -119,10 +116,8 @@ internal sealed class WindowsHdrLut : IDisposable
 
     internal string GetPath(Settings settings)
     {
-        string path = Path.Combine(_directory, $"hdr-{_slot}.cube");
-        if (_last == settings && File.Exists(path)) return path;
-        Directory.CreateDirectory(_directory);
-        path = Path.Combine(_directory, $"hdr-{1 - _slot}.cube");
+        if (_last == settings && _lastPath != null && File.Exists(_lastPath)) return _lastPath;
+        string path = _files.Create("hdr", "cube");
         float[] axis = Enumerable.Range(0, Size).Select(i => settings.OutputTrim
             ? MathF.Pow(i / (Size - 1f), 2.2f) : Nits((double)i / (Size - 1))).ToArray();
         using (var output = new StreamWriter(path, false, new System.Text.UTF8Encoding(false), 65536))
@@ -132,25 +127,48 @@ internal sealed class WindowsHdrLut : IDisposable
             foreach (float g in axis)
             foreach (float r in axis)
             {
-                Vector3 v = settings.OutputTrim && (settings.Contrast > 0 || settings.Vibrance > 0)
-                    ? SdrColor(new(r,g,b), settings.Contrast, settings.Vibrance)
+                Vector3 v = settings.OutputTrim && (settings.Contrast > 0 || settings.Vibrance > 0 || settings.Brightness > 0)
+                    ? SdrColor(new(r,g,b), settings.Contrast, settings.Vibrance, settings.Brightness)
                     : settings.OutputTrim ? ApplyTrim(new(r, g, b), settings) : Map(new(r, g, b), settings);
                 output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.X:F6} {v.Y:F6} {v.Z:F6}"));
             }
         }
         _last = settings;
-        _slot = 1 - _slot;
+        _lastPath = path;
         return path;
+    }
+
+    public void Dispose() => _files.Dispose();
+}
+
+// gpu-next caches file contents by path. Never overwrite a path on a later
+// adjustment. Keep recent files available while the render thread catches up.
+internal sealed class PictureFiles : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "AuraTV-" + Guid.NewGuid().ToString("N"));
+    private readonly Queue<string> _recent = new();
+    private long _sequence;
+
+    internal string Create(string prefix, string extension)
+    {
+        Directory.CreateDirectory(_directory);
+        string path = Path.Combine(_directory, $"{prefix}-{++_sequence}.{extension}");
+        _recent.Enqueue(path);
+        if (_recent.Count > 4) RemoveOldest();
+        return path;
+    }
+
+    private void RemoveOldest()
+    {
+        try { File.Delete(_recent.Dequeue()); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public void Dispose()
     {
-        try
-        {
-            File.Delete(Path.Combine(_directory, "hdr-0.cube"));
-            File.Delete(Path.Combine(_directory, "hdr-1.cube"));
-            Directory.Delete(_directory);
-        }
+        while (_recent.Count > 0) RemoveOldest();
+        try { if (Directory.Exists(_directory)) Directory.Delete(_directory); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }

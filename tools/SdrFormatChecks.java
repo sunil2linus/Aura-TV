@@ -435,6 +435,23 @@ public final class SdrFormatChecks {
                     "Low buffer never triggers GPU fallback (" + k + ")");
         }
 
+        SdrOutput.DebandGuard hdr = new SdrOutput.DebandGuard();
+        hdr.observeHdr(0, 0, 0, 0, 24, true, true);
+        assertTrue(hdr.observeHdr(2000, 40, 8, 0, 24, true, true)
+                && hdr.pausedMask() == SdrOutput.DebandGuard.HDR_METER, "HDR pauses only the scene meter");
+        for (int k = 1; k <= 16; k++)
+            hdr.observeHdr(2000 + k * 2000, 40 + k * 48, 8, 0, 24, true, true);
+        assertEq(hdr.pausedMask(), 0, "Smooth HDR restores adaptive mode");
+        SdrOutput.DebandGuard fixed = new SdrOutput.DebandGuard();
+        fixed.observeHdr(0, 0, 0, 0, 24, false, true);
+        for (int k = 1; k <= 3; k++)
+            fixed.observeHdr(k * 2000, k * 40, k * 8, 0, 24, false, true);
+        assertTrue(fixed.consumeNativeFallback() && !fixed.consumeNativeFallback(), "HDR fallback once after sustained drops");
+        SdrOutput.DebandGuard starved = new SdrOutput.DebandGuard();
+        for (int k = 0; k <= 6; k++)
+            starved.observeHdr(k * 2000, k * 5, k * 40, 0, 24, true, false);
+        assertTrue(starved.pausedMask() == 0 && !starved.consumeNativeFallback(), "No HDR fallback during starvation");
+
         System.out.println("155+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier, Hisense 4K bypass & DebandGuard checks passed");
     }
 }

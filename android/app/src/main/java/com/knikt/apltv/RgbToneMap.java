@@ -633,9 +633,10 @@ final class RgbToneMap extends BaseGlShaderProgram {
                         + " ditherSteps=" + (int) ditherSteps);
             }
             boolean isSdr = graph.sdrSource;
-            int paused = isSdr ? graph.debandGuard.pausedMask() : 0;
+            int paused = graph.debandGuard.pausedMask();
             boolean contrast = (paused & SdrOutput.DebandGuard.CONTRAST) == 0 && tone.sdrContrast > 0;
-            boolean wantMeter = meter != null && (isSdr ? contrast : tone.adaptive);
+            boolean wantMeter = meter != null && (isSdr ? contrast
+                    : tone.adaptive && (paused & SdrOutput.DebandGuard.HDR_METER) == 0);
             int scene = texture;
             if (wantMeter) {
                 try { scene = meter.update(texture, timeUs, w, h); }

@@ -9,6 +9,8 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
         open(url) { current = { url }; opens.push(current); },
+        setDisplayMethod(method) { current.method = method; },
+        setDisplayRect(...rect) { current.rect = rect; },
         setStreamingProperty(k, v) { current[k] = v; },
         setListener(listener) { current.listener = listener; },
         prepareAsync(ok, fail) { current.fail = fail; current.ready = ok; },
@@ -18,7 +20,7 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     }, { get: (obj, key) => obj[key] || noop });
     const prefs = Object.assign({ vodPlayer: preference }, extraPrefs || {});
     const TV = {ANDROID:true, WINDOWS:windows, pref:k => prefs[k] === undefined ? null : prefs[k], onPref:noop, load:(k,d)=>d,
-        save:noop, log:noop, toast:noop, t:s=>s};
+        setPref:(k,v)=>{prefs[k]=v;}, save:noop, log:noop, toast:noop, t:s=>s};
     const window = {TV, webapis:{avplay:av}, APLAndroid: available == null ? {} : {supportsExoSdr:()=>available}};
     if (brightness) window.APLAndroid.supportsSdrBrightness = () => true;
     if (windows) window.APLAndroid.stats = () => JSON.stringify({
@@ -31,7 +33,7 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     assert.deepEqual(errors, []);
     assert.equal(opens[0].AURA_LIVE, "1");
     assert.ok(opens[0].fail);
-    return {opens, errors, timers, pending, player: TV.player};
+    return {opens, errors, timers, pending, prefs, player: TV.player};
 }
 for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,true],
                     ["exo_sdr",true,true],["exo_sdr",false,false],["exo_sdr",false,null]]) {
@@ -45,18 +47,30 @@ for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,tr
     assert.equal(t.opens[0].AURA_SDR_UHD_MODE, undefined);
 }
 // Windows picture comparisons preserve the current decoder and pause state.
+const original = "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO", fill = "PLAYER_DISPLAY_MODE_FULL_SCREEN";
 for (const initial of ["mpv", "aura"]) {
-    const t = trial("exo_sdr", false, true, {winPicture:initial}, true);
+    const t = trial("exo_sdr", false, true, {winPicture:initial, pictureMode:"fill"}, true);
     const video = t.opens[0];
+    assert.equal(video.method, fill);
     assert.equal(video.AURA_WIN_PICTURE, initial);
     assert.equal(video.AURA_EXO_SDR, undefined);
     video.listener.oncurrentplaytime(25000);
     t.player.pause();
     assert.equal(t.player.switchWindowsPicture("winPicture", initial), true);
+    assert.equal(video.method, original);
+    assert.deepEqual(video.rect, [0,0,1920,1080]);
+    assert.equal(t.player.pictureMode(), "auto");
+    assert.equal(t.prefs.pictureMode, "fill", "A switch does not change the saved size");
+    t.player.setPicture("fill");
+    assert.equal(video.method, fill);
     assert.equal(t.player.switchWindowsPicture("winPicture", initial), false);
+    assert.equal(video.method, fill, "A stale switch cannot undo manual sizing");
     assert.equal(video.AURA_WIN_PICTURE, initial === "mpv" ? "aura" : "mpv");
     assert.equal(t.player.switchWindowsPicture("winBaseLayer", false), true);
     assert.equal(t.player.switchWindowsPicture("winBaseLayer", true), true);
+    assert.equal(video.method, fill, "Base layer comparison leaves the player unchanged");
+    assert.equal(t.player.switchWindowsPicture("winPicture", video.AURA_WIN_PICTURE), true);
+    assert.equal(video.method, original);
     assert.equal(video.paused, true);
     assert.equal(t.opens.length, 1);
 }
@@ -70,6 +84,7 @@ assert.equal(trial("exo_sdr",false,true,{sdrGamma:"21",sdrMid:"1",sdrTiming:"on"
 assert.equal(trial("exo_sdr",false,true,{sdrGamma:"oops",sdrMid:"77"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 // SDR Cinema Enhancement presets (off / cinema / vivid / custom) append 4 GPU shader parameters.
 const projector = {sdrEnhance:"projector", sdrQuality:"perf", sdrDeband:"100", sdrBrightness:"100"};
+assert.equal(trial("media3",false,true,projector,true,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,90,0,20,0,perf,60");
 assert.equal(trial("exo_sdr",false,true,projector,false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,90,0,20,0,perf,60");
 assert.equal(trial("exo_sdr",false,true,projector).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"off",sdrBrightness:"90"},false,true).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0");
@@ -169,7 +184,7 @@ offline.timers.find(t=>t.ms===3000).fn();
 assert.equal(offline.opens[1].AURA_EXO_SDR,"1");
 // Comparison stays on the resolved stream, carries pause and tracks, and never changes preferences.
 for (const pref of ["media3", "exo_sdr"]) {
-    const {player,opens,pending} = trial(pref,false,true);
+    const {player,opens,pending,prefs} = trial(pref,false,true,{pictureMode:"fill"});
     assert.deepEqual(pending,[21]);
     assert.equal(player.comparisonEngine(),"");
     opens[0].listener.oncurrentplaytime(75432);
@@ -178,25 +193,39 @@ for (const pref of ["media3", "exo_sdr"]) {
     assert.equal(player.comparePlayer(pref,true),true);
     assert.equal(player.comparePlayer(pref,true),false);
     assert.equal(opens[1].url,opens[0].url);
+    assert.equal(opens[1].method, original);
+    assert.equal(player.pictureMode(), "auto");
+    assert.equal(prefs.pictureMode, "fill");
     assert.equal(opens[1].AURA_START_MS,"75432");
     assert.deepEqual(pending,[21,75.432]);
     assert.equal(opens[1].AURA_EXO_SDR,pref === "media3" ? "1" : undefined);
+    opens[1].method = undefined; // a new native surface during prepare
     opens[1].ready();
+    assert.equal(opens[1].method, original);
     opens[1].listener.oncurrentplaytime(75433);
     assert.equal(opens[1].paused,true);
     assert.equal(opens[1].AUDIO,2);
     assert.equal(opens[1].TEXT,4);
+    player.setPicture("fill");
+    assert.equal(opens[1].method, fill);
     assert.equal(player.comparePlayer(player.comparisonEngine(),false),true);
+    assert.equal(opens[2].method, original);
+    player.setPicture("fill");
+    opens[2].ready();
+    assert.equal(opens[2].method, fill, "A manual change during prepare wins");
     assert.equal(opens[2].AURA_EXO_SDR,opens[0].AURA_EXO_SDR);
     player.seekTo(10);
     assert.deepEqual(pending,[21,75.432,75.433,10]);
     player.play("https://example.invalid/next.mkv",{live:false});
+    assert.equal(opens[3].method, fill);
     assert.equal(opens[3].AURA_EXO_SDR,opens[0].AURA_EXO_SDR);
 }
-const compareFail = trial("media3",false,true);
+const compareFail = trial("media3",false,true,{pictureMode:"fill"});
 compareFail.opens[0].listener.oncurrentplaytime(12000);
 compareFail.player.comparePlayer("media3",false);
+compareFail.player.setPicture("fill");
 compareFail.opens[1].listener.onerror("SDR_BLANK_OUTPUT");
+assert.equal(compareFail.opens[2].method, original, "Renderer fallback restores source shape");
 assert.equal(compareFail.opens[2].AURA_START_MS,"12000");
 assert.deepEqual(compareFail.pending,[21,12,12]);
 assert.equal(compareFail.opens[2].AURA_EXO_SDR,undefined);
@@ -233,4 +262,22 @@ console.log("ExoPlayer defaults, Live TV, legacy preferences, capability and one
     assert.match(playerJava, /onOutputFormatChanged\(Format format, android\.media\.MediaFormat mediaFormat\)[\s\S]*?updateVideoAspect\(/, "Player forwards decoded crop dimensions from onOutputFormatChanged");
     assert.match(playerJava, /onVideoInputFormatChanged\([^)]*\)[\s\S]*?updateVideoAspect\(/, "Player arms video aspect ratio from onVideoInputFormatChanged");
     assert.match(playerJava, /void onConfigChanged\(\)[\s\S]*?placeView\(\);[\s\S]*?applyContentAspectRatio\(\);/, "Player re-applies aspect ratio after orientation/fullscreen changes");
+}
+
+// Exercise the real card dismissal and playback-ended callbacks with a fake episode.
+{
+    const osd = fs.readFileSync(__dirname + "/../app/js/osd.js", "utf8");
+    const start = osd.indexOf("function dismissNext(byUser)");
+    const dismiss = osd.slice(start, osd.indexOf("\n    }", start) + 6);
+    const ended = osd.slice(osd.indexOf("onEnded: function () {"), osd.indexOf("onError: function (e)", osd.indexOf("onEnded: function () {")));
+    for (const byUser of [true, false]) {
+        let played = 0, closed = 0;
+        const vod = {ep: 1, next: {ep: 2}, onEpisode: ep => { played = ep; }};
+        const context = {vod, o: vod, byUser, zone: "next", nextTimer: 5, nextEl: {classList: {remove: noop}},
+            TV: {pref: () => true}, clearInterval: noop, drawVod: noop, hideBar: noop, cancelSwipeSeek: noop,
+            save: noop, finish: () => { closed++; }};
+        vm.runInNewContext(dismiss + "\ndismissNext(byUser); ({" + ended + "}).onEnded();", context);
+        assert.equal(played, byUser ? 0 : 2);
+        assert.equal(closed, 1);
+    }
 }

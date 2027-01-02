@@ -43,37 +43,8 @@
     }
 
     /* ---------- Vault ---------- */
-    function secureAvail() {
-        return !!(global.APLAndroid && typeof global.APLAndroid.secureGet === "function" && typeof global.APLAndroid.secureSet === "function");
-    }
-    function rawGet(k) {
-        try {
-            if (secureAvail()) {
-                var v = global.APLAndroid.secureGet(k) || "";
-                if (v) return v;
-                var leg = (global.localStorage && global.localStorage.getItem("aura.sec." + k)) || "";
-                if (leg) {
-                    global.APLAndroid.secureSet(k, leg);
-                    try { global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
-                    return leg;
-                }
-                return "";
-            }
-            return (global.localStorage && global.localStorage.getItem("aura.sec." + k)) || "";
-        } catch (e) { return ""; }
-    }
-    function rawSet(k, v) {
-        try {
-            if (secureAvail()) {
-                global.APLAndroid.secureSet(k, v || "");
-                try { if (global.localStorage) global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
-                return;
-            }
-            if (!global.localStorage) return;
-            if (v) global.localStorage.setItem("aura.sec." + k, v);
-            else global.localStorage.removeItem("aura.sec." + k);
-        } catch (e) {}
-    }
+    function rawGet(k) { return TV.secureGet(k); }
+    function rawSet(k, v) { return TV.secureSet(k, v); }
     function readCreds(pid) {
         var k = vaultKey(pid);
         if (mem[k]) return mem[k];

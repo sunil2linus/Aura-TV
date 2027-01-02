@@ -754,7 +754,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean supportsCatalogScan() { return !isTvDevice(); }
         @JavascriptInterface public String helperToken() { return helper != null ? helper.token() : ""; }
         @JavascriptInterface public String secureGet(String key) { return MainActivity.this.secureGet(key); }
-        @JavascriptInterface public void secureSet(String key, String value) { MainActivity.this.secureSet(key, value); }
+        @JavascriptInterface public boolean secureSet(String key, String value) { return MainActivity.this.secureSet(key, value); }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
@@ -1324,13 +1324,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void secureSet(String key, String value) {
-        if (key == null || key.isEmpty()) return;
+    private boolean secureSet(String key, String value) {
+        if (key == null || key.isEmpty()) return false;
         try {
             android.content.SharedPreferences sp = getSharedPreferences("aura_secure", Context.MODE_PRIVATE);
             if (value == null || value.isEmpty()) {
-                sp.edit().remove(key).apply();
-                return;
+                return sp.edit().remove(key).commit();
             }
             javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
             c.init(javax.crypto.Cipher.ENCRYPT_MODE, secureKey());
@@ -1339,8 +1338,9 @@ public class MainActivity extends Activity {
             byte[] blob = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, blob, 0, iv.length);
             System.arraycopy(ct, 0, blob, iv.length, ct.length);
-            sp.edit().putString(key, android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)).apply();
-        } catch (Throwable ignored) {}
+            // The web bridge deletes a legacy copy only after a durable write.
+            return sp.edit().putString(key, android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)).commit();
+        } catch (Exception ignored) { return false; }
     }
 
     private boolean canRequestInstalls() {

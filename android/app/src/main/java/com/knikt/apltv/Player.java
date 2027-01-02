@@ -608,7 +608,8 @@ final class Player {
         view.setResizeMode(currentResizeMode);
         AspectRatioFrameLayout cf = contentFrame();
         if (cf != null) {
-            if (lastVideoAspect > 0f) cf.setAspectRatio(lastVideoAspect);
+            // A reused PlayerView must forget the old crop while the new decoder starts.
+            cf.setAspectRatio(lastVideoAspect);
             cf.setResizeMode(currentResizeMode);
             cf.requestLayout();
         }
@@ -617,7 +618,7 @@ final class Player {
     // Media3 1.5.1 MediaCodecVideoRenderer suppresses maybeNotifyVideoSizeChanged() when a custom
     // VideoSink (SdrOutput) is attached, leaving PlayerView's AspectRatioFrameLayout stuck at 0f
     // (which causes AspectRatioFrameLayout.onMeasure to short-circuit and ignore RESIZE_MODE_ZOOM/FIT).
-    private void updateVideoAspect(int w, int h, float sar, int rotationDegrees) {
+    private void updateVideoAspect(VideoSelector owner, int w, int h, float sar, int rotationDegrees) {
         if (w <= 0 || h <= 0) return;
         float ratio = sar > 0f ? sar : 1f;
         int dw = w, dh = h;
@@ -629,10 +630,13 @@ final class Player {
         final int fw = dw, fh = dh;
         final float aspect = (dw * ratio) / (float) dh;
         if (!(aspect > 0.1f && aspect < 10f)) return;
-        lastKnownW = fw;
-        lastKnownH = fh;
-        lastVideoAspect = aspect;
+        final int session = playbackSession;
         ui.post(() -> {
+            // Codec callbacks can be queued behind a switch to a new player.
+            if (owner != selector || session != playbackSession || exo == null || url == null) return;
+            lastKnownW = fw;
+            lastKnownH = fh;
+            lastVideoAspect = aspect;
             applyContentAspectRatio();
             pipChanged.run();
         });
@@ -1017,7 +1021,7 @@ final class Player {
                     mh = format != null ? format.height : 0;
                 }
                 if (mw > 0 && mh > 0) {
-                    updateVideoAspect(mw, mh,
+                    updateVideoAspect(owner, mw, mh,
                         format != null ? format.pixelWidthHeightRatio : 1f,
                         format != null ? format.rotationDegrees : 0);
                 }
@@ -1350,6 +1354,7 @@ final class Player {
             .setLoadControl(load)
             .build();
         applyExoAfrStrategy();
+        final VideoSelector owner = selector;
         exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
                 traceAudio("advancing");
@@ -1366,6 +1371,7 @@ final class Player {
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " initMs=" + initializationDurationMs + " dvP7Fallback=" + dvP7Fallback);
             }
             @Override public void onVideoInputFormatChanged(EventTime eventTime, Format format, androidx.media3.exoplayer.DecoderReuseEvaluation decoderReuseEvaluation) {
+                if (owner != selector) return;
                 if (sdrRequested && sdrOutput != null) {
                     HdrEvidence e = sdrOutput.evidence.get(format);
                     boolean eligible = sdrOutput.accepts(format);
@@ -1374,7 +1380,7 @@ final class Player {
                         + " reason=" + (eligible ? e.reason : bypassReason) + " csdCount=" + format.initializationData.size());
                 }
                 if (format != null && format.width > 0 && format.height > 0) {
-                    updateVideoAspect(format.width, format.height, format.pixelWidthHeightRatio, format.rotationDegrees);
+                    updateVideoAspect(owner, format.width, format.height, format.pixelWidthHeightRatio, format.rotationDegrees);
                 }
                 selectBufferSize(format);
                 applySurfaceAfr();
@@ -1383,11 +1389,12 @@ final class Player {
             }
             @Override public void onVideoSizeChanged(EventTime eventTime, androidx.media3.common.VideoSize videoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    updateVideoAspect(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio, 0);
+                    updateVideoAspect(owner, videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio, 0);
                 }
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoSize " + videoSize.width + "x" + videoSize.height + " ratio=" + String.format(java.util.Locale.US, "%.3f", videoSize.pixelWidthHeightRatio));
             }
             @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
+                if (owner != selector) return;
                 sdrFirstFrame = true;
                 applyContentAspectRatio();
                 pipChanged.run();
@@ -1623,18 +1630,22 @@ final class Player {
                         long now = android.os.SystemClock.elapsedRealtime();
                         if (dc.renderedOutputBufferCount != lastRendered || lastFrameAt == 0) { lastRendered = dc.renderedOutputBufferCount; lastFrameAt = now; }
                         else if (!stallSaid && now - lastFrameAt > 5000) { stallSaid = true; event("videostall", String.valueOf(dc.droppedBufferCount)); }
-                        if (graph != null && graph.configured && graph.sdrSource && sdrFirstFrame) {
+                        if (graph != null && graph.configured && sdrFirstFrame) {
                             Format vf = exo.getVideoFormat();
                             float fps = vf != null && vf.frameRate > 0f ? vf.frameRate : graph.inputFps;
                             if (fps > 0f) graph.inputFps = fps;
                             ToneSettings applied = graph.controls;
-                            int enabled = SdrOutput.DebandGuard.effects(applied);
-                            boolean autoQ = applied.sdrQuality == ToneSettings.QUALITY_AUTO;
                             int gDrops = graph.graphDrops.get();
                             long bufferedMs = exo.getTotalBufferedDuration();
                             boolean healthyBuffer = bufferedMs >= 4000L;
-                            if (graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount, gDrops, fps, enabled, autoQ, graph.activeTier, healthyBuffer)) {
-                                VodTrace.log("SDR", "deband_guard state=" + graph.debandGuard.state()
+                            boolean changed = graph.sdrSource
+                                    ? graph.debandGuard.observe(now, dc.renderedOutputBufferCount, dc.droppedBufferCount,
+                                        gDrops, fps, SdrOutput.DebandGuard.effects(applied),
+                                        applied.sdrQuality == ToneSettings.QUALITY_AUTO, graph.activeTier, healthyBuffer)
+                                    : graph.debandGuard.observeHdr(now, dc.renderedOutputBufferCount, dc.droppedBufferCount,
+                                        gDrops, fps, applied.adaptive, healthyBuffer);
+                            if (changed) {
+                                VodTrace.log("SDR", (graph.sdrSource ? "deband_guard" : "hdr_guard") + " state=" + graph.debandGuard.state()
                                     + " pausedMask=" + graph.debandGuard.pausedMask()
                                     + " tierCap=" + ToneSettings.qualityName(graph.debandGuard.autoTierCap())
                                     + " drops=" + dc.droppedBufferCount + " graphDrops=" + gDrops + " rendered=" + dc.renderedOutputBufferCount
@@ -1916,6 +1927,7 @@ final class Player {
             exo.stop();
             exo.clearMediaItems();
             playbackSession = session;
+            applyContentAspectRatio();
             view.setVisibility(View.VISIBLE);
         });
     }
@@ -2201,6 +2213,9 @@ final class Player {
                                 : "BT.709 (" + w.reason + ")" + bitsTag + winTag);
                         } else {
                             o.put("sdrColor", "BT.709 (Rec.709 selected)" + bitsTag + winTag);
+                        }
+                        if (!sdrOutput.sdrSource && (sdrOutput.debandGuard.pausedMask() & SdrOutput.DebandGuard.HDR_METER) != 0) {
+                            o.put("hdrGuard", "Fixed HDR curve while recovering from dropped frames");
                         }
                         if (sdrOutput.sdrSource) {
                             int tier = sdrOutput.activeTier;

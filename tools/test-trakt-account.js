@@ -49,9 +49,12 @@ function createHarness() {
         Promise, Date, Math, JSON, Array, Object, String, Number, Boolean, RegExp, Error, Uint8Array,
         encodeURIComponent, decodeURIComponent, parseInt, isFinite
     });
+    const storage = fs.readFileSync(__dirname + '/../app/js/core.js', 'utf8');
+    vm.runInContext('(function(global){' + storage.slice(storage.indexOf('function storeNative('), storage.indexOf('var DEFAULTS =')) + '})(window)', box);
+    TV.writeLocal = (k, v) => { win.localStorage.setItem(k, v); return true; };
     for (const n of ['trakt', 'trakt-account']) vm.runInContext(fs.readFileSync(__dirname + '/../app/js/' + n + '.js', 'utf8'), box, { filename: n + '.js' });
     return {
-        TV, store, idbStore, ls, httpCalls, logs, cfg,
+        win, TV, store, idbStore, ls, httpCalls, logs, cfg,
         setHandler: f => { handler = f; },
         setProfile: (id, k) => { pid = id; kids = !!k; listeners.forEach(f => f()); }
     };
@@ -89,6 +92,26 @@ async function connect(h) {
 }
 
 (async () => {
+    await t('Secure migration requires native confirmation and never writes a new token as plaintext on failure', () => {
+        const {win, TV, ls} = createHarness();
+        const backup = 'aura.sec.account';
+        ls.set(backup, 'old');
+        let value = '';
+        const native = win.APLAndroid = {secureGet: () => value};
+        for (const setter of [() => false, () => {}, () => { throw Error('store unavailable'); }]) {
+            native.secureSet = setter;
+            assert.equal(TV.secureGet('account'), 'old');
+            assert.equal(TV.secureSet('account', 'new'), false);
+            assert.equal(ls.get(backup), 'old');
+        }
+        native.secureSet = (_, v) => { value = v; };
+        assert.equal(TV.secureGet('account'), 'old');
+        assert.equal(value, 'old');
+        assert.equal(ls.has(backup), false);
+        native.secureSet = (_, v) => { value = v; return true; };
+        assert.equal(TV.secureSet('account', 'new'), true);
+        assert.equal(TV.secureGet('account'), 'new');
+    });
     await t('device pairing: code, pending/429 handling, connect; 4 opt-ins default OFF', async () => {
         const h = createHarness(), A = h.TV.traktAccount;
         const states = await connect(h);

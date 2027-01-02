@@ -12,9 +12,12 @@ internal static class WindowsGpuProbe
         string AdapterName,
         uint VendorId,
         ulong DedicatedVramMb,
-        bool IsLowPowerIntegrated);
+        bool IsLowPowerIntegrated, bool SelectAdapter = false);
 
     private static readonly Guid IidDxgiFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
+    private static readonly Guid IidDxgiFactory6 = new("c1b6694f-ff09-44a9-b03c-77900a0a1d17");
+    private static readonly Guid IidDxgiAdapter1 = new("29038f61-3839-4626-91fd-086879011a05");
+    private const uint HighPerformance = 2;
     private const uint DxgiAdapterFlagSoftware = 2;
 
     [DllImport("dxgi.dll")]
@@ -42,7 +45,46 @@ internal static class WindowsGpuProbe
         public uint Flags;
     }
 
-    public static GpuInfo ProbePrimary()
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int EnumByPreferenceDelegate(IntPtr factory, uint index, uint preference, ref Guid iid, out IntPtr adapter);
+
+    private static DxgiAdapterDesc1? Describe(IntPtr adapter)
+    {
+        IntPtr vtbl = Marshal.ReadIntPtr(adapter);
+        var getDesc = Marshal.GetDelegateForFunctionPointer<GetDesc1Delegate>(Marshal.ReadIntPtr(vtbl, 10 * IntPtr.Size));
+        return getDesc(adapter, out var desc) >= 0 ? desc : null;
+    }
+
+    // Let Windows rank real hardware. Reported VRAM alone is misleading on UMA.
+    private static string? HighPerformanceName(IntPtr factory)
+    {
+        Guid iid = IidDxgiFactory6;
+        if (Marshal.QueryInterface(factory, ref iid, out var factory6) < 0) return null;
+        try
+        {
+            IntPtr vtbl = Marshal.ReadIntPtr(factory6);
+            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumByPreferenceDelegate>(
+                Marshal.ReadIntPtr(vtbl, 29 * IntPtr.Size)); // IDXGIFactory6::EnumAdapterByGpuPreference
+            iid = IidDxgiAdapter1;
+            if (enumerate(factory6, 0, HighPerformance, ref iid, out var adapter) < 0 || adapter == IntPtr.Zero) return null;
+            try { return Describe(adapter)?.Description?.Trim(); }
+            finally { Marshal.Release(adapter); }
+        }
+        finally { Marshal.Release(factory6); }
+    }
+
+    internal static GpuInfo SelectHardware(List<GpuInfo> hardware, string? preferred)
+    {
+        if (hardware.Count == 0) return new GpuInfo("Unknown GPU", 0, 0, false);
+        if (hardware.Count > 1 && !string.IsNullOrWhiteSpace(preferred))
+        {
+            var selected = hardware.Find(g => g.AdapterName.Equals(preferred, StringComparison.OrdinalIgnoreCase));
+            if (selected != null) return selected with { SelectAdapter = true };
+        }
+        return hardware[0];
+    }
+
+    public static GpuInfo ProbePreferred()
     {
         IntPtr factory = IntPtr.Zero;
         try
@@ -55,24 +97,18 @@ internal static class WindowsGpuProbe
             var enumAdapters1 = Marshal.GetDelegateForFunctionPointer<EnumAdapters1Delegate>(
                 Marshal.ReadIntPtr(vtbl, 12 * IntPtr.Size));
 
-            GpuInfo? fallback = null;
+            var hardware = new List<GpuInfo>();
             for (uint i = 0; i < 8; i++)
             {
                 if (enumAdapters1(factory, i, out IntPtr adapter) < 0 || adapter == IntPtr.Zero)
                     break;
                 try
                 {
-                    IntPtr avtbl = Marshal.ReadIntPtr(adapter);
-                    var getDesc1 = Marshal.GetDelegateForFunctionPointer<GetDesc1Delegate>(
-                        Marshal.ReadIntPtr(avtbl, 10 * IntPtr.Size));
-                    if (getDesc1(adapter, out var desc) >= 0)
+                    if (Describe(adapter) is { } desc && (desc.Flags & DxgiAdapterFlagSoftware) == 0)
                     {
                         string name = (desc.Description ?? "").Trim();
                         ulong vramMb = desc.DedicatedVideoMemory.ToUInt64() / (1024UL * 1024UL);
-                        bool isSw = (desc.Flags & DxgiAdapterFlagSoftware) != 0;
-                        var info = new GpuInfo(name, desc.VendorId, vramMb, ClassifyLowPowerIntegrated(name, vramMb, isSw));
-                        if (!isSw) return info;
-                        fallback ??= info;
+                        hardware.Add(new GpuInfo(name, desc.VendorId, vramMb, ClassifyLowPowerIntegrated(name, vramMb)));
                     }
                 }
                 finally
@@ -80,7 +116,7 @@ internal static class WindowsGpuProbe
                     Marshal.Release(adapter);
                 }
             }
-            return fallback ?? new GpuInfo("Unknown GPU", 0, 0, false);
+            return SelectHardware(hardware, HighPerformanceName(factory));
         }
         catch
         {

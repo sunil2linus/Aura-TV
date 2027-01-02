@@ -33,20 +33,7 @@
         var k = vaultKey(pid);
         if (mem[k]) return mem[k];
         try {
-            var raw = "";
-            if (global.APLAndroid && typeof global.APLAndroid.secureGet === "function") {
-                raw = global.APLAndroid.secureGet(k) || "";
-                if (!raw && global.localStorage) {
-                    var leg = global.localStorage.getItem("aura.sec." + k) || "";
-                    if (leg) {
-                        if (typeof global.APLAndroid.secureSet === "function") global.APLAndroid.secureSet(k, leg);
-                        try { global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
-                        raw = leg;
-                    }
-                }
-            } else if (global.localStorage) {
-                raw = global.localStorage.getItem("aura.sec." + k) || "";
-            }
+            var raw = TV.secureGet(k);
             if (raw) { var o = JSON.parse(raw); if (o && o.accessToken) { mem[k] = o; return o; } }
         } catch (e) {}
         return null;
@@ -54,15 +41,7 @@
     function writeCreds(pid, c) {
         var k = vaultKey(pid);
         if (c) mem[k] = c; else delete mem[k];
-        try {
-            var s = c ? JSON.stringify(c) : "";
-            if (global.APLAndroid && typeof global.APLAndroid.secureSet === "function") {
-                global.APLAndroid.secureSet(k, s);
-                try { if (global.localStorage) global.localStorage.removeItem("aura.sec." + k); } catch (e0) {}
-            } else if (global.localStorage) {
-                if (s) global.localStorage.setItem("aura.sec." + k, s); else global.localStorage.removeItem("aura.sec." + k);
-            }
-        } catch (e) {}
+        TV.secureSet(k, c ? JSON.stringify(c) : "");
     }
 
     function isConnected() { return !isKids() && !!readCreds(profileId()); }

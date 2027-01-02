@@ -163,6 +163,7 @@
             }
             if (saved && saved.url === e.url && Date.now() - saved.at < MAX_AGE && !force) { apply(src.id, saved); return; }
             if (saved && saved.url === e.url) apply(src.id, saved);          // the old one meanwhile
+            if (!TV.helper || !TV.helper.epg) return;
             if (!force && TV.isWifi && !TV.isWifi()) { TV.log("guide: skipped full XMLTV download on cellular"); return; }
             var ids = {}, chans = cat.live.chans.filter(function (c) { return c.src === src.id; });
             chans.forEach(function (c) { if (c.epg) ids[c.epg] = 1; });
@@ -288,6 +289,7 @@
         return loadExtraNow().then(function () { extraBusy = false; }, function () { extraBusy = false; });
     }
     function loadExtraNow() {
+        if (!TV.helper || !TV.helper.epgMatch) return Promise.resolve();
         var cat = TV.data.catalog(), g = gen;
         if (!cat || off()) return Promise.resolve();
         var by = {}, total = 0;
@@ -328,6 +330,7 @@
     /* Your own XMLTV guides (Settings > TV Guide > Your Guides, #26): matched by channel name, like the public ones.
        They fill the channels without programmes, or come first for every channel they have (Your Guides First). */
     function loadMine(g) {
+        if (!TV.helper || !TV.helper.epgMatch) return Promise.resolve();
         var urls = (TV.pref("myGuides") || []).filter(Boolean), cat = TV.data.catalog();
         if (!urls.length || !cat || off()) { mine = {}; return Promise.resolve(); }
         var first = !!TV.pref("myGuidesFirst"), next = {}, from = Date.now() - 4 * 3600 * 1000, to = Date.now() + 26 * 3600 * 1000;

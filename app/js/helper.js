@@ -255,6 +255,12 @@
         sendLog: function (lines, dev) { return call("/log", { method: "POST", timeout: 8000, body: JSON.stringify({ lines: lines, dev: !!dev }) }).catch(function () {}); }
     };
 
+    // The desktop helper supports playlist pairing, but not these optional services.
+    if (TV.WINDOWS) {
+        ["epg", "epgMatch", "imdb", "editStart", "editPending", "editClose",
+            "tsStart", "tsInfo", "tsStop", "tsUrl"].forEach(function (key) { delete TV.helper[key]; });
+    }
+
     /* Development builds: the test remote. Each key is [keyCode, holdMs]; a keydown (and its repeats while
        held) then a keyup are dispatched to the page, as the real remote would. */
     function fire(type, code) {

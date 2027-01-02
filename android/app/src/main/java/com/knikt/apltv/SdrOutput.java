@@ -176,6 +176,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         static final long RETRY_CONFIRM_MS = 10000L;
 
         static final int DEBAND = 1, VIBRANCE = 2, DETAIL = 4, CONTRAST = 8;
+        static final int HDR_METER = 16;
         static final int COLLAPSE_WINDOWS_FOR_FALLBACK = 3;
         private volatile int paused;
         private int retried, verifying, consecutiveBad, severeCollapseWindows;
@@ -270,6 +271,24 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
         synchronized boolean observe(long nowMs, int rendered, int dropped, int graphDropped, float fps,
                                      int enabled, boolean autoQuality, int currentTier, boolean hasHealthyBuffer) {
+            return observeWindow(nowMs, rendered, dropped, graphDropped, fps, enabled, autoQuality,
+                    currentTier, hasHealthyBuffer, false);
+        }
+
+        synchronized boolean observeHdr(long nowMs, int rendered, int dropped, int graphDropped,
+                                        float fps, boolean adaptive, boolean hasHealthyBuffer) {
+            return observeWindow(nowMs, rendered, dropped, graphDropped, fps, adaptive ? HDR_METER : 0,
+                    true, 0, hasHealthyBuffer, true);
+        }
+
+        private boolean observeWindow(long nowMs, int rendered, int dropped, int graphDropped, float fps,
+                                      int enabled, boolean autoQuality, int currentTier, boolean hasHealthyBuffer, boolean hdr) {
+            // HDR keeps the tone curve and gamut. Only the optional scene meter can
+            // be suspended. Do not mistake a draining network buffer for GPU load.
+            if (hdr && !hasHealthyBuffer) {
+                noteDisruption(nowMs);
+                return false;
+            }
             boolean canStepTier = autoQuality && currentTier > ToneSettings.QUALITY_PERF;
             if (!autoQuality) enabled &= DEBAND;
             boolean canObserveCollapse = hasHealthyBuffer && !fallbackConsumed;
@@ -327,7 +346,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             long creditedMs = Math.min(elapsed, frameDurationMs);
 
             float dropRate = total > 0 ? (float) dD / (float) total : 0f;
-            boolean severeCollapse = backpressuredCollapse || (dD >= 5 && dropRate >= 0.40f);
+            boolean severeCollapse = backpressuredCollapse || (dD >= 5 && dropRate >= (hdr ? 0.10f : 0.40f));
             boolean severe = severeCollapse || (dD >= 5 && dropRate >= 0.10f);
             boolean bad = dD >= 2 && dropRate > 0.03f;
 

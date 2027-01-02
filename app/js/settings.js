@@ -269,7 +269,7 @@
         });
         sourceRows.push(traktRow());
         sourceRows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
-        if (D.sources().length) sourceRows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
+        if (D.sources().length && TV.helper && TV.helper.editStart) sourceRows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
             run: function () { push(editPhonePage()); } });
         sourceRows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
 
@@ -533,21 +533,13 @@
             var dvChoices = [["display", "Automatic (mpv)"], ["custom", "Aura SDR gamut and curve"]];
             playbackRows.push({
                 label: "Dolby Vision in Aura SDR", value: dvChoices[dvMapping === "custom" ? 1 : 0][1], acc: "chevron",
-                desc: "Automatic uses mpv display mapping with Aura picture adjustments. At 75% paper white, mpv selects the peak brightness. Choose the Aura curve to use your custom gamut. Applies on next play.",
+                desc: "Automatic uses mpv display mapping with Aura picture adjustments. At 75% paper white, mpv selects the peak brightness. Display-P3 and BT.2020 apply in both modes. The Aura curve also takes control of tone mapping. Applies on next play.",
                 run: function () { choose("Dolby Vision in Aura SDR", "winDvMapping", dvChoices, null, dvMapping); }
             });
             var syncWinTone = function () {
                 try {
                     if (TV.tone && TV.tone.fields) {
-                        var hdrVals = TV.tone.fields.map(TV.tone.read).concat("0");
-                        var sdrP = TV.tone.sdrFields && TV.tone.sdrFields.length ? TV.tone.read(TV.tone.sdrFields[0]) : "off";
-                        var sdrSliders = (TV.tone.presets && TV.tone.presets[sdrP])
-                            ? TV.tone.presets[sdrP]
-                            : (TV.tone.sdrFields && TV.tone.sdrFields.length >= 5
-                                ? [TV.tone.read(TV.tone.sdrFields[1]), TV.tone.read(TV.tone.sdrFields[2]), TV.tone.read(TV.tone.sdrFields[3]), TV.tone.read(TV.tone.sdrFields[4])]
-                                : ["0", "0", "0", "0"]);
-                        var sdrQual = (TV.tone.sdrFields && TV.tone.sdrFields.length >= 6) ? TV.tone.read(TV.tone.sdrFields[5]) : "auto";
-                        global.APLAndroid.property("AURA_SDR_TONE", hdrVals.concat(sdrSliders, sdrQual).join(","));
+                        global.APLAndroid.property("AURA_SDR_TONE", TV.tone.encoded());
                     }
                 } catch (e) {}
             };
@@ -584,7 +576,7 @@
                 label: "Video frame drop protection",
                 value: guardMode === "wide" ? "Keep wide gamut" : guardMode === "off" ? T("Off") : "Automatic",
                 acc: "chevron",
-                desc: "On lower-power integrated GPUs, repeated drops can reduce or pause SDR enhancement for this video. HDR can use faster color processing or pause picture adjustments. Automatic also allows temporary Rec.709 for signaled HDR conversion. Manual BT.2020 stays locked. Resolution and saved settings stay unchanged.",
+                desc: "On sustained frame drops, reduce optional processing and retry after 30 seconds of smooth playback. Automatic can temporarily use Rec.709 for signaled wide gamut. Saved settings stay unchanged.",
                 run: function () {
                     choose("Video frame drop protection", "winHdrGuard", guardChoices, function () {
                         try { global.APLAndroid.property("AURA_HDR_GUARD", TV.pref("winHdrGuard") || "auto"); } catch (e) {}
@@ -632,7 +624,7 @@
                 label: "VOD Player Engine",
                 value: engine === "exo_sdr" ? "ExoPlayer SDR (Experimental)" : "ExoPlayer (Default)",
                 acc: "chevron",
-                desc: canSdr ? "Default keeps native HDR and Dolby Vision. Experimental maps HDR10 and compatible Dolby Vision to SDR for movies and series. Other formats use normal playback." :
+                desc: canSdr ? "Default keeps native HDR and Dolby Vision. Experimental maps HEVC HDR10 and compatible Dolby Vision P7/P8 base layers to SDR. P5, HLG and AV1/VP9 HDR use native playback." :
                     "Experimental SDR requires the updated Android app and Android 10 or newer.",
                 run: function () {
                     if (TV.pref("vodPlayer") !== engine) TV.setPref("vodPlayer", engine);
@@ -1068,7 +1060,7 @@
         var liveRows = [{ section: T("Live TV") }];
         liveRows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
         liveRows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
-        liveRows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
+        if (TV.helper && TV.helper.tsStart) liveRows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
         liveRows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
             run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
         liveRows.push(toggleRow(T("Sort the Categories"), "tidyCats", T("Your screen's language first, adult ones last. Off: the order of your playlist."), function () { D.rebuild(); }));
@@ -1080,11 +1072,11 @@
         liveRows.push({ section: T("TV Guide") });
         liveRows.push(toggleRow(T("TV Guide"), "tvGuide", T("Off: no programmes are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes."),
             function () { if (TV.pref("tvGuide")) TV.epg.loadAll(true); else TV.epg.clear(); if (TV.SMALL && TV.shell && TV.shell.retab) TV.shell.retab(); }));
-        if (TV.pref("tvGuide")) liveRows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programmes of the next 24 hours again."), run: function () {
+        if (TV.pref("tvGuide") && TV.helper && TV.helper.epg) liveRows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programmes of the next 24 hours again."), run: function () {
             TV.toast(T("Updating the TV guide…"));
             TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); });
         } });
-        if (TV.pref("tvGuide")) liveRows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
+        if (TV.pref("tvGuide") && TV.helper && TV.helper.epgMatch) liveRows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
             desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programmes fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
 
         var displayRows = [{ section: T("Display") }];
@@ -1224,9 +1216,9 @@
                 { id: "sources", label: T("Sources & API Keys"), icon: "link", desc: T("Playlists, debrid service providers, on-device scrapers and API keys."), rows: sourceRows },
                 { id: "playback", label: T("Playback & Video"), icon: "play", desc: T("Stream quality, player engine, HDR/SDR, frame rate and picture size."), rows: playbackRows },
                 { id: "audio", label: T("Audio & Subtitles"), icon: "speaker", desc: T("Preferred audio tracks, AV sync delay and subtitle appearance."), rows: audioRows },
-                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
+                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: TV.WINDOWS ? "Live TV preview, channel sorting and provider guide." : T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
                 { id: "display", label: T("Display & Content"), icon: "aspect", desc: T("Display mode, Light Mode, OLED protection and content filters."), rows: displayRows },
-                { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: TV.IOS ? "Check for app and IPA updates, or roll back to the installed version." : T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
+                { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: TV.WINDOWS ? "Check for Windows updates or roll back to the installed version." : TV.IOS ? "Check for app and IPA updates, or roll back to the installed version." : T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
                 { id: "about", label: T("About & Diagnostics"), icon: "info", desc: T("App version, playback diagnostic logs, crash reports and credits."), rows: aboutRows }
             ]
         };
@@ -1927,7 +1919,7 @@
     var editTimer = null, editGen = 0;
     function editPhonePage() { return { title: T("Edit on Your Phone"), custom: drawEditPhone, onLeave: stopEditPhone, rows: [] }; }
     // also when the code had not come yet: its answer, coming later, then starts nothing
-    function stopEditPhone() { editGen++; if (editTimer) { clearInterval(editTimer); editTimer = null; } TV.helper.editClose(); }
+    function stopEditPhone() { editGen++; if (editTimer) { clearInterval(editTimer); editTimer = null; } if (TV.helper && TV.helper.editClose) TV.helper.editClose(); }
     function drawEditPhone() {
         var myEdit = ++editGen;
         root.innerHTML = "";

@@ -178,6 +178,9 @@ const simklSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "simkl.
         TV: TV2,
         localStorage: { getItem: (k) => ls[k] || null, setItem: (k, v) => { ls[k] = v; }, removeItem: (k) => { delete ls[k]; } }
     };
+    TV2.writeLocal = (k, v) => { win2.localStorage.setItem(k, v); return true; };
+    const vaultSource = fs.readFileSync(path.join(__dirname, "..", "app", "js", "core.js"), "utf8");
+    vm.runInNewContext(vaultSource.slice(vaultSource.indexOf("function storeNative("), vaultSource.indexOf("var DEFAULTS =")), {global:win2, TV:TV2});
     vm.runInNewContext(simklSrc, { window: win2, TV: TV2 });
 
     const pin = await win2.TV.simkl.startPinPair();

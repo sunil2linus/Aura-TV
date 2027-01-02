@@ -543,7 +543,14 @@ internal static class SelfTests
         Assert(WindowsGpuProbe.ClassifyLowPowerIntegrated("Intel(R) UHD Graphics 770", 128), "Intel UHD classified as low-power iGPU");
         Assert(!WindowsGpuProbe.ClassifyLowPowerIntegrated("AMD Radeon 780M Graphics", 512), "Radeon 780M keeps full GPU path");
         Assert(!WindowsGpuProbe.ClassifyLowPowerIntegrated("NVIDIA GeForce RTX 4070", 12288), "Discrete RTX keeps full GPU path");
-        var probedGpu = WindowsGpuProbe.ProbePrimary();
+        var hybrid = new List<WindowsGpuProbe.GpuInfo> {
+            new("Integrated", 1, 2048, true), new("Discrete", 2, 4096, false)
+        };
+        var selected = WindowsGpuProbe.SelectHardware(hybrid, "Discrete");
+        Assert(selected.SelectAdapter && selected.AdapterName == "Discrete", "Prefer DXGI high performance adapter on hybrid systems");
+        Assert(WindowsGpuProbe.SelectHardware(hybrid, "missing") == hybrid[0] &&
+            !WindowsGpuProbe.SelectHardware(new() { hybrid[0] }, "Integrated").SelectAdapter, "Unknown and single adapters keep system selection");
+        var probedGpu = WindowsGpuProbe.ProbePreferred();
         Assert(!string.IsNullOrWhiteSpace(probedGpu.AdapterName), "DXGI primary GPU probe succeeds");
         Console.WriteLine($"GpuProbe: adapter=\"{probedGpu.AdapterName}\" vram={probedGpu.DedicatedVramMb}MB lowPower={probedGpu.IsLowPowerIntegrated}");
 
@@ -580,6 +587,26 @@ internal static class SelfTests
             "Honor explicit frame-rate selection");
         Assert(MpvPlayer.ParseVoPassesMs("""{"fresh":[{"avg":2500000}],"redraw":[{"avg":1200000}]}""", "redraw") == 1.2,
             "Redraw timing independently measured");
+
+        var recovery = new WindowsDropGuard();
+        Assert(recovery.AdvanceSdr(1, false, true, adaptive: true) &&
+            recovery.Sdr == WindowsDropGuard.SdrStage.Performance, "Reduce metering before suspending SDR color");
+        void Smooth(int seconds)
+        {
+            for (int i = 1; i <= seconds * 2; i++) recovery.SustainedDrops(i * 500, i * .5, 0);
+        }
+        Smooth(29);
+        Assert(!recovery.TryRecover(), "Brief smooth interval does not restore settings");
+        recovery.RestartSampling();
+        Smooth(35);
+        Assert(recovery.TryRecover() && recovery.Sdr == WindowsDropGuard.SdrStage.Original, "Recover SDR after 30 smooth seconds");
+        recovery.AdvanceSdr(1, false, true);
+        Smooth(35);
+        Assert(!recovery.TryRecover(), "Repeated pressure does not cause an endless retry loop");
+        recovery.Reset();
+        recovery.Advance(false, false, canSimplify: true);
+        Smooth(35);
+        Assert(recovery.TryRecover() && recovery.Current == WindowsDropGuard.Stage.Original, "New playback permits HDR recovery");
 
         var guard = new WindowsDropGuard();
         Assert(!guard.AdvanceSdr(0, false, false), "No SDR fallback with enhancement off");
@@ -680,6 +707,23 @@ internal static class SelfTests
         string[] colors = File.ReadAllLines(cube.GetPath(outputTrim with { Contrast = 100, Vibrance = 100 }));
         Assert(colors.Length == trimLines.Length && colors[1] == trimLines[1] && colors[^1] == trimLines[^1] &&
             colors[1 + 8 * (1 + 33 + 33*33)] != trimLines[1 + 8 * (1 + 33 + 33*33)], "SDR color LUT retains black and white and adjusts contrast");
+        using var reference = new StreamReader(typeof(WindowsHdrLut).Assembly.GetManifestResourceStream("AuraTV.SdrReference.csv")!);
+        reference.ReadLine();
+        int levels = 0;
+        while (reference.ReadLine() is string row)
+        {
+            var v = row.Split(',').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var color = WindowsHdrLut.SdrColor(new(v[0]), (int)v[1], 0, (int)v[2]);
+            Assert(Math.Abs(Math.Pow(color.X, 2.2) - v[3]) < 1e-5 && color.X == color.Y && color.Y == color.Z, "Shared SDR curve " + row);
+            levels++;
+        }
+        Assert(levels == 24, "Shared SDR reference complete");
+        string split = WindowsSdrShader.BuildSdrEnhanceGlsl(0, 90, 0, 0, 1, 60, split: true);
+        string full = WindowsSdrShader.BuildSdrEnhanceGlsl(0, 0, 0, 0, 1, 100);
+        Assert(split.Contains("uv.x >= 0.5") && split.Contains("//!SAVE AURASCENE") &&
+            !full.Contains("uv.x >= 0.5") && !full.Contains("//!SAVE AURASCENE") && full.Contains("float brightness = 1;"),
+            "Projector split and full brightness-only shader");
+        Assert(cube.GetPath(settings) != file, "Repeated LUT changes never reuse a stale mpv path");
         var tint = WindowsHdrLut.SdrColor(new(.15f,.28f,.40f), 0, 100);
         Assert(tint.X < MathF.Pow(.15f, 1/2.2f) && tint.Z > MathF.Pow(.40f, 1/2.2f), "SDR vibrance separates muted colors");
         var gray = WindowsHdrLut.SdrColor(new(.25f), 100, 100);

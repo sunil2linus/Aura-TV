@@ -138,13 +138,16 @@ internal static class WindowsSdrShader
     ///   - Tier 3 (Cinema Pro): 4-tap rotated dual-threshold gradient-axis deband + 9-tap isotropic luma CAS
     ///     with edge-coherence &amp; multi-scale local structure + filmic C1-shoulder contrast + gamut-safe vibrance
     /// </summary>
-    public static string BuildSdrEnhanceGlsl(int detailPct, int contrastPct, int vibrancePct, int debandPct, int tier)
+    public static string BuildSdrEnhanceGlsl(int detailPct, int contrastPct, int vibrancePct, int debandPct, int tier,
+        int brightnessPct = 0, bool split = false, bool adaptive = true)
     {
         int t = Math.Clamp(tier, TierPerformance, TierCinemaPro);
         double detail = Math.Clamp(detailPct, 0, 100) * 0.01;
         double contrast = Math.Clamp(contrastPct, 0, 100) * 0.01;
         double vibrance = Math.Clamp(vibrancePct, 0, 100) * 0.01;
         double deband = Math.Clamp(debandPct, 0, 100) * 0.01;
+        double brightness = Math.Clamp(brightnessPct, 0, 100) * 0.01;
+        bool meter = adaptive && contrast > 0;
         string tierName = TierLabel(t);
 
         string debandBlock = t switch
@@ -162,7 +165,8 @@ internal static class WindowsSdrShader
                     vec3 diff = abs(avg - c);
                     float cDiff = max(lDiff, max(diff.r, max(diff.g, diff.b)));
                     float thresh = mix(0.010, 0.032, deband);
-                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, cDiff);
+                    float span = abs(luma709(s0 - s1));
+                    float w = 1.0 - smoothstep(thresh * 0.4, thresh, max(cDiff, span * 0.5));
                     debandMask = w * deband * 0.85;
                     debandDelta = (avg - c) * debandMask;
             """,
@@ -236,7 +240,7 @@ internal static class WindowsSdrShader
             """
             : "    float structure = 0.0;";
 
-        string casBlock = t switch
+        string casBlock = (t == TierPerformance && brightness > 0 && deband == 0 ? TierHigh : t) switch
         {
             TierPerformance => """
                     vec2 halfStep = px * 0.5;
@@ -337,9 +341,9 @@ internal static class WindowsSdrShader
         return string.Format(
             CultureInfo.InvariantCulture,
             """
-            //!HOOK OUTPUT
+            {10}//!HOOK MAIN
             //!BIND HOOKED
-            //!DESC Aura TV SDR Cinema Enhancement ({0})
+            {11}//!DESC Aura TV SDR Cinema Enhancement ({0})
 
             float luma709(vec3 rgb) {{
                 return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -355,6 +359,8 @@ internal static class WindowsSdrShader
                 vec4 color = HOOKED_texOff(0);
                 vec3 c = clamp(color.rgb, 0.0, 1.0);
 
+                {12}
+                float brightness = {13:0.####};
                 float detail = {1:0.####};
                 float contrast = {2:0.####};
                 float vibrance = {3:0.####};
@@ -382,22 +388,18 @@ internal static class WindowsSdrShader
                 float y = luma709(lin);
 
                 if (contrast > 0.001 && y > 1e-5) {{
-                    float blackTight = 1.0 - contrast * 0.14 * (1.0 - smoothstep(0.01, 0.18, y));
-                    float hiBoost = 1.0 + contrast * 0.24 * smoothstep(0.42, 0.92, y);
-                    float sCurve = 1.0 + contrast * 0.12 * (y - 0.32) * (1.0 - y);
-                    float rawY = y * blackTight * hiBoost * sCurve;
-                    float peakRaw = 1.0 + contrast * 0.24;
-                    float newY = rawY;
-                    if (rawY > 0.72 && peakRaw > 1.0001) {{
-                        float head = 0.28;
-                        float d = rawY - 0.72;
-                        float dMax = peakRaw - 0.72;
-                        float a = (head * dMax) / max(1e-4, dMax - head);
-                        newY = 0.72 + head * (d / (d + a)) * ((dMax + a) / dMax);
-                    }}
-                    newY = clamp(newY, 0.0, 1.0);
-                    lin = clamp(lin * (newY / y), 0.0, 1.0);
-                    y = newY;
+                    float scene = {14};
+                    float headroom = clamp(1.0 - 0.45 * scene, 0.65, 1.25);
+                    float lift = 0.20 + 0.42 * headroom * smoothstep(0.28, 0.82, y);
+                    float peak = max(lin.r, max(lin.g, lin.b));
+                    float gain = 1.0 + contrast * (1.0 - peak) * lift;
+                    lin *= gain;
+                    y *= gain;
+                }}
+                if (brightness > 0.0) {{
+                    float gain = 1.0 + 0.8 * brightness * (1.0 - max(lin.r, max(lin.g, lin.b)));
+                    lin *= gain;
+                    y *= gain;
                 }}
 
                 if (vibrance > 0.001) {{
@@ -418,6 +420,37 @@ internal static class WindowsSdrShader
             }}
             """,
             tierName, detail, contrast, vibrance, deband,
-            debandBlock, structureBlock, casBlock, structureContrastAdd, vibranceProClamp);
+            debandBlock, structureBlock, casBlock, structureContrastAdd, vibranceProClamp,
+            meter ? SceneMeter + "\n" : "", meter ? "//!BIND AURASCENE\n" : "",
+            split ? "if (uv.x >= 0.5) return color;" : "", brightness,
+            meter ? "AURASCENE_tex(vec2(0.5)).r - 0.5" : "0.0");
     }
+
+    // One pixel per frame, before scaling and output gamut conversion. Sample the
+    // same 16 x 8 grid as Android. No GPU readback or work per output pixel.
+    private const string SceneMeter = """
+        //!HOOK MAIN
+        //!BIND HOOKED
+        //!SAVE AURASCENE
+        //!WIDTH 1
+        //!HEIGHT 1
+        //!COMPONENTS 1
+        //!DESC Aura SDR scene meter
+        vec4 hook() {
+            float sum = 0.0, weight = 0.0, bright = 0.0;
+            for (int j = 0; j < 8; ++j) {
+                for (int i = 0; i < 16; ++i) {
+                    vec2 p = (vec2(float(i),float(j)) + 0.5) / vec2(16.0,8.0);
+                    float v = dot(HOOKED_tex(p).rgb, vec3(0.2627,0.6780,0.0593));
+                    float w = smoothstep(0.012,0.055,v);
+                    weight += w;
+                    sum += w * min(v,0.76);
+                    bright += smoothstep(0.52,0.76,v);
+                }
+            }
+            float mean = sum / max(1.0,weight);
+            float level = clamp(0.5 + (mean - 0.32) * 1.75 + 0.4 * bright / max(1.0,weight), 0.0, 1.0);
+            return vec4(weight < 5.0 ? 0.5 : level,0.0,0.0,1.0);
+        }
+        """;
 }

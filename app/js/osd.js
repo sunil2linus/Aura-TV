@@ -1312,7 +1312,7 @@
             } };
         }
         var items = [action("winPicture", s.winPicture === "mpv" ? "Switch to Aura SDR" : "Switch to mpv default",
-            "This video only. Keeps your current position and pause state.")];
+            "Restores Original Shape and keeps your position and pause state.")];
         if (typeof s.winBaseLayer === "boolean") items.push(action("winBaseLayer",
             s.winBaseLayer ? "Use Dolby Vision metadata" : "Use HDR10 base layer",
             "Compare the same Profile 7 video with or without Dolby Vision metadata."));
@@ -1325,7 +1325,7 @@
         if (engine) {
             items.push({
                 label: engine === "exo_sdr" ? "Switch to default ExoPlayer" : "Switch to experimental ExoPlayer SDR",
-                sub: "This video only. Resumes here after a brief restart.",
+                sub: "Restores Original Shape and resumes here after a brief restart.",
                 run: function () {
                     if (mode !== "vod" || TV.player.comparisonEngine() !== engine) return;
                     lastSeekAt = Date.now();  // this intentional restart is not a bandwidth stall
@@ -1354,8 +1354,8 @@
         if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
+        if (s.hdrGuard || s.sdrGuard) row("Drop protection", s.hdrGuard || s.sdrGuard);
         if (TV.WINDOWS) {
-            if (s.hdrGuard || s.sdrGuard) row("Drop protection", s.hdrGuard || s.sdrGuard);
             if (s.trimLut) row("Picture adjustments", "Output LUT");
             if (s.videoSync) row("Video sync", s.videoSync);
             if (+s.voMs >= 0) row("GPU passes", (+s.voMs).toFixed(1) + " ms fresh" +
@@ -1399,11 +1399,11 @@
     }
     /* Picture Size: the whole picture (black bars if needed), stretched to the whole screen, or the shape the video asks for */
     function pictureItems() {
-        var cur = TV.pref("pictureMode") || "fit";
+        var cur = TV.player.pictureMode();
         var items = [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")],
                 ["fill", T("Fill the Screen"), T("Stretched to the whole screen, no black bars")],
                 ["auto", T("Original Shape"), T("The shape the video asks for: for old 4:3 channels that look squeezed")]].map(function (m) {
-            return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
+            return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.player.setPicture(m[0]); closePop(); } };
         });
         if (mode === "vod" && TV.tone && TV.tone.session()) {
             var isSdrEnh = TV.tone.mode && TV.tone.mode() === "sdr";
@@ -1573,7 +1573,7 @@
         if (i < 0 || i >= fields.length + 3 + extra) return;
         pop.index = i;
         if (pop.canSplit && i === fields.length + 1) {
-            if (!pop.split && TV.player.state() === "PAUSED") { TV.toast("Resume playback to compare"); return; }
+            if (!TV.WINDOWS && !pop.split && TV.player.state() === "PAUSED") { TV.toast("Resume playback to compare"); return; }
             pop.split = !pop.split;
             pop.compare = false;
             root.classList.toggle("is-split", pop.split);
@@ -1608,6 +1608,8 @@
         } else if (pop.compare) {
             closePop(); return;
         }
+        // Saving during a comparison must leave the entire image enhanced.
+        if (i === fields.length + 2 + extra) pop.split = false;
         if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values, pop.mode, pop.split)) {
             closePop(); TV.toast("SDR controls unavailable for this video"); return;
         }
@@ -1687,7 +1689,7 @@
         if (root.classList.contains("has-list")) { closeList(); return true; }
         if (zone === "icons" || zone === "tabs") { zone = mode === "live" ? "live" : "track"; drawBar(); show(); return true; }
         if (rateOpen) return true;
-        if (zone === "next") { dismissNext(); return true; }
+        if (zone === "next") { dismissNext(true); return true; }
         return false;
     }
     /* A tap on the picture while the controls are hidden (phones): the controls, and nothing else */
@@ -2448,7 +2450,7 @@
                 cancelSwipeSeek(true);
                 o.ended = true;
                 save(true);
-                if (o.next && o.onEpisode && TV.pref("autoNext")) {
+                if (o.next && o.onEpisode && !o._nextDismissed && TV.pref("autoNext")) {
                     var n = o.next.ep, cb = o.onEpisode;
                     finish(true);
                     cb(n);
@@ -2920,7 +2922,7 @@
         cb(target.ep);
     }
     function checkNextCard() {
-        if (!vod || !vod.next || nextShown || scrub || swipeSeek || touchSeek || pop || pipActive ||
+        if (!vod || !vod.next || vod._nextDismissed || nextShown || scrub || swipeSeek || touchSeek || pop || pipActive ||
                 skipPosition === null || TV.player.state() !== "PLAYING") return;
         var dur = TV.player.duration(), pos = skipPosition;
         if (!dur || dur < 300 || pos > dur || dur - pos > 40) return;
@@ -2952,7 +2954,8 @@
             }, 1000);
         }
     }
-    function dismissNext() {
+    function dismissNext(byUser) {
+        if (byUser && vod) vod._nextDismissed = true;
         clearInterval(nextTimer);
         nextTimer = null;
         nextEl.classList.remove("is-on");
@@ -3241,7 +3244,7 @@
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
         if (zone === "next") {
             if (code === K.UP || code === K.LEFT || code === K.RIGHT) { /* the card keeps the focus */ return; }
-            if (TV.isBack(code) || code === K.DOWN) { dismissNext(); return; }
+            if (TV.isBack(code) || code === K.DOWN) { dismissNext(true); return; }
         }
         if (d >= 0) { jumpTo(d / 10); return; }
         if (zone === "icons") {
@@ -3420,7 +3423,7 @@
             if (root.classList.contains("is-shown")) hideBar(); else touchShow();
             return;
         }
-        if (zone === "next") { dismissNext(); return; }
+        if (zone === "next") { dismissNext(true); return; }
         if (zone === "err" || scrub) { screen.ok(); return; }
         togglePlay();
     }
