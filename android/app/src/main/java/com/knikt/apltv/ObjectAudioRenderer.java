@@ -131,6 +131,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     }
 
     private static void loadPack(Context ctx, boolean download) {
+        if (!download) StudioRoom.prepare(ctx);
         String result = "ready";
         try {
             File root = ctx.getNoBackupFilesDir().getCanonicalFile();
@@ -195,11 +196,14 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         }
     }
 
+    // Off: the player gives Atmos tracks to the ordinary decoder behind this one (Player.setAuraAtmos)
+    private volatile boolean enabled;
     private final Context appCtx;
     private final String bridgePath;
     private volatile AndroidSoundstage.StageProfile stage;
     private volatile int bassDb;
     private volatile int oscPort = 0;
+    private volatile String roomPath = "";          // as this decoder was opened: its speakers depend on it
     private volatile boolean active = false;
     private volatile int objectCount = 0;
     private volatile boolean hasObjects = false;
@@ -208,8 +212,9 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     ObjectAudioRenderer(
             Context ctx, Handler eventHandler, AudioRendererEventListener listener,
-            AudioSink sink, AndroidSoundstage.StageProfile initialStage, int initialBassDb) {
+            AudioSink sink, AndroidSoundstage.StageProfile initialStage, int initialBassDb, boolean enabled) {
         super(eventHandler, listener, sink);
+        this.enabled = enabled;
         this.appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         File directory = importedDirectory;
         if (directory == null) directory = new File(this.appCtx.getApplicationInfo().nativeLibraryDir);
@@ -221,6 +226,8 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     @Override public String getName() { return "AuraObjectAudio"; }
 
     boolean isActive() { return active; }
+    void setEnabled(boolean on) { enabled = on; }
+    String roomPath() { return active ? roomPath : ""; }
     int getObjectCount() { return active ? objectCount : 0; }
     boolean hasObjects() { return active && (hasObjects || objectCount > 0); }
     String getActiveCodec() { return active ? activeCodec : ""; }
@@ -230,7 +237,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         this.stage = next;
         int port = oscPort;
         if (active && port > 0) {
-            AndroidSoundstage.sendLiveOscAsync(port, next);
+            AndroidSoundstage.sendLiveOscAsync(port, next, roomPath);
         }
     }
 
@@ -243,7 +250,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     @Override protected int supportsFormatInternal(Format f) {
         if (!isAvailable(appCtx) || f == null) return C.FORMAT_UNSUPPORTED_TYPE;
-        if (!AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
+        if (!enabled || !AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
         if (f.drmInitData != null || (f.sampleRate != Format.NO_VALUE && f.sampleRate != 48000)) {
             return C.FORMAT_UNSUPPORTED_SUBTYPE;
         }
@@ -263,8 +270,9 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         boolean thd = MimeTypes.AUDIO_TRUEHD.equals(f.sampleMimeType);
         int port = AndroidSoundstage.allocateLoopbackPort();
         File cfg;
+        roomPath = StudioRoom.path();
         try {
-            cfg = AndroidSoundstage.writeStageConfig(appCtx.getFilesDir(), stage, port);
+            cfg = AndroidSoundstage.writeStageConfig(appCtx.getFilesDir(), stage, port, roomPath);
         } catch (Exception e) {
             throw new DecoderException("Failed to write object audio config", e);
         }
@@ -279,7 +287,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         active = true;
         VodTrace.log("AUDIO", "object_renderer_open codec=" + activeCodec
             + " ch=" + f.channelCount + " hz=" + f.sampleRate + " oscPort=" + port
-            + " bass=" + bassDb + " stage=" + AndroidSoundstage.formatSpec(stage));
+            + " bass=" + bassDb + " stage=" + AndroidSoundstage.formatSpec(stage) + " room=" + !roomPath.isEmpty());
         Decoder dec = new Decoder(ptr, this);
         currentDecoder = dec;
         return dec;

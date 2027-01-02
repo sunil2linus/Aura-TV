@@ -36,12 +36,13 @@ final class ObjectAudioPack {
     };
 
     /** The release itself, then GitHub's own file servers it redirects to. Nothing else. */
-    static boolean allowedUrl(String address, boolean redirect) {
+    static boolean allowedUrl(String address, boolean redirect) { return allowedUrl(address, redirect, URL); }
+    private static boolean allowedUrl(String address, boolean redirect, String start) {
         try {
             java.net.URI u = new java.net.URI(address);
             if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
                     || u.getUserInfo() != null || (u.getPort() != -1 && u.getPort() != 443)) return false;
-            if (!redirect) return URL.equals(address);
+            if (!redirect) return start.equals(address);
             String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
             return "objects.githubusercontent.com".equals(host) || "release-assets.githubusercontent.com".equals(host)
                 || ("github.com".equals(host) && u.getPath() != null && u.getPath().startsWith("/sunil2linus/Aura-TV/releases/"));
@@ -50,10 +51,16 @@ final class ObjectAudioPack {
 
     /** What install() reads is checked byte by byte, so the download needs no check of its own. */
     static File download(File root) throws IOException {
-        String address = URL;
+        try (InputStream in = open(URL)) { return install(root, in); }
+    }
+
+    /** One of Aura TV's own release files (this pack, StudioRoom). Closing the stream ends the connection. */
+    static InputStream open(String start) throws IOException {
+        String address = start;
         for (int hop = 0; hop < 6; hop++) {
-            if (!allowedUrl(address, hop > 0)) throw new IOException("Untrusted pack address");
+            if (!allowedUrl(address, hop > 0, start)) throw new IOException("Untrusted pack address");
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(address).openConnection();
+            boolean opened = false;
             try {
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(15000);
@@ -65,8 +72,12 @@ final class ObjectAudioPack {
                     continue;
                 }
                 if (code != 200) throw new java.net.ConnectException("HTTP " + code);
-                try (InputStream in = c.getInputStream()) { return install(root, in); }
-            } finally { c.disconnect(); }
+                InputStream in = new java.io.FilterInputStream(c.getInputStream()) {
+                    @Override public void close() throws IOException { try { super.close(); } finally { c.disconnect(); } }
+                };
+                opened = true;
+                return in;
+            } finally { if (!opened) c.disconnect(); }
         }
         throw new IOException("Too many redirects");
     }

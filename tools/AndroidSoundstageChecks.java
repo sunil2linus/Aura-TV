@@ -49,6 +49,20 @@ public final class AndroidSoundstageChecks {
             && yaml.contains("spatialize: false"),
             "Omniphony v0.8.0 YAML contains loopback OSC, DF-EQ, and Dry Center placement");
 
+        check(!yaml.contains("current_layout") && !yaml.contains("hrir_source"), "no measured room: config as before");
+        AndroidSoundstage.StageProfile bbc = AndroidSoundstage.parse("cinema,50,40,cube,natural,0,brir");
+        check(bbc.measuredRoom && "cinema,50,40,cube,natural,0,brir".equals(AndroidSoundstage.formatSpec(bbc)), "room spec round trip");
+        String room = AndroidSoundstage.buildYaml(bbc, 52345, "/data/room.sofa");
+        check(room.contains("hrir_source: brir\n") && room.contains("brir_sofa_path: \"/data/room.sofa\"")
+            && room.split("coord_mode: polar").length == 15 && room.contains("name: LFE, coord_mode: polar, azimuth: 0, elevation: 0, distance: 1.0, spatialize: false"),
+            "measured room config with its 14 speakers");
+        check(!AndroidSoundstage.buildYaml(bbc, 52345).contains("brir"), "room chosen but not installed: virtual room");
+        check(AndroidSoundstage.buildYaml(def, 52345, "/data/room.sofa").contains("hrir_source: saf\n"), "virtual room with the other installed");
+        check(AndroidSoundstage.displayLabel(bbc, "/data/room.sofa").startsWith("Studio BRIR") && AndroidSoundstage.displayLabel(bbc).startsWith("Cinema"), "label names the room heard");
+        byte[] src = AndroidSoundstage.encodeOscRoom(true, "/data/room.sofa");
+        check((src.length & 3) == 0 && new String(src, StandardCharsets.UTF_8).contains("brir:/data/room.sofa")
+            && new String(AndroidSoundstage.encodeOscRoom(false, "/data/room.sofa"), StandardCharsets.UTF_8).contains("saf"), "room switch message");
+
         byte[] osc = AndroidSoundstage.encodeOscOptions(sweet);
         check((osc.length & 3) == 0 && osc.length > 128, "OSC options packet 4-byte aligned");
         int nul = indexOfZero(osc, 0);

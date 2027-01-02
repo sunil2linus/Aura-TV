@@ -123,13 +123,13 @@ final class Player {
             if (objActive) {
                 o.put("audioObjects", objCount);
                 o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects") : "Binaural · Channel bed");
-                o.put("objectStage", AndroidSoundstage.displayLabel(audioStage));
+                o.put("objectStage", AndroidSoundstage.displayLabel(audioStage, obj.roomPath()));
                 o.put("audioBass", headphoneBass > 0 ? ("+" + headphoneBass + " dB at 90 Hz") : "Reference");
                 o.put("audioProcessing", ("objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic · Atmos objects"));
             } else {
                 o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
                     "pcm".equals(audioMode) ? "Manual · PCM" :
-                    "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (forcePcmDecode ? " · PCM retry" : ""));
+                    "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (obj != null && !auraAtmos ? " · Aura Atmos off" : "") + (forcePcmDecode ? " · PCM retry" : ""));
             }
             android.media.AudioTrack track = audioTrack.get();
             if (track == null || track.getState() != android.media.AudioTrack.STATE_INITIALIZED) return;
@@ -222,6 +222,24 @@ final class Player {
     private volatile ObjectAudioRenderer activeObjectRenderer = null;
     private boolean engineUsedObjects = false;
 
+    /* "Aura Atmos" On / Off. While a file plays, both decoders are in the player: the track only changes hands, at the
+       same moment, and the picture goes on. False: this player has no object renderer, the page opens the file again. */
+    private volatile boolean auraAtmos = true;
+    void setAuraAtmosPref(boolean on) { auraAtmos = on; }
+    boolean setAuraAtmos(boolean on) {
+        auraAtmos = on;
+        if (activeObjectRenderer == null) return false;
+        ui.post(() -> {
+            ObjectAudioRenderer obj = activeObjectRenderer;
+            VideoSelector s = selector;
+            if (obj == null || s == null || exo == null) return;
+            objUnderrunBase = -1;
+            obj.setEnabled(auraAtmos);
+            VodTrace.log("AUDIO", "aura_atmos=" + (auraAtmos ? "on" : "off") + " atMs=" + exo.getCurrentPosition());
+            s.recheck();
+        });
+        return true;
+    }
     void setAudioMode(String mode) {
         if ("objects".equals(mode) && ObjectAudioRenderer.isAvailable(act)) requestedAudioMode = "objects";
         else requestedAudioMode = "pcm".equals(mode) || "stereo".equals(mode) ? mode : "auto";
@@ -281,13 +299,16 @@ final class Player {
             o.put("autoCapable", cap.objectCapable);
             o.put("combinedCapable", cap.combinedSdrAndObjectCapable);
             o.put("capabilityReason", cap.reason);
-            o.put("brirPack", "");
+            o.put("brirPack", StudioRoom.status());
+            o.put("brirActive", obj != null && !obj.roomPath().isEmpty());
             o.put("activeMode", objActive ? "objects" : audioMode);
             o.put("objectActive", objActive);
+            o.put("atmosSwitch", obj != null);
+            o.put("atmosOn", auraAtmos);
             o.put("audioObjects", objActive ? obj.getObjectCount() : 0);
             o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
             o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
-            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage));
+            o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, StudioRoom.path()));
             return o.toString();
         } catch (Throwable ignored) {
             return "{\"objectPack\":\"unavailable\"}";
@@ -1148,7 +1169,7 @@ final class Player {
             ArrayList<androidx.media3.exoplayer.Renderer> out) {
             if (useObjectAudio()) {
                 ObjectAudioRenderer obj = new ObjectAudioRenderer(
-                    context, eventHandler, eventListener, audioSink, audioStage, headphoneBass);
+                    context, eventHandler, eventListener, audioSink, audioStage, headphoneBass, auraAtmos);
                 activeObjectRenderer = obj;
                 out.add(obj);
             } else {
@@ -2104,13 +2125,13 @@ final class Player {
                     else if (type == C.TRACK_TYPE_TEXT) { kind = "TEXT"; index = text.size(); text.add(new int[]{g, i}); }
                     else { kind = "VIDEO"; index = 0; }
                     extra.put("language", f.language != null ? f.language : "");
-                    extra.put("fourCC", f.codecs != null ? f.codecs : (f.sampleMimeType != null ? f.sampleMimeType : ""));
+                    extra.put("fourCC", f.codecs != null && !AtmosTracks.TRUEHD_ATMOS.equals(f.codecs) ? f.codecs : (f.sampleMimeType != null ? f.sampleMimeType : ""));
                     if (type == C.TRACK_TYPE_AUDIO) {
                         extra.put("channels", f.channelCount > 0 ? String.valueOf(f.channelCount) : "");
                         if (f.bitrate > 0) extra.put("bitrate", f.bitrate);
                         if ((f.roleFlags & C.ROLE_FLAG_COMMENTARY) != 0) extra.put("commentary", true);
                         if ((f.roleFlags & C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) extra.put("visual_impaired", true);
-                        if (MimeTypes.AUDIO_E_AC3_JOC.equals(f.sampleMimeType)
+                        if (AtmosTracks.hasObjects(f)
                                 || (f.label != null && f.label.toLowerCase(java.util.Locale.ROOT).contains("atmos"))) {
                             extra.put("atmos", true);
                         }

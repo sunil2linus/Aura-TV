@@ -1,7 +1,8 @@
 name: Aura TV Windows (x64)
 
 # Builds the portable Aura TV Windows 10/11 desktop app (WebView2 + libmpv hardware player)
-# and publishes aura-tv-windows-x64.zip to the "aura-tv-windows-latest" GitHub Release.
+# and publishes aura-tv-windows-x64.zip to the "aura-tv-windows-latest" GitHub Release. Started by hand on another
+# branch, it goes to the "aura-tv-windows-test" pre-release instead, which no app looks at.
 on:
   workflow_dispatch:
   push:
@@ -13,7 +14,7 @@ on:
       - ".github/workflows/build-windows-exe.yml"
 
 concurrency:
-  group: aura-windows-release
+  group: aura-windows-release-${{ github.ref == 'refs/heads/aura-tv' && 'live' || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -44,7 +45,8 @@ jobs:
           if (-not (Test-Path dist/aura-tv-windows-x64/app/index.html)) {
             throw "app/index.html missing from published output"
           }
-          $st = Start-Process -FilePath "dist/aura-tv-windows-x64/AuraTV.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $st = Start-Process -FilePath "dist/aura-tv-windows-x64/AuraTV.exe" -ArgumentList "--self-test" -Wait -PassThru -RedirectStandardOutput selftest.txt -RedirectStandardError selftest-error.txt
+          Get-Content selftest.txt, selftest-error.txt
           if ($st.ExitCode -ne 0) {
             throw "AuraTV Windows self-tests failed with exit code $($st.ExitCode)"
           }
@@ -60,6 +62,7 @@ jobs:
             dist/SHA256SUMS-windows.txt
 
       - name: GitHub Release "aura-tv-windows-latest"
+        if: github.ref == 'refs/heads/aura-tv'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
@@ -73,3 +76,18 @@ jobs:
           }
           gh release upload aura-tv-windows-latest dist/aura-tv-windows-x64.zip dist/SHA256SUMS-windows.txt --clobber
           gh release edit aura-tv-windows-latest --notes "Aura TV $version for Windows 10/11 (x64 portable, WebView2 + libmpv). Built from $env:GITHUB_SHA."
+
+      - name: Test build, on its own pre-release
+        if: github.ref != 'refs/heads/aura-tv'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $version = "$(([xml](Get-Content app/config.xml)).widget.version).$((Get-Content app/fork-version.txt).Trim())"
+          Copy-Item dist/aura-tv-windows-x64.zip dist/aura-tv-windows-x64-test.zip
+          gh release view aura-tv-windows-test *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create aura-tv-windows-test --prerelease --target $env:GITHUB_SHA --title "Aura TV test build for Windows" --notes "Not released yet."
+          }
+          gh release upload aura-tv-windows-test dist/aura-tv-windows-x64-test.zip --clobber
+          gh release edit aura-tv-windows-test --notes "Test build of Aura TV $version for Windows. Not released yet. Built from $env:GITHUB_SHA."

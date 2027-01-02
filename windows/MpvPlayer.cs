@@ -379,6 +379,10 @@ internal sealed partial class MpvPlayer : IDisposable
                 _bass = int.TryParse(value, out var gain) ? Math.Clamp(gain, 0, 6) : 0;
                 if (_prepared) UpdateBass();
             }
+            else if (key.Equals("AURA_ATMOS", StringComparison.OrdinalIgnoreCase))
+            {
+                _auraAtmos = value != "off";
+            }
             else if (key.Equals("AURA_AUDIO_MODE", StringComparison.OrdinalIgnoreCase))
             {
                 SetAudioMode(value);
@@ -758,7 +762,10 @@ internal sealed partial class MpvPlayer : IDisposable
             objectPack = WindowsObjectAudio.State,
             brirPack = WindowsObjectAudio.BrirState,
             activeMode = _playingOutput,
-            objectActive = _prepared && _objectEngine && _available,
+            objectActive = _prepared && _objectEngine && _available && _auraAtmos,
+            isHeadphones = WindowsAudioProbe.IsHeadphone(probe),
+            atmosSwitch = _prepared && _objectEngine && _available && !_isLive,
+            atmosOn = _auraAtmos,
             audioObjects = _prepared && _objectEngine && _available ? ActiveObjects() : 0,
             audioStage = WindowsSoundstage.FormatSpec(stage),
             audioStageLabel = WindowsSoundstage.DisplayLabel(stage, WindowsObjectAudio.BrirState == "ready"),
@@ -861,6 +868,7 @@ internal sealed partial class MpvPlayer : IDisposable
             ApplyAfrInternal();
             if (_activeBass != 0) SetBassFilter(0);
             ApplyAudioSettingsInternal();
+            ApplyAtmosDecoder();
             if (_objectEngine)
             {
                 WindowsSoundstage.StageProfile prepStage;
@@ -1412,7 +1420,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["sdrBuffer"] = confirmedSwap,
                 ["audioOutput"] = audioOutput,
                 ["audioProcessing"] = (_playingMode == "auto" ? "Automatic" : "Manual") + " · " +
-                    (mode == "passthrough" ? "Bitstream preferred" : mode == "objects" ? "Headphone renderer requested" :
+                    (mode == "passthrough" ? "Bitstream preferred" : mode == "objects" ? (_auraAtmos ? "Headphone renderer requested" : "Aura Atmos off") :
                     mode == "hrtf" ? "HRTF requested" : mode == "stereo" ? "Stereo" : "Windows shared PCM"),
                 ["audioMetadata"] = objects > 0 ? "Rendered in Aura" :
                     !trackAtmos ? "" : outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase) ? "Bitstream · Receiver unverified" :
@@ -1426,7 +1434,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 ["objectStatus"] = _playingMode == "auto" && mode == "spatial" && !_isLive && WindowsAudioProbe.IsHeadphone(probe)
                     ? probe.SpatialActive ? "Using Windows spatial sound · Turn it off for Aura objects" :
                       probe.SpatialFormat == "Unknown" ? "Windows spatial state unknown · Shared PCM" : "Object pack unavailable · Shared PCM"
-                    : mode != "objects" ? "" : objects > 0 ? "Binaural · " + objects + " objects" :
+                    : mode != "objects" ? "" : !_auraAtmos ? "Off · Ordinary sound" : objects > 0 ? "Binaural · " + objects + " objects" :
                     _isLive ? "Live TV · Standard audio" : !_objectEngine ? "Pack unavailable · Standard audio" :
                     "Standard audio · No objects detected",
                 ["objectStage"] = mode == "objects" && objects > 0

@@ -47,6 +47,7 @@ final class AndroidSoundstage {
         final float reverbRt60HighRatio;
         final boolean dryDialogue;
         final boolean diffuseFieldEq;
+        final boolean measuredRoom;
 
         StageProfile(
                 String preset, int widthPct, int ambiencePct, boolean sphere,
@@ -56,7 +57,7 @@ final class AndroidSoundstage {
                 boolean reverbEnabled, float reverbLevel, float reverbRt60S,
                 float reverbPredelayMs, float reverbSize,
                 float reverbRt60LowRatio, float reverbRt60HighRatio,
-                boolean dryDialogue, boolean diffuseFieldEq) {
+                boolean dryDialogue, boolean diffuseFieldEq, boolean measuredRoom) {
             this.preset = preset;
             this.widthPct = widthPct;
             this.ambiencePct = ambiencePct;
@@ -77,6 +78,7 @@ final class AndroidSoundstage {
             this.reverbRt60HighRatio = reverbRt60HighRatio;
             this.dryDialogue = dryDialogue;
             this.diffuseFieldEq = diffuseFieldEq;
+            this.measuredRoom = measuredRoom;
         }
     }
 
@@ -92,14 +94,14 @@ final class AndroidSoundstage {
 
     static StageProfile parse(String spec) {
         String raw = spec == null ? "" : spec.trim().toLowerCase(Locale.US);
-        if (raw.isEmpty()) return fromValues("cinema", 50, 40, false, false, false);
+        if (raw.isEmpty()) return fromValues("cinema", 50, 40, false, false, false, false);
 
         String[] parts = raw.split(",");
         if (parts.length == 1) {
             try {
                 int w = clamp(Integer.parseInt(parts[0].trim()), 0, 100);
                 int a = w == 0 ? 0 : clamp((int) Math.round(w * 0.75), 0, 100);
-                return fromValues(w == 0 ? "direct" : "custom", w, a, false, false, false);
+                return fromValues(w == 0 ? "direct" : "custom", w, a, false, false, false, false);
             } catch (NumberFormatException ignored) {
                 return presetProfile(parts[0].trim());
             }
@@ -124,17 +126,18 @@ final class AndroidSoundstage {
 
         int cw = clamp(width, 0, 100);
         int ca = clamp(ambience, 0, 100);
-        return fromValues(matchPreset(cw, ca, sphere), cw, ca, sphere, dryDialogue, dfEq);
+        return fromValues(matchPreset(cw, ca, sphere), cw, ca, sphere, dryDialogue, dfEq,
+            parts.length >= 7 && "brir".equals(parts[6].trim()));
     }
 
     private static StageProfile presetProfile(String preset) {
         if ("direct".equals(preset) || "dry".equals(preset) || "off".equals(preset))
-            return fromValues("direct", 0, 0, false, false, false);
+            return fromValues("direct", 0, 0, false, false, false, false);
         if ("studio".equals(preset))
-            return fromValues("studio", 30, 20, false, false, false);
+            return fromValues("studio", 30, 20, false, false, false, false);
         if ("wide".equals(preset) || "imax".equals(preset) || "hall".equals(preset))
-            return fromValues("wide", 80, 60, true, false, false);
-        return fromValues("cinema", 50, 40, false, false, false);
+            return fromValues("wide", 80, 60, true, false, false, false);
+        return fromValues("cinema", 50, 40, false, false, false, false);
     }
 
     private static String matchPreset(int w, int a, boolean sphere) {
@@ -147,7 +150,7 @@ final class AndroidSoundstage {
 
     private static StageProfile fromValues(
             String preset, int widthPct, int ambiencePct, boolean sphere,
-            boolean dryDialogue, boolean diffuseFieldEq) {
+            boolean dryDialogue, boolean diffuseFieldEq, boolean measuredRoom) {
         int wPct = clamp(widthPct, 0, 100);
         int aPct = clamp(ambiencePct, 0, 100);
         float w = wPct / 100f;
@@ -176,16 +179,20 @@ final class AndroidSoundstage {
             preset, wPct, aPct, sphere, unitScale,
             reflOn, roomW, roomD, roomH, reflLevel, wallCutoff,
             revOn, revLevel, revRt60, revPredelay, revSize, 1.35f, 0.45f,
-            dryDialogue, diffuseFieldEq);
+            dryDialogue, diffuseFieldEq, measuredRoom);
     }
 
     static String formatSpec(StageProfile p) {
         String core = p.preset + "," + p.widthPct + "," + p.ambiencePct + "," + (p.sphere ? "sphere" : "cube");
-        if (!p.dryDialogue && !p.diffuseFieldEq) return core;
-        return core + "," + (p.dryDialogue ? "dry" : "natural") + "," + (p.diffuseFieldEq ? "1" : "0") + ",virtual";
+        if (!p.dryDialogue && !p.diffuseFieldEq && !p.measuredRoom) return core;
+        return core + "," + (p.dryDialogue ? "dry" : "natural") + "," + (p.diffuseFieldEq ? "1" : "0")
+            + (p.measuredRoom ? ",brir" : ",virtual");
     }
 
-    static String displayLabel(StageProfile p) {
+    static String displayLabel(StageProfile p) { return displayLabel(p, ""); }
+    static String displayLabel(StageProfile p, String roomPath) {
+        if (p.measuredRoom && !roomPath.isEmpty())
+            return "Studio BRIR · BBC KU100" + (p.dryDialogue ? " · Dry Center" : "");
         if (p.widthPct == 0 && p.ambiencePct == 0 && !p.sphere && !p.dryDialogue && !p.diffuseFieldEq)
             return "Direct (Dry)";
         String name = "direct".equals(p.preset) ? "Direct"
@@ -198,7 +205,15 @@ final class AndroidSoundstage {
             + (p.diffuseFieldEq ? " · DF-EQ" : "");
     }
 
-    static String buildYaml(StageProfile p, int oscRxPort) {
+    // The speakers of the measured room (BBC R&D System G, 13 and LFE). Used whenever the room is installed, so that
+    // the two rooms can be switched while a video plays. Same list as WindowsSoundstage.cs.
+    private static final String[] ROOM_SPEAKERS = {
+        "C,0,0", "FL,-30,0", "FR,30,0", "LFE,0,0", "Lw,-45,0", "Rw,45,0", "SL,-90,0", "SR,90,0", "BL,-135,0", "BR,135,0",
+        "TFL,-45,40", "TFR,45,40", "TBL,-110,40", "TBR,110,40"
+    };
+
+    static String buildYaml(StageProfile p, int oscRxPort) { return buildYaml(p, oscRxPort, ""); }
+    static String buildYaml(StageProfile p, int oscRxPort, String roomPath) {
         StringBuilder sb = new StringBuilder(768);
         sb.append("render:\n");
         if (oscRxPort > 0 && oscRxPort <= 65535) {
@@ -208,8 +223,21 @@ final class AndroidSoundstage {
             sb.append("  osc_rx_port: ").append(oscRxPort).append('\n');
             sb.append("  osc_port: ").append(oscRxPort).append('\n');
         }
+        if (!roomPath.isEmpty()) {
+            sb.append("  current_layout:\n    radius_m: 2.0\n    speakers:\n");
+            for (String speaker : ROOM_SPEAKERS) {
+                String[] s = speaker.split(",");
+                sb.append("      - { name: ").append(s[0]).append(", coord_mode: polar, azimuth: ").append(s[1])
+                    .append(", elevation: ").append(s[2]).append(", distance: 1.0, spatialize: ")
+                    .append(!"LFE".equals(s[0])).append(" }\n");
+            }
+        }
         sb.append("  binaural:\n");
         sb.append("    output_mode: binaural\n");
+        if (!roomPath.isEmpty()) {
+            sb.append("    hrir_source: ").append(p.measuredRoom ? "brir" : "saf").append('\n');
+            sb.append("    brir_sofa_path: \"").append(roomPath).append("\"\n");
+        }
         sb.append("    unit_scale_m: ").append(fmt(p.unitScaleM)).append('\n');
         sb.append("    sphere_coordinates: ").append(p.sphere ? "true" : "false").append('\n');
         sb.append("    diffuse_field_eq: ").append(p.diffuseFieldEq ? "true" : "false").append('\n');
@@ -267,7 +295,7 @@ final class AndroidSoundstage {
         }
     }
 
-    static File writeStageConfig(File dir, StageProfile p, int oscRxPort) throws Exception {
+    static File writeStageConfig(File dir, StageProfile p, int oscRxPort, String roomPath) throws Exception {
         if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
         File cfg = new File(dir, "binaural-stage.yaml");
@@ -275,7 +303,7 @@ final class AndroidSoundstage {
         File tmp = new File(dir, "binaural-stage.yaml.tmp");
         if (sidecar.exists()) //noinspection ResultOfMethodCallIgnored
             sidecar.delete();
-        byte[] bytes = buildYaml(p, oscRxPort).getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = buildYaml(p, oscRxPort, roomPath).getBytes(StandardCharsets.UTF_8);
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(bytes);
             out.getFD().sync();
@@ -321,12 +349,18 @@ final class AndroidSoundstage {
         return buildOscMessage("/omniphony/control/placement/layout", ",ss", body.toByteArray());
     }
 
-    static void sendLiveOscAsync(final int port, final StageProfile p) {
-        if (port <= 0 || port > 65535 || p == null) return;
-        OSC_EXEC.execute(() -> sendLiveOscSync(port, p));
+    static byte[] encodeOscRoom(boolean measured, String roomPath) {
+        ByteArrayOutputStream body = new ByteArrayOutputStream(160);
+        writeOscString(body, measured && !roomPath.isEmpty() ? "brir:" + roomPath : "saf");
+        return buildOscMessage("/omniphony/control/binaural/hrir_source", ",s", body.toByteArray());
     }
 
-    static boolean sendLiveOscSync(int port, StageProfile p) {
+    static void sendLiveOscAsync(final int port, final StageProfile p, final String roomPath) {
+        if (port <= 0 || port > 65535 || p == null) return;
+        OSC_EXEC.execute(() -> sendLiveOscSync(port, p, roomPath));
+    }
+
+    static boolean sendLiveOscSync(int port, StageProfile p, String roomPath) {
         if (port <= 0 || port > 65535 || p == null) return false;
         try (DatagramSocket sock = new DatagramSocket()) {
             InetAddress lo = ipv4Loopback();
@@ -334,6 +368,10 @@ final class AndroidSoundstage {
             sock.send(new DatagramPacket(opts, opts.length, lo, port));
             byte[] pl = encodeOscPlacementLayout(p.dryDialogue);
             sock.send(new DatagramPacket(pl, pl.length, lo, port));
+            if (!roomPath.isEmpty()) {
+                byte[] room = encodeOscRoom(p.measuredRoom, roomPath);
+                sock.send(new DatagramPacket(room, room.length, lo, port));
+            }
             return true;
         } catch (Throwable ignored) {
             return false;

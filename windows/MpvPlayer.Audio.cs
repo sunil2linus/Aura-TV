@@ -62,6 +62,28 @@ internal sealed partial class MpvPlayer
         if (gain > 0 && _api.Command(_mpv, "af", "add", BassFilter(gain)) >= 0) _activeBass = gain;
     }
 
+    // "Aura Atmos" On / Off. The object engine holds both decoders: only the audio track opens again, at the
+    // same moment, and the picture goes on. False: the standard engine is loaded, the page opens the file again.
+    private volatile bool _auraAtmos = true;
+
+    private void ApplyAtmosDecoder()
+    {
+        if (_objectEngine) _api.mpv_set_property_string(_mpv, "ad", _auraAtmos ? "orender" : "");
+    }
+
+    public bool SetAuraAtmos(bool on)
+    {
+        using var access = new EngineAccess(_engineGate);
+        _auraAtmos = on;
+        if (!_objectEngine || !_prepared || !_available || _mpv == IntPtr.Zero) return false;
+        string? track = _api.GetString(_mpv, "aid");
+        if (string.IsNullOrEmpty(track) || track is "no" or "auto") return false;
+        lock (_lock) SetBassFilter(0);
+        ApplyAtmosDecoder();
+        _api.mpv_set_property_string(_mpv, "aid", "no");
+        return _api.mpv_set_property_string(_mpv, "aid", track) >= 0;
+    }
+
     private int ActiveObjects() => RenderedObjectCount(_api.GetString(_mpv, "audio-codec-name") ?? "",
             _api.GetString(_mpv, "current-tracks/audio/decoder"),
             _api.GetString(_mpv, "current-tracks/audio/codec-profile"),

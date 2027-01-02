@@ -935,6 +935,10 @@ public class MainActivity extends Activity {
                 if (player != null) player.setIsLive("1".equals(value));
                 return;
             }
+            if ("AURA_ATMOS".equals(key)) {
+                if (player != null) player.setAuraAtmosPref(!"off".equals(value));
+                return;
+            }
             if ("AURA_AUDIO_MODE".equals(key)) {
                 if (player != null) player.setAudioMode(value);
                 return;
@@ -964,7 +968,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String stats() { return player != null ? player.stats() : "{}"; }
         // The app alone knows the address and the hashes: the page can only ask for the install.
         @JavascriptInterface public boolean installObjectPack() { return ObjectAudioRenderer.installPack(getApplicationContext()); }
+        @JavascriptInterface public boolean installStudioRoom() { return StudioRoom.install(getApplicationContext()); }
         @JavascriptInterface public String audioStatus() { return player != null ? player.audioStatusJson() : "{\"objectPack\":\"unavailable\"}"; }
+        // True: changed in place. False: the page opens the file again.
+        @JavascriptInterface public boolean setAuraAtmos(boolean on) { return player != null && player.setAuraAtmos(on); }
         @JavascriptInterface public boolean adjustAudioStage(String spec) { return player != null && player.adjustAudioStage(spec); }
         @JavascriptInterface public String audioVad() { return player != null ? player.audioVadJson() : "{}"; }
         @JavascriptInterface public String videoTracks() { return player != null ? player.videoJson() : "{}"; }

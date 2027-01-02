@@ -107,6 +107,21 @@ internal static class SelfTests
                         Assert(dryStats.Contains("Dry Center") && dryStats.Contains("DF-EQ"), "Stats show Dry Center + DF-EQ");
                         Assert(player.AdjustAudioStage("direct,0,0,cube"), "Live OSC direct soundstage update");
                         Assert(player.StatsJson().Contains("Direct (Dry)"), "Stats show Direct soundstage");
+                        foreach (bool on in new[] { false, true })
+                        {
+                            double at = player.PositionMs();
+                            Assert(player.SetAuraAtmos(on), "Aura Atmos switches in place");
+                            bool switched = false;
+                            for (int w = 0; w < 30 && !switched; ++w)
+                            {
+                                Thread.Sleep(100);
+                                using var now = JsonDocument.Parse(player.StatsJson());
+                                switched = now.RootElement.GetProperty("audioObjects").GetInt32() > 0 == on &&
+                                    !(now.RootElement.GetProperty("audioOutput").GetString() ?? "pending").Contains("pending");
+                            }
+                            Assert(switched && player.PositionMs() >= at - 500, "Aura Atmos " + (on ? "on" : "off") + " without reopening the file");
+                        }
+                        player.SetProperty("AURA_HEADPHONE_BASS", "3");
                     }
                     Assert(mode != "spatial" || count.GetInt32() == 0, "No stale objects after changing engine");
                     Assert(stats.GetProperty("audioBass").GetString() == (mode != "spatial" ? "+3 dB at 90 Hz" : ""), "Only actual objects use bass EQ");
