@@ -12,7 +12,7 @@ if (args is ["--serve"])
 
 if (args is ["--verify-update", var keys, var manifest, var signature, var wanted, var running])
 {
-    // For tools/test-windows-update-manifest.py: what the release job writes, checked by the app's own code.
+    // For tools/windows-update-signing-check.py: what the release job writes, checked by the app's own code.
     byte[] raw = File.ReadAllBytes(manifest);
     if (!UpdateKeys.Parse(File.ReadAllBytes(keys)).Verify(raw, File.ReadAllBytes(signature))) return 1;
     UpdateManifest.Parse(raw, wanted, running);

@@ -87,7 +87,7 @@ def collect(group, temp):
             app = temp + "/dotnet/bin/portable/debug/portable.dll"
             steps = [["dotnet", "build", "tools/qa/windows/portable/portable.csproj", "-v", "q", "--artifacts-path", temp + "/dotnet"], ["dotnet", app]]
             if os.name == "posix" and shutil.which("openssl"):
-                steps.append([sys.executable, "tools/test-windows-update-manifest.py", app])
+                steps.append([sys.executable, "tools/windows-update-signing-check.py", app])
             jobs.append(("windows-portable", steps))
         else:
             print("SKIP windows-portable (no .NET SDK)", flush=True)
