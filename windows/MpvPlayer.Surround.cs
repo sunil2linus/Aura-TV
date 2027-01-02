@@ -124,6 +124,7 @@ internal sealed partial class MpvPlayer
             return new
             {
                 requested = _surroundSettings.On,
+                output = _surroundEndpoint,
                 eligible = _surroundNow.Processor == "surround",
                 running = _activeSurround.Length > 0,
                 processor = _surroundNow.Processor,

@@ -767,6 +767,13 @@ internal sealed partial class MpvPlayer : IDisposable
             catch { }
         }
         var heard = ObjectState();
+        if (!_prepared) lock (_lock)
+        {
+            // With nothing open, what Settings may promise for the next film on this output
+            ReadSurroundRoute(probe);
+            _surroundNow = WindowsSurround.Decide(new() { On = _surroundSettings.On, Mode = _audioMode, Route = _surroundRoute,
+                Spatial = _surroundSpatial, Allowed = _surroundEndpoint == _surroundAllowed });
+        }
         WindowsSoundstage.StageProfile stage;
         lock (_lock) stage = _audioStage;
         bool passthroughActive = outFmt.StartsWith("spdif-", StringComparison.OrdinalIgnoreCase);

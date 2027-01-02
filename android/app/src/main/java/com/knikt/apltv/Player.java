@@ -459,9 +459,17 @@ final class Player {
     }
     private JSONObject surroundJson() throws org.json.JSONException {
         SurroundProcessor p = surround;
+        // With nothing open, what Settings may promise for the next film on this output
         AuraSurround.Decision d = surroundNow;
+        if (exo == null) {
+            AuraSurround.Facts next = surroundFacts();
+            next.live = next.sdr = false;
+            next.failed = "";
+            d = AuraSurround.decide(next);
+        }
         JSONObject o = new JSONObject();
         o.put("requested", surroundSettings.on);
+        o.put("output", AudioRouter.getCached(act).deviceName);
         o.put("eligible", "surround".equals(d.processor));
         o.put("running", p != null && p.isRunning());
         o.put("processor", d.processor);
@@ -1916,6 +1924,7 @@ final class Player {
 
     private void onAudioRouteChanged() {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
+        refreshSurround();                   // before anything else: no surround for speakers
         if (prof.isHeadphones == lastIsHeadphones && prof.routeKind.equals(lastRouteKind)
                 && (!forcePcmDecode || !objectFailure.isEmpty())) return;
         forcePcmDecode = false;
