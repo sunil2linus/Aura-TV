@@ -986,7 +986,7 @@
                 audioRows.push({
                     label: "Atmos headphone pack",
                     value: packLimit ? "Not supported" : andStatus.objectPack === "installing" ? "Downloading…" : packBusy ? "Checking…" :
-                        andStatus.objectPack === "available" ? "Install · PACK_MB MB" : "Retry · " + andStatus.objectPack,
+                        andStatus.objectPack === "available" ? "Install · 8 MB" : "Retry · " + andStatus.objectPack,
                     acc: packLimit ? "" : "chevron",
                     desc: packLimit ? (packLimit === "api_below_29" ? "Atmos for headphones needs Android 10 or newer." :
                             packLimit === "not_arm64" ? "Atmos for headphones needs a 64-bit Android system. This device runs a 32-bit one." :

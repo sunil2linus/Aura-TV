@@ -24,12 +24,15 @@ final class ObjectAudioPack {
     private static final String VERSION = "objects-arm64-v1";
     static final String URL =
         "https://github.com/sunil2linus/Aura-TV/releases/download/aura-objects-android-v1/aura-objects-android-arm64-v1.zip";
-    static final int DOWNLOAD_BYTES = 0;
+    static final int DOWNLOAD_BYTES = 7798947;
     // LICENSES.txt: the licence texts travel with the binaries
     private static final String[] FILES = { ENGINE, BRIDGE, JNI, "LICENSES.txt" };
-    private static final int[] SIZES = { 0, 0, 0, 0 };
+    private static final int[] SIZES = { 14068176, 1880328, 7968, 474091 };
     private static final String[] HASHES = {
-        "", "", "", ""
+        "68026B5AFDBBAD6422F5797E9332962CF9B716A8FD92EC4E52E674D49205F6F5",
+        "9692BFE1F07F25ADA7E459FFCDA0DC710FE33248BEC3E69289038BAE6ED98FD5",
+        "E04497491C7E85C7DF266F2F3EFEEF04A6E88D122AA028468BA9D2665E7A286A",
+        "FF964522FF6331061A96C951D1A9DD5030E259C22F4F1A86B252BDA14CD1125C"
     };
 
     /** The release itself, then GitHub's own file servers it redirects to. Nothing else. */
