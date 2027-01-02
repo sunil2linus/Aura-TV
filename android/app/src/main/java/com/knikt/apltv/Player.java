@@ -346,7 +346,7 @@ final class Player {
     private volatile boolean dvP7Failed = false;
     private volatile Boolean dvDecoderPresent = null;
     private volatile boolean sdrRequested;
-    private boolean requestUhd, requestWide, requestWcgWin, requestUhdSdrSupersample, fixedUhd, wcgWinApplied;
+    private boolean requestUhd, requestWide, requestWcgWin, requestUhdSdrSupersample, requestUhdHdrSupersample, fixedUhd, wcgWinApplied;
     private int fixedUhdW = 0, fixedUhdH = 0;
     private int currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
     private volatile float lastVideoAspect = 0f;
@@ -976,8 +976,9 @@ final class Player {
                     PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED);
             }
             if (output != null) output.selectPath();
-            super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format)));
+            super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format), output.evidence.get(format).convert));
             if (output != null) {
+                output.sdrDomain = SdrPlan.Domain.of(format);
                 output.sdrSource = !output.evidence.get(format).convert;
                 if (format.frameRate > 0f) output.inputFps = format.frameRate;
                 output.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
@@ -1083,7 +1084,7 @@ final class Player {
                 }
             }
             // The graph registers its input separately from decoder configuration.
-            super.onOutputFormatChanged(output == null ? format : output.graphInput(routed(format)), mediaFormat);
+            super.onOutputFormatChanged(output == null ? format : output.graphInput(routed(format), output.evidence.get(format).convert), mediaFormat);
         }
         @Override protected void onRelease() {
             try { super.onRelease(); }
@@ -1176,7 +1177,9 @@ final class Player {
                         // tracks (including 4K SDR on 1080p-UI TVs in native mode and DV P5) go straight to the native renderer.
                         int uhdSdrPolicy = SdrOutput.resolveUhdSdrPolicy(
                             isTvDevice(), is4kDisplayMode(), isShieldDevice(), requestUhdSdrSupersample);
-                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, uhdSdrPolicy);
+                        int uhdHdrPolicy = SdrOutput.resolveUhdSdrPolicy(
+                            isTvDevice(), is4kDisplayMode(), isShieldDevice(), requestUhdHdrSupersample);
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, uhdSdrPolicy, uhdHdrPolicy);
                         out.add(i, new DvFallbackVideoRenderer(
                             context, getCodecAdapterFactory(), mediaCodecSelector,
                             allowedVideoJoiningTimeMs, enableDecoderFallback,
@@ -1936,6 +1939,11 @@ final class Player {
     }
 
     void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session, boolean uhdSdrSupersample) {
+        open(u, requestSdr, uhd, gamut, wcgWin, settings, session, uhdSdrSupersample, uhdSdrSupersample);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session,
+              boolean uhdSdrSupersample, boolean uhdHdrSupersample) {
         final int normGamut = requestSdr && (gamut == SdrWindow.GAMUT_DISPLAY_P3 || gamut == SdrWindow.GAMUT_BT2020)
                 ? gamut : SdrWindow.GAMUT_BT709;
         final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
@@ -1948,7 +1956,7 @@ final class Player {
         VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr
                 + " req4k=" + uhd + " reqGamut=" + SdrWindow.gamutName(normGamut)
                 + " reqWide=" + wide + " reqWcgWin=" + wcgWin
-                + " uhdSdrSs=" + (requestSdr && uhdSdrSupersample)
+                + " uhdSdrSs=" + (requestSdr && uhdSdrSupersample) + " uhdHdrSs=" + (requestSdr && uhdHdrSupersample)
                 + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
@@ -1970,6 +1978,7 @@ final class Player {
             sdrRequested = requestSdr;
             requestUhd = requestSdr && uhd;
             requestUhdSdrSupersample = requestSdr && uhdSdrSupersample;
+            requestUhdHdrSupersample = requestSdr && uhdHdrSupersample;
             requestGamut = normGamut;
             requestWide = wide;
             requestWcgWin = wide && wcgWin;
@@ -2298,7 +2307,18 @@ final class Player {
                             String req = sdrOutput.controls != null ? ToneSettings.qualityName(sdrOutput.controls.sdrQuality) : "Auto";
                             String tierText = tier > 0 ? ToneSettings.qualityName(tier) : req;
                             if ("Auto".equals(req) && tier > 0) tierText = "Auto (" + tierText + ")";
-                            o.put("sdrQuality", tierText);
+                            SdrPlan plan = sdrOutput.plan;
+                            if (plan == null) o.put("sdrQuality", tierText);
+                            else {
+                                o.put("sdrQuality", plan.bypass ? "Off \u00b7 picture unchanged" : tierText + " \u00b7 " + plan.tierReason);
+                                o.put("sdrScene", plan.sceneLabel());
+                            }
+                            if (w.width > 0) o.put("sdrSize", v.width + " \u00d7 " + v.height
+                                + (sdrOutput.supersampled ? " \u2192 " + sdrOutput.window.inputW + " \u00d7 " + sdrOutput.window.inputH : "")
+                                + " \u2192 " + w.width + " \u00d7 " + w.height);
+                            // The decoder's own conversion matrix expands the range once. Nothing after it does.
+                            o.put("sdrRange", v.colorInfo != null && v.colorInfo.colorRange == C.COLOR_RANGE_FULL
+                                ? "Full" : "Limited, expanded once");
                             ToneSettings controls = sdrOutput.controls;
                             if (controls != null && controls.sdrBrightness > 0)
                                 o.put("sdrBrightness", controls.sdrBrightness + "%");

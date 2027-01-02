@@ -21,6 +21,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
     private final SdrOutput graph;
     private ToneSettings lastTone;
     private SceneMeter meter;
+    private SdrSceneMeter sdrMeter;
+    private boolean sdrMeterFailed;
     private int w, h;
     private int lastMode = -1;
     private int lastTier = -1;
@@ -37,7 +39,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
     private static final String FRAGMENT = """
         precision highp float;
         uniform highp sampler2D uPicture;
-        uniform sampler2D uScene;
+        uniform highp sampler2D uScene;
+        uniform int uBypass;
         uniform float uAdaptive;
         uniform float uWhite;
         uniform float uShadows;
@@ -86,6 +89,12 @@ final class RgbToneMap extends BaseGlShaderProgram {
 
         float luma709(vec3 rgb) {
             return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        }
+
+        // SdrSceneMeter packs its level into 16 bits.
+        float sdrSceneLevel() {
+            vec4 s = texture2D(uScene, vec2(0.25, 0.5));
+            return (s.r * 65280.0 + s.g * 255.0) / 65535.0;
         }
 
         vec3 enhanceSdr(vec3 center) {
@@ -316,7 +325,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             // SDR already spans the projector's usable range. Lift only into
             // available headroom, without lowering diffuse white or midtones.
             if (contrast > 0.001 && y > 1e-5) {
-                float scene = uAdaptive > 0.5 ? (texture2D(uScene, vec2(0.5)).r - 0.5) : 0.0;
+                float scene = uAdaptive > 0.5 ? (sdrSceneLevel() - 0.5) : 0.0;
                 float headroom = clamp(1.0 - 0.45 * scene, 0.65, 1.25);
                 float lift = 0.20 + 0.42 * headroom * smoothstep(0.28, 0.82, y);
                 float peak = max(lin.r, max(lin.g, lin.b));
@@ -393,7 +402,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
         void main() {
             vec3 raw = texture2D(uPicture, uv).rgb;
             if (uIsSdrSource == 1) {
-                gl_FragColor = vec4(enhanceSdr(raw), 1.0);
+                // Without any effect the picture leaves exactly as it came in: no transfer round trip, no dither.
+                gl_FragColor = vec4(uBypass == 1 ? raw : enhanceSdr(raw), 1.0);
                 return;
             }
             vec3 wide = pqToNits(raw);
@@ -599,6 +609,28 @@ final class RgbToneMap extends BaseGlShaderProgram {
         meter = null;
     }
 
+    // Created with the first SDR frame that needs it, so HDR playback never allocates it.
+    private int updateSdrMeter(int texture, long timeUs) {
+        try {
+            if (sdrMeter == null) {
+                sdrMeter = new SdrSceneMeter();
+                sdrMeter.init(VERTEX);
+            }
+            return sdrMeter.update(texture, timeUs, w, h, graph.sdrDomain);
+        } catch (GlUtil.GlException fail) {
+            VodTrace.log("SDR", "sdr_scene_meter_failed using fixed curve");
+            sdrMeterFailed = true;
+            try { sdrMeter.release(); } catch (GlUtil.GlException ignored) {}
+            sdrMeter = null;
+            return -1;
+        }
+    }
+
+    private SdrPlan plan(ToneSettings tone, int paused) {
+        return SdrPlan.decide(tone, highTierGpu, w, h, graph.inputFps, graph.debandGuard.autoTierCap(), paused,
+                graph.sdrDomain.gamma, !sdrMeterFailed);
+    }
+
     @Override public Size configure(int width, int height) {
         w = signal.inputW = width;
         h = signal.inputH = height;
@@ -612,6 +644,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             if (graph.timing != null) graph.timing.frame(timeUs);
             if (lastTone != tone) {
                 if (meter != null && tone.adaptive && (lastTone == null || !lastTone.adaptive)) meter.reset();
+                if (sdrMeter != null && lastTone != null && lastTone.sdrFixed != tone.sdrFixed) sdrMeter.reset();
                 VodTrace.log("SDR", "tone_applied ptsUs=" + timeUs + " " + tone);
                 lastTone = tone;
             }
@@ -634,18 +667,23 @@ final class RgbToneMap extends BaseGlShaderProgram {
             }
             boolean isSdr = graph.sdrSource;
             int paused = graph.debandGuard.pausedMask();
-            boolean contrast = (paused & SdrOutput.DebandGuard.CONTRAST) == 0 && tone.sdrContrast > 0;
-            boolean wantMeter = meter != null && (isSdr ? contrast
-                    : tone.adaptive && (paused & SdrOutput.DebandGuard.HDR_METER) == 0);
+            SdrPlan plan = isSdr ? plan(tone, paused) : null;
+            boolean wantMeter = isSdr ? plan.meter
+                    : meter != null && tone.adaptive && (paused & SdrOutput.DebandGuard.HDR_METER) == 0;
             int scene = texture;
-            if (wantMeter) {
+            if (wantMeter && isSdr) {
+                scene = updateSdrMeter(texture, timeUs);
+                if (scene < 0) {
+                    scene = texture;
+                    plan = plan(tone, paused);
+                    wantMeter = false;
+                }
+            } else if (wantMeter) {
                 try { scene = meter.update(texture, timeUs, w, h); }
                 catch (GlUtil.GlException fail) { disableMeter(); wantMeter = false; }
             }
-            int baseTier = isSdr ? SdrOutput.resolveTier(tone.sdrQuality, highTierGpu, w, h, graph.inputFps) : 0;
-            int tier = (isSdr && tone.sdrQuality == ToneSettings.QUALITY_AUTO)
-                    ? Math.min(baseTier, graph.debandGuard.autoTierCap())
-                    : baseTier;
+            graph.plan = plan;
+            int tier = isSdr ? plan.tier : 0;
             if (isSdr && tier != lastTier) {
                 lastTier = tier;
                 graph.activeTier = tier;
@@ -659,6 +697,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.use();
             program.setSamplerTexIdUniform("uScene", scene, 1);
             program.setFloatUniform("uAdaptive", wantMeter ? 1f : 0f);
+            // A wide gamut still needs its conversion, and the split preview its two halves.
+            program.setIntUniform("uBypass", isSdr && plan.bypass && !split && curMode == SdrWindow.MODE_BT709_G22 ? 1 : 0);
             program.setFloatUniform("uDitherSteps", ditherSteps);
             program.setFloatUniform("uSdrBrightness", isSdr ? tone.sdrBrightness * 0.01f : 0f);
             // A performance suspension must never trigger a more expensive filter.
@@ -678,7 +718,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
             program.setFloatsUniform("uTexel", new float[] { w > 0 ? 1f / w : 0f, h > 0 ? 1f / h : 0f });
             program.setFloatsUniform("uSdrParams", new float[] {
                 (paused & SdrOutput.DebandGuard.DETAIL) == 0 ? tone.sdrDetail * 0.01f : 0f,
-                contrast ? tone.sdrContrast * 0.01f : 0f,
+                isSdr && plan.contrast ? tone.sdrContrast * 0.01f : 0f,
                 (paused & SdrOutput.DebandGuard.VIBRANCE) == 0 ? tone.sdrVibrance * 0.01f : 0f,
                 (paused & SdrOutput.DebandGuard.DEBAND) == 0 ? tone.sdrDeband * 0.01f : 0f
             });
@@ -702,7 +742,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
     @Override public void release() throws VideoFrameProcessingException {
         try {
             try {
-                if (meter != null) meter.release();
+                try { if (meter != null) meter.release(); }
+                finally { if (sdrMeter != null) sdrMeter.release(); }
             } finally {
                 try { if (cinema != null) cinema.delete(); }
                 finally {

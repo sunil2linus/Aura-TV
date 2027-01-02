@@ -9,6 +9,9 @@ internal sealed partial class MpvPlayer
     private bool _trimLutActive;
     private bool _hasTrim;
     private bool _fastSdrEligible, _sceneSdr;
+    // Once the scene meter has failed on this GPU every later video uses the fixed curve. Stream Info says so.
+    private volatile bool _meterFailed;
+    private WindowsSdrPlan _sdrPlan;
     private bool _sdrLut, _sdrLuma, _sdrColor, _sdrSpatial;
     private string SdrStatus => !_activeSdrEnhance ? "Off" :
         _sdrLuma ? (_sdrLut ? "Performance (Tier 1) · Luma + color LUT" : "Performance (Tier 1) · Luma") :
@@ -20,17 +23,70 @@ internal sealed partial class MpvPlayer
         (!_sdrSpatial || matrix is "bt.709" or "bt.601") &&
         _api.GetString(_mpv, "current-vo") == "gpu-next";
 
-    private void ApplySdr(int detail, int contrast, int vibrance, int deband, int tier, int brightness)
+    private WindowsSdrPlan.Source SdrSource()
     {
-        if (_guard.Sdr != WindowsDropGuard.SdrStage.Original) tier = WindowsSdrShader.TierPerformance;
-        if (_guard.Sdr is WindowsDropGuard.SdrStage.ColorOnly or WindowsDropGuard.SdrStage.Paused)
-            deband = detail = 0;
-        if (_guard.Sdr == WindowsDropGuard.SdrStage.Paused) brightness = vibrance = contrast = 0;
-        _sdrSpatial = detail > 0 || deband > 0;
-        _sdrColor = vibrance > 0 || contrast > 0 || brightness > 0;
-        _sceneSdr = WindowsSdrShader.UsesSceneMeter(contrast, tier, _gpuInfo.IsLowPowerIntegrated, _guard.Sdr);
-        _activeSdrEnhance = _sdrSpatial || _sdrColor;
-        _activeSdrTier = _activeSdrEnhance ? tier : 0;
+        double fps = _api.GetDouble(_mpv, "container-fps");
+        if (fps <= 0) fps = Volatile.Read(ref _lastVideoFps);
+        return new((int)_api.GetInt64(_mpv, "video-params/w"), (int)_api.GetInt64(_mpv, "video-params/h"), fps,
+            _api.GetString(_mpv, "video-params/gamma") ?? "", _api.GetString(_mpv, "video-params/primaries") ?? "");
+    }
+
+    private WindowsSdrPlan PlanSdr(string[] tone)
+    {
+        int Percent(int i) => tone.Length > i && tone.Length >= 10 &&
+            int.TryParse(tone[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n)
+            ? Math.Clamp(n, 0, 100) : 0;
+        _sdrRequest = new(Percent(6), Percent(7), Percent(8), Percent(9), Percent(11),
+            tone.Length >= 11 ? tone[10] : "auto", WindowsSdrPlan.IsFixedScene(tone));
+        return WindowsSdrPlan.Decide(_sdrRequest, SdrSource(), _guard.Sdr, _gpuInfo.IsLowPowerIntegrated, !_meterFailed);
+    }
+    private WindowsSdrPlan.Request _sdrRequest;
+
+    // The size, frame rate and transfer can arrive after the file was opened. Apply again only if they change the answer.
+    private void RefreshSdrPlan()
+    {
+        if (_isHdrSource || _isLive || _mpvPicture || !_prepared) return;
+        if (PlanSdr(_pendingTone.Split(',')) != _sdrPlan || SdrTransfer() != _sdrTransfer) ApplyToneString(_pendingTone);
+    }
+
+    // SDR for a Rec.709 picture leaves in the transfer it came in, so nothing is converted and zero effects change no
+    // pixel. A wide gamut needs the conversion, and the display then expects gamma 2.2.
+    private string SdrTransfer() => EffectiveGamut == "bt709" &&
+        _api.GetString(_mpv, "video-params/gamma") is null or "" or "bt.1886" ? "bt.1886" : "gamma2.2";
+    private string _sdrTransfer = "";
+
+    private void ApplySdrBase()
+    {
+        // The HDR target peak does not belong here: with 135 nits mpv tone maps SDR's 203 nit white as well, which
+        // lifts the midtones and flattens the highlights of every SDR video before any Aura setting.
+        _api.mpv_set_property_string(_mpv, "target-peak", "auto");
+        _sdrTransfer = SdrTransfer();
+        _api.mpv_set_property_string(_mpv, "target-trc", _sdrTransfer);
+        _activeTargetPeak = 0;
+    }
+
+    private void OnShaderError()
+    {
+        lock (_lock)
+        {
+            if (!_sceneSdr || _meterFailed) return;
+            _meterFailed = true;
+            _log?.Invoke("MPV", "Scene meter unavailable, using the fixed SDR curve: " + _lastShaderError);
+            if (_prepared && !_isHdrSource) ApplyToneString(_pendingTone);
+        }
+    }
+
+    private void ApplySdr(WindowsSdrPlan plan)
+    {
+        _sdrPlan = plan;
+        int detail = plan.Spatial ? _sdrRequest.Detail : 0, deband = plan.Spatial ? _sdrRequest.Deband : 0;
+        int contrast = plan.Color ? _sdrRequest.Contrast : 0, vibrance = plan.Color ? _sdrRequest.Vibrance : 0;
+        int brightness = plan.Color ? _sdrRequest.Brightness : 0, tier = plan.Tier;
+        _sdrSpatial = plan.Spatial;
+        _sdrColor = plan.Color;
+        _sceneSdr = plan.Meter;
+        _activeSdrEnhance = plan.Enhance;
+        _activeSdrTier = plan.Tier;
         _sdrLuma = false;
         _fastSdrEligible = CanUseFastSdr(_api.GetString(_mpv, "video-params/colormatrix"));
         if (_fastSdrEligible)
@@ -55,7 +111,8 @@ internal sealed partial class MpvPlayer
             }
         }
         ApplyUserShader("aura-sdr-enhance", _activeSdrEnhance
-            ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier, brightness, _splitSdr, _sceneSdr) : null);
+            ? WindowsSdrShader.BuildSdrEnhanceGlsl(detail, contrast, vibrance, deband, tier, brightness, _splitSdr, _sceneSdr,
+                plan.Structure, plan.MeterGamma, plan.MeterLuma) : null);
     }
 
     private long _lastDropReport;

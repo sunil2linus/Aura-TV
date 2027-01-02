@@ -57,13 +57,12 @@ internal static class WindowsSdrShader
         }
         """);
 
-    // Weak integrated GPUs start Performance on the color LUT. The meter would force the
-    // full shader, so they would have to drop frames first to get the light path.
-    internal static bool UsesSceneMeter(int contrast, int tier, bool lowPowerGpu, WindowsDropGuard.SdrStage stage) =>
-        contrast > 0 && stage == WindowsDropGuard.SdrStage.Original &&
-        !(lowPowerGpu && tier == TierPerformance);
+    internal static bool IsUhd(int width, int height) => width >= 3600 || height >= 2000;
 
-    public static int ResolveTier(string? quality, bool lowPowerGpu = false)
+    internal static bool IsManualTier(string? quality) => (quality ?? "").Trim().ToLowerInvariant() is
+        "perf" or "performance" or "1" or "high" or "2" or "pro" or "cinemapro" or "3";
+
+    public static int ResolveTier(string? quality, bool lowPowerGpu = false, int width = 0, int height = 0, double fps = 0)
     {
         string q = (quality ?? "").Trim().ToLowerInvariant();
         return q switch
@@ -71,9 +70,9 @@ internal static class WindowsSdrShader
             "perf" or "performance" or "1" => TierPerformance,
             "high" or "2" => TierHigh,
             "pro" or "cinemapro" or "3" => TierCinemaPro,
-            // Auto selects Performance on low-CU integrated GPUs (e.g. 2-CU Radeon 610M) for 4K playback,
-            // and Cinema Pro (Tier 3) on discrete or high-CU GPUs.
-            _ => lowPowerGpu ? TierPerformance : TierCinemaPro
+            // Auto selects Performance on low-CU integrated GPUs (e.g. 2-CU Radeon 610M) for 4K playback, High for 4K
+            // above 35 fps as on Android, and Cinema Pro (Tier 3) otherwise on discrete or high-CU GPUs.
+            _ => lowPowerGpu ? TierPerformance : IsUhd(width, height) && fps > 35 ? TierHigh : TierCinemaPro
         };
     }
 
@@ -145,7 +144,8 @@ internal static class WindowsSdrShader
     ///     with edge-coherence &amp; multi-scale local structure + filmic C1-shoulder contrast + gamut-safe vibrance
     /// </summary>
     public static string BuildSdrEnhanceGlsl(int detailPct, int contrastPct, int vibrancePct, int debandPct, int tier,
-        int brightnessPct = 0, bool split = false, bool adaptive = true)
+        int brightnessPct = 0, bool split = false, bool adaptive = true, bool structurePass = true,
+        string meterGamma = "2.4", string meterLuma = "0.2126, 0.7152, 0.0722")
     {
         int t = Math.Clamp(tier, TierPerformance, TierCinemaPro);
         double detail = Math.Clamp(detailPct, 0, 100) * 0.01;
@@ -154,6 +154,8 @@ internal static class WindowsSdrShader
         double deband = Math.Clamp(debandPct, 0, 100) * 0.01;
         double brightness = Math.Clamp(brightnessPct, 0, 100) * 0.01;
         bool meter = adaptive && contrast > 0;
+        // Five more samples per pixel for local structure: too much for a 4K picture, as on Android.
+        bool structured = t == TierCinemaPro && structurePass;
         string tierName = TierLabel(t);
 
         string debandBlock = t switch
@@ -226,7 +228,7 @@ internal static class WindowsSdrShader
             """
         };
 
-        string structureBlock = t == TierCinemaPro
+        string structureBlock = structured
             ? """
                 float structure = 0.0;
                 if (detail > 0.001 || contrast > 0.001) {
@@ -331,17 +333,12 @@ internal static class WindowsSdrShader
             """
         };
 
-        string structureContrastAdd = t == TierCinemaPro
+        string structureContrastAdd = structured
             ? "    sharpDelta += contrast * structure * 0.38;"
             : "";
 
-        string vibranceProClamp = t == TierCinemaPro
-            ? """
-                    boost *= 1.0 + 0.45 * (1.0 - skin) * (1.0 - smoothstep(0.35, 0.85, sat));
-                    float headV = (1.0 - mxC) / max(mxC - y, 0.0001);
-                    float toeV = mnC / max(y - mnC, 0.0001);
-                    boost = min(boost, max(0.0, min(headV, toeV)));
-            """
+        string vibranceProBoost = t == TierCinemaPro
+            ? "        boost *= 1.0 + 0.45 * (1.0 - skin) * (1.0 - smoothstep(0.35, 0.85, sat));"
             : "";
 
         return string.Format(
@@ -418,6 +415,10 @@ internal static class WindowsSdrShader
                     float shadowSafe = smoothstep(0.012, 0.085, y);
                     float boost = vibrance * 0.38 * shadowSafe * (1.0 - sat * 0.75) * (1.0 - 0.72 * skin);
             {9}
+                    // Stop at the first channel that reaches black or white: clipping one would change hue and brightness.
+                    float headV = (1.0 - mxC) / max(mxC - y, 0.0001);
+                    float toeV = mnC / max(y - mnC, 0.0001);
+                    boost = min(boost, max(0.0, min(headV, toeV)));
                     lin = clamp(mix(vec3(y), lin, 1.0 + boost), 0.0, 1.0);
                 }}
 
@@ -426,37 +427,99 @@ internal static class WindowsSdrShader
             }}
             """,
             tierName, detail, contrast, vibrance, deband,
-            debandBlock, structureBlock, casBlock, structureContrastAdd, vibranceProClamp,
-            meter ? SceneMeter + "\n" : "", meter ? "//!BIND AURASCENE\n" : "",
+            debandBlock, structureBlock, casBlock, structureContrastAdd, vibranceProBoost,
+            meter ? BuildSceneMeter(meterGamma, meterLuma) + "\n" : "", meter ? "//!BIND AURASCENE\n" : "",
             split ? "if (uv.x >= 0.5) return color;" : "", brightness,
             meter ? "AURASCENE_tex(vec2(0.5)).r - 0.5" : "0.0");
     }
 
-    // One pixel per frame, before scaling and output gamut conversion. Sample the
-    // same 16 x 8 grid as Android. No GPU readback or work per output pixel.
-    private const string SceneMeter = """
+    /// <summary>Paints the measured level over the whole picture, for the self-test.</summary>
+    internal static string BuildMeterProbe() => BuildSceneMeter("2.4", "0.2126, 0.7152, 0.0722") + """
+
         //!HOOK MAIN
         //!BIND HOOKED
+        //!BIND AURASCENE
+        //!DESC Aura SDR scene level
+        vec4 hook() { return vec4(vec3(AURASCENE_tex(vec2(0.5)).r), 1.0); }
+        """;
+
+    // One pixel per frame, before scaling and output gamut conversion, on the same 16 x 8 grid as Android's
+    // SdrSceneMeter.java: same statistic, response and timing. tools/sdr-meter-reference.json is the shared reference.
+    // No GPU readback or work per output pixel. The buffer keeps its content from one frame to the next, which a saved
+    // texture does not; it starts empty with every new shader file (new video or changed settings).
+    internal static string BuildSceneMeter(string gamma, string luma) => $$"""
+        //!PARAM PTS
+        //!TYPE DYNAMIC float
+        0.0
+
+        //!BUFFER AURASTATE
+        //!VAR float st_level
+        //!VAR float st_target
+        //!VAR float st_pts
+        //!VAR float st_cut
+        //!VAR float st_dark
+        //!VAR float st_rows
+        //!VAR float st_col0
+        //!VAR float st_col1
+        //!VAR float st_ready
+        //!STORAGE
+
+        //!HOOK MAIN
+        //!BIND HOOKED
+        //!BIND AURASTATE
         //!SAVE AURASCENE
         //!WIDTH 1
         //!HEIGHT 1
         //!COMPONENTS 1
+        //!COMPUTE 1 1
         //!DESC Aura SDR scene meter
-        vec4 hook() {
-            float sum = 0.0, weight = 0.0, bright = 0.0;
-            for (int j = 0; j < 8; ++j) {
-                for (int i = 0; i < 16; ++i) {
-                    vec2 p = (vec2(float(i),float(j)) + 0.5) / vec2(16.0,8.0);
-                    float v = dot(HOOKED_tex(p).rgb, vec3(0.2627,0.6780,0.0593));
-                    float w = smoothstep(0.012,0.055,v);
-                    weight += w;
-                    sum += w * min(v,0.76);
-                    bright += smoothstep(0.52,0.76,v);
-                }
+        #define AURA_BLACK 0.0008
+        float auraY(int i, int j) {
+            vec2 p = (vec2(float(i), float(j)) + 0.5) / vec2(16.0, 8.0);
+            vec3 c = clamp(HOOKED_tex(p).rgb, 0.0, 1.0);
+            return dot(pow(c, vec3({{gamma}})), vec3({{luma}}));
+        }
+        void hook() {
+            float dt = PTS - st_pts;
+            bool reset = st_ready < 0.5 || dt < 0.0 || dt > 1.0;
+            dt = clamp(dt, 0.0, 0.1);
+            // One sum per column class (edge, next to it, inside) for the inner rows and for the outer rows.
+            vec3 sumIn = vec3(0.0), sumOut = vec3(0.0), hotIn = vec3(0.0), hotOut = vec3(0.0), top = vec3(0.0);
+            float topRow = 0.0;
+            for (int j = 0; j < 8; ++j) for (int i = 0; i < 16; ++i) {
+                float v = auraY(i, j);
+                vec3 col = (i == 0 || i == 15) ? vec3(1.0, 0.0, 0.0) : (i == 1 || i == 14) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+                vec3 level = col * min(v, 0.55), hot = col * smoothstep(0.45, 0.80, v);
+                top = max(top, col * v);
+                if (j == 0 || j == 7) { sumOut += level; hotOut += hot; topRow = max(topRow, v); }
+                else { sumIn += level; hotIn += hot; }
             }
-            float mean = sum / max(1.0,weight);
-            float level = clamp(0.5 + (mean - 0.32) * 1.75 + 0.4 * bright / max(1.0,weight), 0.0, 1.0);
-            return vec4(weight < 5.0 ? 0.5 : level,0.0,0.0,1.0);
+            bool lit = max(top.x, max(top.y, top.z)) >= AURA_BLACK;
+            // Bars are black on both sides for a while. Any light there ends the exclusion at once.
+            float grow = reset ? 1.0 : dt;
+            float rows = topRow < AURA_BLACK ? min(1.0, st_rows + grow) : 0.0;
+            float col0 = top.x < AURA_BLACK ? min(1.0, st_col0 + grow) : 0.0;
+            float col1 = max(top.x, top.y) < AURA_BLACK ? min(1.0, st_col1 + grow) : 0.0;
+            vec3 keep = vec3(1.0 - col0, 1.0 - col1, 1.0);
+            float weight = (6.0 + 2.0 * (1.0 - rows)) * dot(vec3(2.0, 2.0, 12.0), keep);
+            float sum = dot(sumIn + (1.0 - rows) * sumOut, keep);
+            float bright = dot(hotIn + (1.0 - rows) * hotOut, keep);
+            float target = clamp(0.5 + 1.5 * (sqrt(sum / weight) - 0.42426)
+                + 0.35 * max(0.0, bright - 2.0) / weight, 0.0, 1.0);
+            float dark = !lit ? (reset ? 0.0 : min(0.5, st_dark + dt)) : 0.0;
+            float cut = max(0.0, st_cut - dt);
+            if (!lit) target = reset || dark >= 0.5 ? 0.5 : st_level;
+            bool snap = reset || (lit && cut <= 0.0 && abs(target - st_target) > 0.18);
+            float level = snap ? target
+                : st_level + (target - st_level) * (1.0 - exp(-dt / (target > st_level ? 0.15 : 0.5)));
+            st_level = level;
+            if (lit || reset) st_target = target;
+            st_cut = snap && !reset ? 0.5 : cut;
+            st_dark = dark;
+            st_rows = rows; st_col0 = col0; st_col1 = col1;
+            st_pts = PTS;
+            st_ready = 1.0;
+            imageStore(out_image, ivec2(0), vec4(level, 0.0, 0.0, 1.0));
         }
         """;
 }

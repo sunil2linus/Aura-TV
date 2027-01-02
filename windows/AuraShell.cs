@@ -347,7 +347,7 @@ internal sealed class AuraShell : IDisposable
                 'memory','light','startHelper','helperToken','secureGet','secureSet',
                 'open','openSession','prepare','play','pause','stop','close','seek','duration','position','rect','method',
                 'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','audioDevices','audioStatus','audioRouteChanged','setAuraAtmos','adjustAudioStage','suspend','restore',
-                'toneSession','toneMode','adjustTone','supportsSdrBrightness','previewSdrSplit','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
+                'toneSession','toneMode','adjustTone','supportsSdrBrightness','sdrFeatures','previewSdrSplit','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
                 'setFullscreen','toggleFullscreen','toggleMiniPlayer','setDisplayMode','setOrientation','setAutoPiPEnabled',
                 'viewportInfo','exit','background','openLink','openExternal','editing','leftEdge',
                 'audioVad','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',

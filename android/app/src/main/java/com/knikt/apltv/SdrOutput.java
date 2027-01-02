@@ -26,6 +26,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     volatile boolean sdrSource;
     volatile float inputFps;
     volatile int activeTier;
+    volatile SdrPlan.Domain sdrDomain = SdrPlan.Domain.BT709;
+    volatile SdrPlan plan;
     volatile boolean splitPreview;
     volatile String input = "";
     final DebandGuard debandGuard = new DebandGuard();
@@ -35,8 +37,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     static final int UHD_SDR_FULL = 2;
 
     private volatile boolean rgb;
-    final int uhdSdrPolicy;
-    final boolean allowUhdSdrEnhance;
+    final int uhdSdrPolicy, uhdHdrPolicy;
+    final boolean allowUhdSdrEnhance, allowUhdHdrConvert;
     volatile boolean supersampled;
     volatile String supersampleLabel = "";
     final SdrFrameCheck check = new SdrFrameCheck();
@@ -60,9 +62,15 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         this(context, joiningMs, gamut, tone, allowUhdSdrEnhance ? UHD_SDR_FULL : UHD_SDR_NATIVE);
     }
 
-    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdSdrPolicy) {
+    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdPolicy) {
+        this(context, joiningMs, gamut, tone, uhdPolicy, uhdPolicy);
+    }
+
+    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdSdrPolicy, int uhdHdrPolicy) {
         this.uhdSdrPolicy = uhdSdrPolicy;
+        this.uhdHdrPolicy = uhdHdrPolicy;
         this.allowUhdSdrEnhance = uhdSdrPolicy != UHD_SDR_NATIVE;
+        this.allowUhdHdrConvert = uhdHdrPolicy != UHD_SDR_NATIVE;
         controls = tone;
         timing = tone.telemetry ? new SampleTiming() : null;
         window = new SdrWindow(gamut);
@@ -98,9 +106,9 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     String path() { return rgb ? "RGB" : "YUV"; }
 
     // This format is for the texture importer only. Never send it to MediaCodec.
-    Format graphInput(Format base) {
+    Format graphInput(Format base, boolean hdr) {
         if (!rgb) return base;
-        int[] ss = (uhdSdrPolicy == UHD_SDR_SUPERSAMPLE && isUhdInput(base.width, base.height))
+        int[] ss = ((hdr ? uhdHdrPolicy : uhdSdrPolicy) == UHD_SDR_SUPERSAMPLE && isUhdInput(base.width, base.height))
             ? supersampleSize(base.width, base.height) : null;
         if (ss != null) {
             supersampled = true;
@@ -138,7 +146,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         return new int[] { tw, th };
     }
 
-    /** Resolves 4K SDR policy: 4K-mode TVs (Shield TV), Shield hardware, and phones/tablets always
+    /** Resolves the 4K policy, once for SDR and once for HDR converted to SDR: 4K-mode TVs (Shield TV), Shield hardware, and phones/tablets always
      *  keep full 4K shader processing. On 1080p-UI Android TVs (e.g. Hisense 100L9G), users can choose
      *  between native 4K hardware video plane (default) or 4K-supersampled 1080p enhancement. */
     static int resolveUhdSdrPolicy(boolean isTv, boolean is4kDisplayMode, boolean isShield, boolean preferSupersample) {
@@ -190,7 +198,11 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                 | (tone.sdrDetail > 0 ? DETAIL : 0)
                 | (tone.sdrContrast > 0 ? CONTRAST : 0);
         }
+        static final long TIER_RETRY_MS = 60000L;
         private int autoTierCap = ToneSettings.QUALITY_PRO;
+        // The quality before the first step down, and whether one step back up was tried or is being watched.
+        private int fullTier;
+        private boolean tierRetried, tierVerifying;
         private boolean hasBaseline;
         private long windowStartMs, ignoreUntilMs;
         private long smoothPlayMs, retrySmoothMs;
@@ -209,6 +221,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             severeCollapseWindows = 0;
             fallbackPending = false;
             autoTierCap = ToneSettings.QUALITY_PRO;
+            fullTier = 0;
+            tierRetried = tierVerifying = false;
             smoothPlayMs = 0L;
             retrySmoothMs = 0L;
             hasBaseline = false;
@@ -294,7 +308,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
             boolean canStepTier = autoQuality && currentTier > ToneSettings.QUALITY_PERF;
             if (!autoQuality) enabled &= DEBAND;
             boolean canObserveCollapse = hasHealthyBuffer && !fallbackConsumed;
-            if (enabled == 0 && !canStepTier && !canObserveCollapse) {
+            boolean canRaiseTier = autoQuality && !tierRetried && autoTierCap < fullTier;
+            if (enabled == 0 && !canStepTier && !canRaiseTier && !tierVerifying && !canObserveCollapse) {
                 hasBaseline = false;
                 consecutiveBad = 0;
                 severeCollapseWindows = 0;
@@ -354,6 +369,12 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
             if (bad || severe) {
                 smoothPlayMs = retrySmoothMs = 0L;
+                if (tierVerifying) {
+                    tierVerifying = false;
+                    autoTierCap = Math.max(ToneSettings.QUALITY_PERF, autoTierCap - 1);
+                    noteDisruption(nowMs);
+                    return true;
+                }
                 if (verifying != 0) {
                     paused |= verifying;
                     verifying = consecutiveBad = 0;
@@ -367,6 +388,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                     paused |= DEBAND;
                     severeCollapseWindows = 0;
                 } else if (canStepTier) {
+                    fullTier = Math.max(fullTier, currentTier);
                     autoTierCap = Math.max(ToneSettings.QUALITY_PERF, Math.min(autoTierCap, currentTier) - 1);
                     noteDisruption(nowMs);
                 } else if (available != 0) {
@@ -392,9 +414,12 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
             consecutiveBad = 0;
             severeCollapseWindows = 0;
-            if (verifying != 0) {
+            if (verifying != 0 || tierVerifying) {
                 retrySmoothMs += creditedMs;
-                if (retrySmoothMs >= RETRY_CONFIRM_MS) verifying = 0;
+                if (retrySmoothMs >= RETRY_CONFIRM_MS) {
+                    verifying = 0;
+                    tierVerifying = false;
+                }
                 return false;
             }
             int candidates = paused & enabled & ~retried;
@@ -405,6 +430,17 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
                     verifying = Integer.highestOneBit(candidates);
                     retried |= verifying;
                     paused &= ~verifying;
+                    smoothPlayMs = retrySmoothMs = 0L;
+                    hasBaseline = false;
+                    ignoreUntilMs = nowMs + 1000L;
+                    return true;
+                }
+            } else if (canRaiseTier) {
+                // Quality comes last, one step, once per video and only after a full smooth minute.
+                smoothPlayMs += creditedMs;
+                if (smoothPlayMs >= TIER_RETRY_MS) {
+                    tierRetried = tierVerifying = true;
+                    autoTierCap++;
                     smoothPlayMs = retrySmoothMs = 0L;
                     hasBaseline = false;
                     ignoreUntilMs = nowMs + 1000L;
@@ -440,7 +476,12 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     static boolean allowsFormat(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdGl) {
+        return allowsFormat(f, e, controls, allowUhdGl, allowUhdGl);
+    }
+
+    static boolean allowsFormat(Format f, HdrEvidence e, ToneSettings controls, boolean allowUhdSdr, boolean allowUhdHdr) {
         if (f == null || e == null) return false;
+        boolean allowUhdGl = e.convert ? allowUhdHdr : allowUhdSdr;
         // On 1080p-UI / lightweight TVs (UHD_SDR_NATIVE), keep all 4K (SDR, HDR10, and DV) on the
         // native 4K hardware video plane by default; only <=1080p uses the experimental GL graph.
         if (!allowUhdGl && isUhdInput(f.width, f.height)) return false;
@@ -450,17 +491,18 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     boolean allowsProbe(Format f) {
-        return f != null && (allowUhdSdrEnhance || !isUhdInput(f.width, f.height));
+        return f != null && (allowUhdSdrEnhance || allowUhdHdrConvert || !isUhdInput(f.width, f.height));
     }
 
     boolean accepts(Format f) {
         if (f == null) return false;
-        return allowsFormat(f, evidence.get(f), controls, allowUhdSdrEnhance);
+        return allowsFormat(f, evidence.get(f), controls, allowUhdSdrEnhance, allowUhdHdrConvert);
     }
 
     String skipReason(Format f, HdrEvidence e) {
-        if (!allowUhdSdrEnhance && f != null && isUhdInput(f.width, f.height)) {
-            if (e != null && e.convert) return "4K HDR/DV preserved on native 4K video layer";
+        boolean hdr = e != null && e.convert;
+        if (!(hdr ? allowUhdHdrConvert : allowUhdSdrEnhance) && f != null && isUhdInput(f.width, f.height)) {
+            if (hdr) return "4K HDR/DV preserved on native 4K video layer";
             return "4K SDR preserved on native 4K video layer";
         }
         return e != null ? e.reason : "unknown";

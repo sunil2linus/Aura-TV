@@ -1371,7 +1371,10 @@
         if (s.sdrBuffer) row("SDR Buffer", TV.WINDOWS ? String(s.sdrBuffer)
             .replace("R10G10B10A2_UNORM", "10-bit RGB").replace("RGB_FULL_G22_NONE_P", "Full G2.2 · Rec.") : s.sdrBuffer);
         if (s.sdrColor) row("SDR Color", s.sdrColor);
+        row("SDR picture size", s.sdrSize);
+        row("SDR input range", s.sdrRange);
         if (s.sdrQuality) row("SDR Processing", s.sdrQuality);
+        row("SDR scene adaptation", s.sdrScene);
         if (s.sdrBrightness) row("SDR Brightness", s.sdrBrightness);
         if (s.sdrPaused) row("Paused for smooth playback", s.sdrPaused);
         if (s.sdrDebandStatus) row("8-Bit De-Banding", s.sdrDebandStatus);
@@ -1436,6 +1439,16 @@
                 sub: isSdrEnh ? "Detail (CAS), contrast pop, vibrance and de-banding" : "Gamma, midtones, shadows and brightness",
                 run: openTone
             });
+            if (isSdrEnh && TV.tone.beforeProjector && TV.tone.beforeProjector()) items.splice(1, 0, {
+                label: "Restore picture from before Projector",
+                sub: "Brings back the SDR settings you had before choosing the Projector preset.",
+                run: function () {
+                    var values = TV.tone.restoreBeforeProjector();
+                    if (values) TV.tone.apply(TV.tone.session(), values, "sdr");
+                    closePop();
+                    TV.toast("Previous SDR picture restored");
+                }
+            });
         }
         return TV.WINDOWS && mode === "vod" ? windowsPictureItems(TV.player.stats()).concat(items) : items;
     }
@@ -1456,6 +1469,7 @@
             var p0 = TV.tone.presets[before[0]];
             before = [before[0], p0[0], p0[1], p0[2], p0[3], before[5] || "auto"];
             if (fields[6]) before.push(TV.tone.presetBrightness(before[0]));
+            if (fields[7]) before.push(TV.tone.read(fields[7]));
         }
         pop = { kind:"tone", mode:tMode, session:session, index:0, before:before, values:before.slice(), compare:false };
         pop.canSplit = tMode === "sdr" && TV.tone.canSplit && TV.tone.canSplit();
@@ -1625,6 +1639,7 @@
                 var dp = (TV.tone.presets && TV.tone.presets[defP]) || ["50","50","40","60"];
                 pop.values = [defP, dp[0], dp[1], dp[2], dp[3], "auto"];
                 if (fields[6]) pop.values.push(TV.tone.presetBrightness(defP));
+                if (fields[7]) pop.values.push(fields[7].def);
             } else {
                 pop.values = fields.map(function (field) { return field.def; });
             }
@@ -1640,6 +1655,7 @@
         if (i === fields.length + 2 + extra) {
             var values = pop.values;
             pop.saved = true;
+            if (pop.mode === "sdr" && values[0] === "projector" && TV.tone.keepBeforeProjector) TV.tone.keepBeforeProjector(pop.before);
             fields.forEach(function (field, n) { if (TV.tone.read(field) !== values[n]) TV.setPref(field.key, values[n]); });
             closePop(); TV.toast("SDR picture saved"); return;
         }

@@ -14,6 +14,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Atmos on headphones: install the pack under Settings > Audio & Subtitles, then play a TrueHD Atmos and a Dolby Digital Plus Atmos film on USB or Bluetooth headphones. Stream Info shows Headphone rendering with an object count. Plain Dolby Digital Plus and TrueHD films must not show it. Restart the app and check it stays installed. Over HDMI the encoded track must still reach the receiver.
 - [ ] Aura Atmos On / Off: switch it in the Audio menu while a TrueHD Atmos film plays on headphones. The picture keeps playing, the sound returns within a second, and Stream Info changes its audio delivery line. Time the gap.
 - [ ] BBC studio room (Android): install it under Settings > Audio & Subtitles, start a film, and change Acoustic Room in Atmos Soundstage. Play ten minutes of a 4K TrueHD Atmos remux on the Shield and read the log: xruns must not rise.
+- [ ] SDR picture (1.5.0.196), ExoPlayer SDR engine: play the same 1080p SDR film with SDR Cinema Enhancement Off, Cinema and Projector. Off must look like the default player. Watch a dark scene, a bright cut and a slow fade for pumping. Stream Info shows SDR scene adaptation "Auto · running". On the Hisense also play a 4K SDR film Native and Supersampled and compare fine texture. On the Shield play 4K 50 or 60 fps SDR: quality reads High, and dropped frames must not rise.
 - [ ] Check Live TV, Guide and Sports. Test 2x2 Multiview, audio focus and decoder release. Test account sync, profiles, first-run phone pairing and sign-out on disposable accounts.
 
 ## Android phones and tablets
@@ -24,6 +25,10 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Start another media app, then play a movie or channel in Aura. Check that only Aura is audible. Expand PiP and verify continuous playback. Start the other app during PiP and confirm Aura pauses without retrying. Resume Aura, tap the system × in PiP and check that sound stops and audio focus is released, including while buffering.
 - [ ] Swipe Home when paused, after closing a video, during Multiview and with Android PiP permission denied. Confirm no automatic window appears. Turn Picture-in-Picture off and restart the app. Check that Home leaves no floating window. Turn it back on and repeat. Neither player should have a PiP button.
 - [ ] Check foreground service progress on Wi-Fi, blocked background data on cellular and recovery on returning to Wi-Fi.
+
+## Windows
+
+- [ ] SDR picture (1.5.0.196): compare Aura SDR with mpv default on an SDR film in Stream Info, enhancement Off. Both must have the same brightness in Rec.709. Then Cinema for ten minutes: no flicker, and Stream Info keeps the quality it started with. Repeat with HDR10 and Dolby Vision, which must look as they did in 1.5.0.195.
 
 ## iPhone and iPad
 

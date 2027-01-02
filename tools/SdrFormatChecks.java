@@ -479,6 +479,99 @@ public final class SdrFormatChecks {
         }
         assertTrue(stuck.consumeNativeFallback(), "Native player remains the last step");
 
+        sdrPlanChecks(cinemaTone, uhdSdrHevc, uhdEv, uhdHdr10);
+        tierRecoveryChecks();
+
         System.out.println("155+ SDR format, gamut, resolution, FP16, dither, dataspace, SDR cinema 2.0, GPU tier, Hisense 4K bypass & DebandGuard checks passed");
+    }
+
+    static SdrPlan plan(ToneSettings tone, int w, int h, float fps, int cap, int paused, float gamma, boolean meter) {
+        return SdrPlan.decide(tone, true, w, h, fps, cap, paused, gamma, meter);
+    }
+
+    static void sdrPlanChecks(ToneSettings cinema, Format uhdSdr, HdrEvidence sdrEvidence, Format uhdHdr) {
+        int pro = ToneSettings.QUALITY_PRO, high = ToneSettings.QUALITY_HIGH;
+        // Serialized settings: every older length keeps SDR scene adaptation on, whatever the HDR field says.
+        for (String old : new String[] { "fixed,75,0", "fixed,75,0,22,0,0", "fixed,75,0,22,0,0,50,50,40,60",
+                "fixed,75,0,22,0,0,50,50,40,60,pro", "fixed,75,0,22,0,0,90,0,20,0,perf,60" })
+            assertTrue(!ToneSettings.parse(old).sdrFixed && !ToneSettings.parse(old).adaptive, "Older tuple " + old);
+        ToneSettings fixed = ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,auto,0,fixed");
+        assertTrue(fixed.sdrFixed && fixed.adaptive && fixed.sdrContrast == 50, "SDR Fixed leaves HDR adaptive");
+        assertTrue(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,auto,0,auto,1") == ToneSettings.DEFAULT, "Unknown length rejected");
+
+        ToneSettings off = ToneSettings.parse("auto,75,0,22,0,0"), lift = ToneSettings.parse("auto,75,0,22,0,0,0,0,0,0,auto,60");
+        SdrPlan p = plan(cinema, 1920, 1080, 24f, pro, 0, 2.4f, true);
+        assertTrue(p.meter && p.tier == pro && !p.bypass && "Auto \u00b7 running".equals(p.sceneLabel()), "Auto measures for contrast");
+        assertTrue(!plan(fixed, 1920, 1080, 24f, pro, 0, 2.4f, true).meter, "Fixed never measures");
+        p = plan(off, 1920, 1080, 24f, pro, 0, 2.4f, true);
+        assertTrue(p.bypass && !p.meter, "No effect passes the picture through");
+        p = plan(lift, 1920, 1080, 24f, pro, 0, 2.4f, true);
+        assertTrue(!p.bypass && !p.meter, "Brightness alone needs no meter");
+        p = plan(cinema, 1920, 1080, 24f, pro, SdrOutput.DebandGuard.CONTRAST, 2.4f, true);
+        assertTrue(!p.meter && !p.contrast && !p.bypass, "Paused contrast takes its meter along");
+        assertTrue(plan(cinema, 1920, 1080, 24f, pro, SdrOutput.DebandGuard.effects(cinema), 2.4f, true).bypass, "All effects paused is a bypass");
+        assertTrue(!plan(cinema, 1920, 1080, 24f, pro, 0, 0f, true).meter, "Unknown transfer is not measured");
+        assertTrue(!plan(cinema, 1920, 1080, 24f, pro, 0, 2.4f, false).meter, "A failed meter uses the fixed curve");
+
+        assertEq(plan(cinema, 3840, 2160, 35f, pro, 0, 2.4f, true).tier, pro, "4K at 35 fps");
+        assertEq(plan(cinema, 3840, 2160, 36f, pro, 0, 2.4f, true).tier, high, "4K at 36 fps");
+        assertEq(plan(cinema, 3840, 2160, 23.976f, pro, 0, 2.4f, true).tier, pro, "4K film");
+        assertEq(plan(cinema, 3840, 2160, 59.94f, pro, 0, 2.4f, true).tier, high, "4K60");
+        assertTrue("4K above 35 fps".equals(plan(cinema, 3840, 2160, 60f, pro, 0, 2.4f, true).tierReason), "4K60 reason");
+        assertTrue(!RgbToneMap.useCinemaPlus(true, pro, 3840, 2160) && RgbToneMap.useCinemaPlus(true, pro, 1920, 1080), "No structure samples at 4K");
+        p = plan(cinema, 1920, 1080, 24f, high, 0, 2.4f, true);
+        assertTrue(p.requestedTier == pro && p.tier == high && "lowered after dropped frames".equals(p.tierReason), "Asked for and running are separate");
+        p = plan(ToneSettings.parse("auto,75,0,22,0,0,50,50,40,60,pro"), 3840, 2160, 60f, high, 0, 2.4f, true);
+        assertTrue(p.tier == pro && "your choice".equals(p.tierReason), "A chosen quality wins");
+
+        int none = Format.NO_VALUE;
+        assertTrue(SdrPlan.Domain.of(none, none, 1080).gamma == 2.4f && SdrPlan.Domain.of(C.COLOR_TRANSFER_SDR, C.COLOR_SPACE_BT709, 1080).gamma == 2.4f
+                && SdrPlan.Domain.of(C.COLOR_TRANSFER_SRGB, none, 1080).gamma == 2.2f && SdrPlan.Domain.of(C.COLOR_TRANSFER_GAMMA_2_2, none, 1080).gamma == 2.2f
+                && SdrPlan.Domain.of(C.COLOR_TRANSFER_LINEAR, none, 1080).gamma == 0f && SdrPlan.Domain.of(C.COLOR_TRANSFER_HLG, none, 1080).gamma == 0f, "Source transfer");
+        for (int space : new int[] { none, C.COLOR_SPACE_BT709, C.COLOR_SPACE_BT601, C.COLOR_SPACE_BT2020 }) for (int h : new int[] { 480, 576, 1080 }) {
+            SdrPlan.Domain d = SdrPlan.Domain.of(none, space, h);
+            assertTrue(Math.abs(d.r + d.g + d.b - 1) < 2e-4, "Luminance weights add up " + space + "/" + h);
+        }
+
+        // 4K SDR and 4K HDR are routed on their own.
+        HdrEvidence hdrEvidence = HdrEvidence.inspect(uhdHdr);
+        assertTrue(SdrOutput.allowsFormat(uhdSdr, sdrEvidence, cinema, true, false) && !SdrOutput.allowsFormat(uhdHdr, hdrEvidence, cinema, true, false),
+                "Supersampled SDR leaves 4K HDR native");
+        assertTrue(!SdrOutput.allowsFormat(uhdSdr, sdrEvidence, cinema, false, true) && SdrOutput.allowsFormat(uhdHdr, hdrEvidence, cinema, false, true),
+                "Converted HDR leaves 4K SDR native");
+
+        long min = Long.MIN_VALUE;
+        assertTrue(SdrSceneMeter.restarts(min, 0) && SdrSceneMeter.restarts(5000000, 4000000) && SdrSceneMeter.restarts(0, 1000001)
+                && !SdrSceneMeter.restarts(0, 1000000) && !SdrSceneMeter.restarts(40000, 40000), "Meter restarts on a seek only");
+        assertTrue(SdrSceneMeter.step(0, 41708) == 41708 / 1e6 && SdrSceneMeter.step(0, 900000) == 0.1, "One late frame is bounded");
+        for (double tau : new double[] { SdrSceneMeter.RISE, SdrSceneMeter.FALL }) for (int fps : new int[] { 24, 30, 60 })
+            assertTrue(Math.abs(Math.pow(1 - SdrSceneMeter.blend(1.0 / fps, tau), fps) - Math.exp(-1 / tau)) < 1e-4, "Same speed at " + fps);
+    }
+
+    /** Auto quality comes back one step, once, after a smooth minute. */
+    static void tierRecoveryChecks() {
+        int pro = ToneSettings.QUALITY_PRO, high = ToneSettings.QUALITY_HIGH;
+        for (boolean relapse : new boolean[] { false, true }) {
+            SdrOutput.DebandGuard g = new SdrOutput.DebandGuard();
+            long now = 0;
+            int shown = 0, lost = 0;
+            g.observe(now, 0, 0, 0, 24f, 0, true, pro, true);
+            g.observe(now += 2000, shown = 40, lost = 8, 0, 24f, 0, true, pro, true);
+            assertEq(g.autoTierCap(), high, "Dropped frames lower Auto by one step");
+            long lowered = now;
+            while (g.autoTierCap() == high && now < lowered + 120000) g.observe(now += 2000, shown += 48, lost, 0, 24f, 0, true, high, true);
+            assertEq(g.autoTierCap(), pro, "A smooth minute brings the step back");
+            assertTrue(now - lowered >= 60000, "Not before a minute: " + (now - lowered));
+            g.observe(now += 2000, shown += 48, lost, 0, 24f, 0, true, pro, true);
+            if (!relapse) {
+                for (int i = 0; i < 90; i++) assertTrue(!g.observe(now += 2000, shown += 48, lost, 0, 24f, 0, true, pro, true), "Stays up while smooth");
+                assertEq(g.autoTierCap(), pro, "Restored quality stays");
+                continue;
+            }
+            g.observe(now += 2000, shown += 40, lost += 8, 0, 24f, 0, true, pro, true);
+            assertEq(g.autoTierCap(), high, "Drops right after the retry undo it");
+            for (int i = 0; i < 90; i++) g.observe(now += 2000, shown += 48, lost, 0, 24f, 0, true, high, true);
+            assertEq(g.autoTierCap(), high, "One retry per video");
+        }
     }
 }

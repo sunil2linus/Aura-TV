@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.195",
+ "version": "1.5.0.196",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Protect saved logins and phone setup, check Windows updates before they are installed and keep iPhone playback paused when you paused it.",
+ "notes": "Steadier SDR picture for projectors: no flicker or color clipping, SDR scene adaptation has its own setting, and 4K SDR and HDR can be set separately on 1080p TVs.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,19 +12,19 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.195",
+   "package": "1.5.0.196",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.195",
+   "package": "1.5.0.196",
    "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
    "off": true
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.195",
+   "package": "1.5.0.196",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -109,7 +109,7 @@
   "js/epg.js": "79d254047763c4eba2ccb0a2fe330d2ac20d736175332d21d910076a20e8d7b6",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "e73f45f1e7c34f795b4bffdce91ff050bbdb2c8c93efd16d2b9a4ff92b795560",
+  "js/player.js": "1b0659c31878f6b2c7ea88a478fed68cf3bc921b02583fd14f0443ed133c1bda",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -130,11 +130,11 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "b21bbb69d84d011d82b3364a20c4965ede04a27c631d101493d0ecfde2287f87",
+  "js/settings.js": "3ef68f356a28f7297573a3ceaf7ea679c4cb8a619dbce36a0a2720f5abad40f0",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "bf45bc876c28c8f37d475ca497c74315645c87d934b864cad4b6e2e3312efe86",
+  "js/osd.js": "2d9ab8e8c1d16dda159904cbc297e755623725ca71ce8a6051596efe36c33a45",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "8a49ffa09a00df8505c56ee0fcd72352447f40dd36db310694d95c3ea2292979",

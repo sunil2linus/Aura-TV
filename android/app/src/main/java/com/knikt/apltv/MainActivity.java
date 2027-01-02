@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private Player player;
     private volatile String pendingUrl = null;
     private volatile int pendingSession;
-    private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin, pendingUhdSdrSupersample;
+    private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin, pendingUhdSdrSupersample, pendingUhdHdrSupersample;
     private volatile ToneSettings pendingTone = ToneSettings.DEFAULT;
     private volatile int pendingGamut = SdrWindow.GAMUT_BT709;
     private final java.util.List<String[]> pendingProps = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -828,6 +828,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
         @JavascriptInterface public boolean supportsSdrBrightness() { return supportsExoSdr(); }
+        // Picture choices an older app does not know. The page sends them only when they are listed here.
+        @JavascriptInterface public String sdrFeatures() { return supportsExoSdr() ? "scene,uhdhdr" : ""; }
         @JavascriptInterface public boolean supportsPiP() {
             return canUsePip();
         }
@@ -860,7 +862,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openSession(String url, int session) {
             pendingSession = session;
             pendingTone = ToneSettings.DEFAULT;
-            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = pendingUhdHdrSupersample = false;
             pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = url;
             pendingProps.clear();
@@ -869,7 +871,8 @@ public class MainActivity extends Activity {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null || player == null) return;
-            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone, pendingSession, pendingUhdSdrSupersample);
+            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone, pendingSession,
+                    pendingUhdSdrSupersample, pendingUhdHdrSupersample);
             for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
             pendingProps.clear();
             player.prepare();
@@ -879,7 +882,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void stop() { if (player != null) player.stop(); }
         @JavascriptInterface public void close() {
             pendingTone = ToneSettings.DEFAULT;
-            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = pendingUhdHdrSupersample = false;
             pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = null;
             pendingProps.clear();
@@ -898,7 +901,7 @@ public class MainActivity extends Activity {
             if ("AURA_EXO_SDR".equals(key)) {
                 pendingSdr = pendingUrl != null && supportsExoSdr() && "1".equals(value);
                 if (!pendingSdr) {
-                    pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = false;
+                    pendingUhd = pendingWide = pendingWcgWin = pendingUhdSdrSupersample = pendingUhdHdrSupersample = false;
                     pendingGamut = SdrWindow.GAMUT_BT709;
                 }
                 return;
@@ -928,7 +931,12 @@ public class MainActivity extends Activity {
                 return;
             }
             if ("AURA_SDR_UHD_MODE".equals(key)) {
-                pendingUhdSdrSupersample = pendingSdr && "supersample".equals(value);
+                // A page from before the split sends this one alone, and it covered HDR too.
+                pendingUhdSdrSupersample = pendingUhdHdrSupersample = pendingSdr && "supersample".equals(value);
+                return;
+            }
+            if ("AURA_SDR_UHD_HDR_MODE".equals(key)) {
+                pendingUhdHdrSupersample = pendingSdr && "supersample".equals(value);
                 return;
             }
             if ("AURA_LIVE".equals(key)) {

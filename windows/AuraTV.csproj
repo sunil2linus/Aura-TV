@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AuraTV</AssemblyName>
     <RootNamespace>AuraTV</RootNamespace>
-    <Version>1.5.0.195</Version>
+    <Version>1.5.0.196</Version>
     <Product>Aura TV</Product>
     <ApplicationIcon Condition="Exists('auratv.ico')">auratv.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\tools\sdr-reference.csv" LogicalName="AuraTV.SdrReference.csv" />
+    <EmbeddedResource Include="..\tools\sdr-color-reference.csv" LogicalName="AuraTV.SdrColorReference.csv" />
+    <EmbeddedResource Include="..\tools\sdr-meter-reference.json" LogicalName="AuraTV.SdrMeterReference.json" />
     <EmbeddedResource Include="DesktopInput.js" LogicalName="AuraTV.DesktopInput.js" />
     <EmbeddedResource Include="..\tools\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
     <EmbeddedResource Include="update-keys.json" LogicalName="AuraTV.UpdateKeys.json" />

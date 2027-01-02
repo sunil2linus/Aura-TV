@@ -263,6 +263,22 @@
         if (v === "4k" || v === "layout") return v;
         try { return global.APLAndroid && global.APLAndroid.isShield && global.APLAndroid.isShield() ? "4k" : "layout"; } catch (e) { return "layout"; }
     };
+    /* 4K on a 1080p TV: "native" (the TV's own 4K video layer) or "supersample" (through the enhancer at 1080p), one
+       choice for SDR and one for HDR. Until 1.5.0.196 a single setting covered both: HDR takes over what it said, once. */
+    TV.uhdMode = function (kind) {
+        var sdr = TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native";
+        if (kind !== "hdr") return sdr;
+        var hdr = TV.pref("sdr4kHdrMode");
+        if (hdr !== "native" && hdr !== "supersample") TV.setPref("sdr4kHdrMode", hdr = sdr);
+        return hdr;
+    };
+    /* Picture choices this app package knows. The page can be newer than the package. */
+    TV.sdrFeature = function (name) {
+        try {
+            return !!(TV.ANDROID && !TV.IOS && global.APLAndroid && global.APLAndroid.sdrFeatures) &&
+                String(global.APLAndroid.sdrFeatures()).split(",").indexOf(name) >= 0;
+        } catch (e) { return false; }
+    };
     TV.noUhd = function () { TV.save("no4k", 1); uhdPanel = false; };
     function streamInfo() {
         try {
@@ -538,7 +554,8 @@
                         try { av.setStreamingProperty("AURA_SDR_4K", wantSdr4k ? "1" : "0"); } catch (e) {}
                         try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
                         try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
-                        try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native"); } catch (e) {}
+                        try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.uhdMode("sdr")); } catch (e) {}
+                        if (TV.sdrFeature("uhdhdr")) try { av.setStreamingProperty("AURA_SDR_UHD_HDR_MODE", TV.uhdMode("hdr")); } catch (e) {}
                     }
                     try { av.setStreamingProperty("AURA_SDR_TONE", toneValues()); } catch (e) {}
                     try { av.setStreamingProperty("AURA_SDR_GAMUT", sdrGamut); } catch (e) {}
@@ -1135,6 +1152,11 @@
         sdrFields.push({ key:"sdrBrightness", label:"SDR Brightness", def:"0", options:pctOptions,
             help:"Lifts SDR shadows and midtones while keeping black and peak white fixed. Start at 60% for a projector." });
     }
+    // The HDR choice is a different setting and never decides this one. Until 1.5.0.196 SDR always adapted.
+    var supportsSdrScene = supportsSdrLight && TV.sdrFeature("scene");
+    if (supportsSdrScene) sdrFields.push({ key:"sdrAdapt", label:"SDR Scene Adaptation", def:"auto",
+        options:[["auto","Auto"],["fixed","Fixed"]],
+        help:"Auto adds a little less highlight pop in bright scenes and a little more in dark ones. Fixed uses one curve and measures nothing. Works with Contrast & Highlight Pop. HDR has its own setting." });
     function presetBrightness(name) { return name === "projector" ? "60" : "0"; }
     function toneValue(field) {
         var v = TV.pref(field.key);
@@ -1152,7 +1174,8 @@
         var brightness = "0";
         if (supportsSdrLight) brightness = SDR_PRESETS[preset] ? presetBrightness(preset)
             : (sdrValues && sdrValues[6] || toneValue(sdrFields[6]));
-        return { sliders: sliders, qual: qual || "auto", brightness:brightness };
+        var fixed = supportsSdrScene && (sdrValues && sdrValues[7] || toneValue(sdrFields[7])) === "fixed";
+        return { sliders: sliders, qual: qual || "auto", brightness:brightness, fixed:fixed && Number(sliders[1]) > 0 };
     }
     function toneValues(values, mode) {
         var hdr = (mode === "sdr" ? toneFields.map(toneValue) : (values || toneFields.map(toneValue)))
@@ -1161,11 +1184,31 @@
         var hasSdr = mode === "sdr" || Number(sdr.brightness) > 0 || sdr.sliders.some(function (x) { return Number(x) > 0; });
         if (!hasSdr) return hdr.join(",");
         var out = hdr.concat(sdr.sliders);
-        if (mode === "sdr" || sdr.qual !== "auto" || Number(sdr.brightness) > 0) out.push(sdr.qual);
-        if (Number(sdr.brightness) > 0) out.push(sdr.brightness);
+        if (mode === "sdr" || sdr.qual !== "auto" || Number(sdr.brightness) > 0 || sdr.fixed) out.push(sdr.qual);
+        if (Number(sdr.brightness) > 0 || sdr.fixed) out.push(sdr.brightness);
+        if (sdr.fixed) out.push("fixed");
         return out.join(",");
     }
+    // The picture from before the Projector preset, so that trying it costs nothing.
+    function keepBeforeProjector(before) {
+        if (before[0] !== "projector") TV.save("sdrBeforeProjector", before.slice());
+    }
+    function beforeProjector() {
+        var v = TV.load("sdrBeforeProjector", null);
+        return toneValue(sdrFields[0]) === "projector" && v && v.length ? v : null;
+    }
+    function restoreBeforeProjector() {
+        var v = beforeProjector();
+        if (!v) return null;
+        sdrFields.forEach(function (field, i) {
+            var known = field.options.some(function (o) { return o[0] === v[i]; });
+            TV.setPref(field.key, known ? v[i] : field.def);
+        });
+        TV.save("sdrBeforeProjector", null);
+        return sdrFields.map(toneValue);
+    }
     TV.tone = {
+        keepBeforeProjector:keepBeforeProjector, beforeProjector:beforeProjector, restoreBeforeProjector:restoreBeforeProjector,
         encoded:toneValues, fields:toneFields, sdrFields:sdrFields, presets:SDR_PRESETS, read:toneValue,
         defaultSdrPreset:defaultSdrPreset, presetBrightness:presetBrightness,
         mode:function () {
