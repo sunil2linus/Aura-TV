@@ -124,7 +124,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 traktAuthAsync: function (reqId, authUrl, scheme) { post("traktAuthAsync", [reqId | 0, String(authUrl || ""), String(scheme || "auratv")]); },
                 supportsPiP: function () { return !!S.supportsPiP; },
                 isInPiP: function () { return !!S.inPiP; },
-                setAutoPiPEnabled: function (on) { post("setAutoPiPEnabled", [!!on]); },
                 supportsCatalogScan: function () { return false; },
                 catalogScan: function () {},
                 isCatalogScanRunning: function () { return false; },
@@ -234,7 +233,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 playbackSession = args.count > 1 ? ((args[1] as? NSNumber)?.intValue ?? 0) : 0
             }
         case "prepare": player?.prepare()
-        case "play": player?.play()
+        case "play": player?.play(fromPage: true)
         case "pause": player?.pause()
         case "stop": player?.stop()
         case "close": player?.close()
@@ -300,8 +299,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             VodTrace.clear()
         case "editing":
             controller?.setEditing((args.first as? Bool) ?? false)
-        case "setAutoPiPEnabled":
-            player?.setAutoPiPEnabled((args.first as? Bool) ?? true)
         case "secureSet":
             if let k = args.first as? String {
                 let v = args.count > 1 ? ((args[1] as? String) ?? "") : ""

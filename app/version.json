@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.194",
+ "version": "1.5.0.195",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Restore audio routing and picture size after Atmos comparisons. Guard Android playback under load and report the active track and room more accurately.",
+ "notes": "Protect saved logins and phone setup, check Windows updates before they are installed and keep iPhone playback paused when you paused it.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,19 +12,19 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.194",
+   "package": "1.5.0.195",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.194",
+   "package": "1.5.0.195",
    "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
    "off": true
   },
   "windows": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.194",
+   "package": "1.5.0.195",
    "zipUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
   }
  },
@@ -89,17 +89,17 @@
   "css/tv2.css"
  ],
  "hashes": {
-  "js/lang-fr.js": "c99e3c3aceeb79b4022fe20b687ca7a672cce03c9dae259df8727124b6d887d8",
-  "js/lang-es.js": "4c124b0849ff7567ade933736e98b97ed554404957400b9d3236511248ff6148",
-  "js/lang-pl.js": "595f7a1f2948b515463818dd21e8fcc1add3163f7ff0fb346e7d7fbb65581965",
-  "js/lang-it.js": "e20d66a83dcad30672bcfec8249a0b41550c225e7e96036282729554dd0f99d0",
+  "js/lang-fr.js": "2f2db3c30a72bebd442aab3bb3d07e486c1ffe4fa7013cc98297f49865c3655e",
+  "js/lang-es.js": "b42ab4b40853ad18aa68ac34dbac24905c8e00d35f5c51b755b734302dd7265d",
+  "js/lang-pl.js": "8bc068f2457e3ba79be0b037cceb77404f1e46c1e8f1136dc6bf109c41740f22",
+  "js/lang-it.js": "cf76db7f8e309f318cd5384f45fc16348cd1362235968f5f5dd0e928e08c46aa",
   "js/i18n.js": "8105fe0804a6508050a68e2a7cd45c5ef2c050e9310a233770b34d621b67d25b",
   "js/core.js": "e317122afc60adb72d622b9a268d966b5a572807b8af20d74cae6af2f4823c32",
   "js/profiles.js": "8c4e08881422f5fcb63ef334770df207ad5551ad8e5b06477db066ec00786b74",
   "js/android.js": "6b407c22caea2e179337ad494b0ffc7f54749c5f02eca8f87d155c091b0fe764",
   "js/nav.js": "ac334d7d303f38ca90030fc00eef94f6e058b8bf3402fd91f7d07682529377b3",
   "js/qr.js": "fd730f6b121530ef5d4e216dabde1cd4fccc5cff5d2341607d9400fc00d37fd7",
-  "js/helper.js": "ba281653f24bd86abbf5b776d99535d5e3f9743f470ef36214ac2435741f6123",
+  "js/helper.js": "b9db13c1d7819448a1eaf4a564612d23f3b925912201e450d69542eac2bd4f7b",
   "js/smart.js": "82ac4af5a23bc1dea2bc6c31f0dad5d20910cd406453fc26ebbcb206f9545b6f",
   "js/stalker.js": "476d6c724e936b116eb7cf5c84e10031d55fdcdc09e0a87335f7518c9b99f49c",
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
@@ -130,14 +130,14 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "eccd234ef16aade071b6705b343b9f348cbd62e76a2d4868a3057c593c2a221a",
+  "js/settings.js": "b21bbb69d84d011d82b3364a20c4965ede04a27c631d101493d0ecfde2287f87",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
   "js/osd.js": "bf45bc876c28c8f37d475ca497c74315645c87d934b864cad4b6e2e3312efe86",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
-  "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",
+  "js/updater.js": "8a49ffa09a00df8505c56ee0fcd72352447f40dd36db310694d95c3ea2292979",
   "js/crash.js": "53ef85e194fad01459737bde9f8a1223a5af626e584e19d1d646a56c97b9f2f8",
   "js/touch.js": "c547205577f51638733d18cfb1cde8c68ce470318d19ceedeb7dba01ec00e70c",
   "js/app.js": "86aa50b4f59351cdf29fb991b119c816ac5be7d46f23968e46214415012a2a6e",

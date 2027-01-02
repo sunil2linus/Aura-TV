@@ -13,7 +13,7 @@ namespace AuraTV;
 /// <summary>
 /// Built-in self-test harness (`AuraTV.exe --self-test`) verifying Windows Phase 2 native engines:
 /// TorrentScraper title/year/series/CAM matching, DebridClient season-pack file selection, DPAPI SecureStore,
-/// WindowsUpdater archive validation &amp; URL allowlist, and HelperServer loopback ping.
+/// the updater (UpdateTests) and the helper (HelperTests).
 /// </summary>
 internal static class SelfTests
 {
@@ -251,45 +251,7 @@ internal static class SelfTests
                 installed >= Version.Parse(required!), "Windows bridge must meet the bundled updater requirement");
             Console.WriteLine($"Updater: installed={Bridge.PackageVersion} required={required}");
         }
-        Assert(WindowsUpdater.IsAllowedUpdateUrl("https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"), "Allow official GitHub release URL");
-        Assert(!WindowsUpdater.IsAllowedUpdateUrl("http://github.com/sunil2linus/Aura-TV/releases/download/x/y.zip"), "Reject plain HTTP update URL");
-        Assert(!WindowsUpdater.IsAllowedUpdateUrl("https://evil.example.com/aura-tv-windows-x64.zip"), "Reject untrusted update host");
-
-        string tmpDir = Path.Combine(Path.GetTempPath(), "aura-updater-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tmpDir);
-        try
-        {
-            // Valid zip
-            string goodZip = Path.Combine(tmpDir, "good.zip");
-            using (var z = ZipFile.Open(goodZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("AuraTV.exe");
-                z.CreateEntry("app/index.html");
-            }
-            Assert(WindowsUpdater.ValidateArchive(goodZip, out _), "Accept valid Aura TV Windows archive");
-
-            // Invalid zip missing AuraTV.exe
-            string badZip = Path.Combine(tmpDir, "bad.zip");
-            using (var z = ZipFile.Open(badZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("app/index.html");
-            }
-            Assert(!WindowsUpdater.ValidateArchive(badZip, out _), "Reject archive missing AuraTV.exe");
-
-            // Zip Slip traversal archive
-            string slipZip = Path.Combine(tmpDir, "slip.zip");
-            using (var z = ZipFile.Open(slipZip, ZipArchiveMode.Create))
-            {
-                z.CreateEntry("AuraTV.exe");
-                z.CreateEntry("app/index.html");
-                z.CreateEntry("../evil.dll");
-            }
-            Assert(!WindowsUpdater.ValidateArchive(slipZip, out _), "Reject Zip Slip traversal archive");
-        }
-        finally
-        {
-            try { Directory.Delete(tmpDir, true); } catch { }
-        }
+        UpdateTests.Run(Assert);
     }
 
     private static void TestWindowsAudioPipeline()
@@ -772,6 +734,16 @@ internal static class SelfTests
             Assert(MpvPlayer.IsPictureSubtitle(picture), "mpv draws picture subtitles: " + picture);
     }
 
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    private static extern uint CallNtPowerInformation(int level, nint input, uint inputSize, out uint output, uint outputSize);
+
+    private static uint ExecutionState()
+    {
+        const int systemExecutionState = 16;
+        Assert(CallNtPowerInformation(systemExecutionState, 0, 0, out uint state, sizeof(uint)) == 0, "Read the display requests");
+        return state;
+    }
+
     private static void TestMpvRuntimeBehavior()
     {
         string mpvDll = Path.Combine(AppContext.BaseDirectory, "mpv-2.dll");
@@ -833,6 +805,17 @@ internal static class SelfTests
             Assert(preparedEv.Wait(8000), "Real libmpv VOD session prepares within 8s");
             player.Play();
             Thread.Sleep(350);
+
+            // mpv itself asks Windows to keep the screen on while it plays and lets go when it pauses, so Aura adds no
+            // power request of its own. Windows' own record of all requests, as in powercfg /requests.
+            uint playing = ExecutionState();
+            player.Pause();
+            Thread.Sleep(400);
+            uint paused = ExecutionState();
+            player.Play();
+            Console.WriteLine($"Display request: playing={playing:x} paused={paused:x}");
+            Assert((playing & 2) != 0, "Playing keeps the display on");
+            Assert((paused & 2) == 0, "Paused lets the display sleep");
 
             int sess = player.ToneSession();
             Assert(sess == 1 && player.ToneMode() == "sdr", "VOD SDR session exposes tone controls");

@@ -10,6 +10,15 @@ if (args is ["--serve"])
     return 0;
 }
 
+if (args is ["--verify-update", var keys, var manifest, var signature, var wanted, var running])
+{
+    // For tools/test-windows-update-manifest.py: what the release job writes, checked by the app's own code.
+    byte[] raw = File.ReadAllBytes(manifest);
+    if (!UpdateKeys.Parse(File.ReadAllBytes(keys)).Verify(raw, File.ReadAllBytes(signature))) return 1;
+    UpdateManifest.Parse(raw, wanted, running);
+    return 0;
+}
+
 int passed = 0;
 void Assert(bool ok, string label)
 {
@@ -20,6 +29,7 @@ void Assert(bool ok, string label)
 try
 {
     HelperTests.Run(Assert);
+    UpdateTests.Run(Assert);
     Console.WriteLine($"Portable Windows checks passed ({passed} assertions)");
     return 0;
 }

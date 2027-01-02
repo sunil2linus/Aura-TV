@@ -257,6 +257,9 @@ internal sealed partial class MpvPlayer : IDisposable
         }
     }
 
+    /// <summary>Something is playing, paused or about to start.</summary>
+    public bool HasMedia => _prepared || _wantPlay;
+
     public void OpenSession(string url, int session)
     {
         using var access = new EngineAccess(_engineGate);

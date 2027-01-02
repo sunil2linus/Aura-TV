@@ -1213,7 +1213,7 @@
                 icon: "download",
                 acc: "chevron",
                 action: true,
-                value: availUpd.version + (availUpd.kind === "apk" ? (TV.IOS ? " · IPA" : " · APK") : " · OTA"),
+                value: availUpd.version + " · " + TV.updater.kindLabel(availUpd.kind),
                 desc: availUpd.notes || T("A new update is ready to download and install. Your playlists and settings stay."),
                 run: function () { TV.updater.promptUpdate(true); }
             });
@@ -1222,7 +1222,7 @@
         updateRows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
         if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded() && !(availUpd && availUpd.kind === "apk")) {
             updateRows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
-                value: TV.updater.packageNeeded(), desc: TV.IOS ? T("Package {v} is installed. Some changes only come with the new .ipa.", { v: apkVersion() }) : T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
+                value: TV.updater.packageNeeded(), desc: TV.WINDOWS ? T("Version {v} of the Windows app is installed. Some changes only come with the new one.", { v: apkVersion() }) : TV.IOS ? T("Package {v} is installed. Some changes only come with the new .ipa.", { v: apkVersion() }) : T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
                 run: function () { TV.updater.promptUpdate ? TV.updater.promptUpdate(true) : TV.updater.showPackage(); } });
         }
         if (TV.updater && TV.updater.fromBundle()) updateRows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",

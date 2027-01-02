@@ -9,7 +9,8 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\..\..\windows\HelperServer.cs;..\..\..\..\windows\HelperTests.cs" />
+    <Compile Include="..\..\..\..\windows\HelperServer.cs;..\..\..\..\windows\HelperTests.cs;..\..\..\..\windows\UpdatePackage.cs;..\..\..\..\windows\UpdateSwap.cs;..\..\..\..\windows\WindowsUpdater.cs;..\..\..\..\windows\UpdateTests.cs" />
+    <EmbeddedResource Include="..\..\..\..\windows\update-keys.json" LogicalName="AuraTV.UpdateKeys.json" />
     <EmbeddedResource Include="..\..\..\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,7 @@
 /* ============================================================
-   updater.js: SmartTube-style in-app APK & OTA updates from GitHub.
+   updater.js: SmartTube-style in-app package & web updates from GitHub.
+   The program itself (APK, IPA, Windows ZIP) is kind "apk", the web part
+   inside it kind "ota": their versions are compared separately.
 
    On startup (6 s after launch) and every 6 hours: reads app/version.json
    from GitHub.
@@ -102,13 +104,20 @@
         return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.installApkUpdate);
     }
 
+    /* What kind of update this is: the program itself (kind "apk" on every platform) or the web part inside it */
+    function kindLabel(kind) {
+        return kind !== "apk" ? T("Web Update") : TV.WINDOWS ? T("Windows Update") : TV.IOS ? T("IPA Update") : T("APK Update");
+    }
+    // 1.5.0.195's Windows program takes a version and checks that release itself. An older one takes the ZIP's address.
+    function byVersion() { return !!(TV.WINDOWS && global.APLAndroid && global.APLAndroid.installPackageUpdate); }
+
     function skipKey(info) {
         return info ? (info.kind + ":" + info.version) : "";
     }
 
     /* manual: asked from Settings (messages shown) */
     function check(manual) {
-        if (apkStatus && (apkStatus.event.state === "downloading" ||
+        if (apkStatus && (apkStatus.event.state === "downloading" || apkStatus.event.state === "checking" ||
                 (apkStatus.event.state === "installing" && global.APLAndroid.reopenApkInstaller))) {
             if (manual) promptUpdate(true);
             return Promise.resolve();
@@ -156,7 +165,7 @@
                 avail = null;
                 notifyUi();
                 if (pkgNeed === null) {
-                    if (manual) TV.toast(TV.IOS ? T("The iOS download is not confirmed yet. Check again later.") : T("The Android download is not confirmed yet. Check again later."));
+                    if (manual) TV.toast(TV.WINDOWS ? T("The Windows download is not confirmed yet. Check again later.") : TV.IOS ? T("The iOS download is not confirmed yet. Check again later.") : T("The Android download is not confirmed yet. Check again later."));
                     else if (TV.pref("autoUpdate") && pendingPkgTries < 15) {
                         pendingPkgTries++;
                         pendingPkgTimer = setTimeout(function () {
@@ -189,6 +198,13 @@
             if (prev && prev.bad && prev.version === v.version && !manual) return;
 
             if (loader > U.LOADER || (reinstall && U.cmp(reinstall, U.installed) > 0)) {
+                if (TV.WINDOWS) {
+                    // The program is already the one this version asks for (pkgNeed is empty): nothing to install
+                    TV.log("update " + v.version + " needs a Windows package that version.json does not name");
+                    avail = null;
+                    notifyUi();
+                    return;
+                }
                 if (TV.ANDROID) {
                     avail = { kind: "apk", version: v.version, notes: notes, apkUrl: apkUrl, manifest: v, baseUrl: baseUrl };
                     notifyUi();
@@ -270,7 +286,7 @@
             "<div class='upd__icon'>" + TV.icon("download", 34) + "</div>" +
             "<div class='upd__titles'>" +
                 "<div class='upd__title'>" + esc(T("Update Available")) + "</div>" +
-                "<div class='upd__ver'><span class='upd__badge'>" + esc(isApk ? (TV.IOS ? T("IPA Update") : T("APK Update")) : T("OTA Update")) + "</span>" +
+                "<div class='upd__ver'><span class='upd__badge'>" + esc(kindLabel(info.kind)) + "</span>" +
                     "<span>v" + esc(curVer) + " → v" + esc(info.version) + "</span></div>" +
             "</div>";
         box.appendChild(head);
@@ -336,7 +352,8 @@
                             global.APLAndroid.reopenApkInstaller();
                         } else {
                             global.__aplUpdateState({ state: "downloading" });
-                            global.APLAndroid.installApkUpdate(info.apkUrl || DEFAULT_APK);
+                            if (byVersion()) global.APLAndroid.installPackageUpdate(info.version);
+                            else global.APLAndroid.installApkUpdate(info.apkUrl || DEFAULT_APK);
                         }
                     } catch (e) {
                         apkStatus = null;
@@ -365,7 +382,8 @@
 
         nav = new TV.Nav({
             onSelect: function (i) {
-                if (i === 0) startUpdate();
+                if (i === 0 && state.byHand) global.APLAndroid.showUpdatePackage();
+                else if (i === 0) startUpdate();
                 else if (i === 1) skipOrHide();
                 else if (i === 2) { state.close(); showPackage(); }
             },
@@ -461,6 +479,7 @@
     };
     function renderApkStatus(st) {
         modal.retryInstaller = false;
+        modal.byHand = false;
         if (st.state === "permission") {
             modal.downloading = false;
             modal.btnUpdate.textContent = T("Update");
@@ -475,6 +494,32 @@
             var right = (st.pct || 0) + "%";
             if (st.loaded > 0) right += " · " + fmtMb(st.loaded) + (st.total > 0 ? " / " + fmtMb(st.total) : "");
             modal.setProgress(st.pct || 0, T("Downloading update…"), right, false);
+            return;
+        }
+        if (st.state === "checking") {
+            modal.downloading = true;
+            modal.btnUpdate.textContent = T("Checking the update…");
+            modal.btnSkip.textContent = T("Hide");
+            modal.setProgress(st.pct || 97, T("Checking the update…"), "", false);
+            return;
+        }
+        if (st.state === "manual") {
+            // Checked, but not installed by itself: no trusted signature yet, or a folder Windows protects
+            modal.downloading = false;
+            modal.byHand = true;
+            modal.btnUpdate.textContent = T("Show the Files");
+            modal.btnSkip.textContent = T("Later");
+            modal.setProgress(100, (st.reason === "protected" ? T("Windows protects the Aura TV folder, so the app cannot replace itself there.") + " " : "") +
+                T("The checked update is in {path}. Close Aura TV, open the ZIP and copy everything in it into {folder}, replacing the files.", { path: st.path || "?", folder: st.folder || "?" }), "", false);
+            return;
+        }
+        if (TV.WINDOWS && (st.state === "ready" || st.state === "installing")) {
+            var waits = st.state === "ready";
+            modal.downloading = !waits;
+            modal.retryInstaller = waits;
+            modal.btnUpdate.textContent = waits ? T("Restart Now") : T("Installing…");
+            modal.btnSkip.textContent = waits ? T("Later") : T("Hide");
+            modal.setProgress(100, waits ? T("The update is checked. Aura TV restarts to finish it.") : T("Restarting…"), "100%", false);
             return;
         }
         if (st.state === "ready") {
@@ -535,7 +580,7 @@
         var ready = getText(url).then(function (text) {
             var release = JSON.parse(text), version = /^Aura TV (\d+(?:\.\d+)+)\s/.exec(release.body || "");
             return !!(version && U.cmp(version[1], need) >= 0 && (release.assets || []).some(function (a) {
-                return a.name === PKG_ASSET && a.state === "uploaded" && a.size > 0;
+                return a.name === (byVersion() ? "aura-tv-windows-x64-" + need + ".json" : PKG_ASSET) && a.state === "uploaded" && a.size > 0;
             }));
         }).catch(function () { return false; });
         return Promise.race([ready, deadline]).then(function (ok) {
@@ -549,7 +594,8 @@
     function setNeed(p) { if ((TV.pref("packageNeeded") || "") !== p) TV.setPref("packageNeeded", p); }
     function minimum(need) { return T("{v} or newer", { v: need || "?" }); }
     function packageToast(need) {
-        TV.toast(TV.IOS ? T("Install the app package {v} (.ipa) once for its own changes: Settings › Updates.", { v: minimum(need) })
+        TV.toast(TV.WINDOWS ? T("Aura TV {v} for Windows is ready: Settings › Updates.", { v: need })
+                        : TV.IOS ? T("Install the app package {v} (.ipa) once for its own changes: Settings › Updates.", { v: minimum(need) })
                         : T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: minimum(need) }));
     }
     function packageNeeded() {
@@ -569,6 +615,9 @@
         if (withQr && TV.qr && TV.qr.canvas) box.appendChild(TV.qr.canvas(RELEASE, 360));
         var u = document.createElement("div"); u.className = "alert__qrurl alert__url"; u.textContent = RELEASE.replace(/^https?:\/\//, ""); box.appendChild(u);
         return box;
+    }
+    function byHandText(have, need) {
+        return T("Version {have} is installed. Download aura-tv-windows-x64.zip ({v}), close Aura TV and copy everything in the ZIP into its folder, replacing the files. Your playlists and settings stay.", { have: have, v: minimum(need) });
     }
     function showPackage(o) {
         o = o || {};
@@ -595,13 +644,13 @@
             buttons.push({ label: T("Later") });
             var dismiss = TV.alert({ boxClass: o.qr ? "package package--code" : "package", title: T("Install the New App Package"),
                        message: (o.failed ? T("The page didn't open here. Copy the link into your browser, or scan the code with another phone.") + " " : "") +
-                                (TV.IOS ? T("Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })
+                                (TV.WINDOWS ? byHandText(have, need) : TV.IOS ? T("Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })
                                         : T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })),
                        node: link, buttons: buttons, focus: 0 });
             return;
         }
         TV.alert({ title: T("Install the New App Package"),
-                   message: TV.IOS
+                   message: TV.WINDOWS ? byHandText(have, need) : TV.IOS
                        ? T("Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })
                        : T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
                    node: linkBox(true) });
@@ -642,6 +691,17 @@
         if (need) avail = { kind: "apk", version: need, notes: "", apkUrl: DEFAULT_APK };
     })();
 
+    // Windows put the version from before back: say so once, and do not offer the same version again by itself
+    (function undone() {
+        var A = global.APLAndroid, u = null;
+        if (!TV.WINDOWS || !A || !A.takeUndoneUpdate) return;
+        try { u = JSON.parse(A.takeUndoneUpdate() || "null"); } catch (e) {}
+        if (!u || !u.version) return;
+        TV.setPref("skippedUpdateVer", "apk:" + u.version);
+        TV.log("update " + u.version + " undone: " + u.reason);
+        setTimeout(function () { TV.toast(T("The update to {v} did not finish, so the version from before was put back.", { v: u.version })); }, 4000);
+    })();
+
     function auto() { if (TV.pref("autoUpdate")) check(false); }
     function onForeground() {
         if (global.document && global.document.hidden) return;
@@ -674,6 +734,7 @@
         available: function () { return avail; },
         promptUpdate: promptUpdate,
         packageNeeded: packageNeeded,
+        kindLabel: kindLabel,
         showPackage: showPackage,
         installed: function () { return U.installed; },
         fromBundle: function () { return U.fromBundle; }
