@@ -2662,14 +2662,17 @@ body:not(.is-light) .card__bar i {
 body.is-light .card__bar i { box-shadow: none !important; }
 
 /* Desktop controls stay outside the TV header so browsing and playback share one window mode. */
-body.is-windows .status { right: 110px; }
-body.is-windows .osd__clock { right: 124px; }
+body.is-windows .status { right: 184px; }
+body.is-windows .osd__clock { right: 198px; }
 body.is-windows .status__fs {
     position: fixed; z-index: 34; top: 50px; right: 42px; width: 60px; height: 60px;
     margin: 0; border-radius: 50%; background: rgba(38,41,50,.84); pointer-events: auto;
     transition: opacity 160ms ease, background 140ms ease, transform 140ms ease;
 }
 body.is-windows .status__fs:hover { background: rgba(91,97,111,.96); }
+body.is-windows .win-mini { right: 116px; }
+body.is-windows.is-win-mini .status__fs { transform: scale(1.7); }
+body.is-windows.is-win-mini .win-mini { right: 170px; }
 body.is-windows .win-back { left: 42px; right: auto; }
 body.is-windows .win-back svg { transform: rotate(180deg); }
 body.is-windows.is-fullscreen:not(:has(.osd.is-shown)) .status__fs,

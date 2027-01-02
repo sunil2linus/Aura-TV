@@ -1339,5 +1339,7 @@ window.TV_LANG_PL = {
     "Not available on this output": "Niedostępny na tym wyjściu",
     "Apple's player": "Odtwarzacz Apple",
     "Left because of the sound delay": "Wyłączony z powodu opóźnienia dźwięku",
-    "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Każde opóźnienie inne niż 0 wyłącza odtwarzacz Apple, a z nim Atmos w filmach MP4 i HLS. Przy 0 wraca on od następnego filmu."
+    "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Każde opóźnienie inne niż 0 wyłącza odtwarzacz Apple, a z nim Atmos w filmach MP4 i HLS. Przy 0 wraca on od następnego filmu.",
+    "Mini-Player": "Mini odtwarzacz",
+    "Leave Mini-Player": "Zamknij mini odtwarzacz"
 };

@@ -64,6 +64,7 @@ internal sealed class AuraShell : IDisposable
 
     private bool _isFullscreen;
     private bool _isMini;
+    private bool _savedTopMost;
     private bool _closing;
     private FormWindowState _savedState = FormWindowState.Normal;
     private Rectangle _savedBounds;
@@ -205,9 +206,10 @@ internal sealed class AuraShell : IDisposable
     {
         try
         {
-            if (_isFullscreen || _isMini) return;
-            bool max = _videoForm.WindowState == FormWindowState.Maximized;
-            var b = max ? _videoForm.RestoreBounds : _videoForm.Bounds;
+            // Closed from the Mini-Player or full screen: the window before it is the one to come back to
+            bool other = _isFullscreen || _isMini;
+            bool max = (other ? _savedState : _videoForm.WindowState) == FormWindowState.Maximized;
+            var b = other ? _savedBounds : max ? _videoForm.RestoreBounds : _videoForm.Bounds;
             if (b.Width < 640 || b.Height < 360) return;
             File.WriteAllText(_windowPrefsPath, JsonSerializer.Serialize(new WindowPrefs(b.X, b.Y, b.Width, b.Height, max)));
         }
@@ -301,7 +303,7 @@ internal sealed class AuraShell : IDisposable
         await core.AddScriptToExecuteOnDocumentCreatedAsync(await input.ReadToEndAsync());
         core.NavigationCompleted += (_, _) =>
         {
-            if (!_closing) EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
+            if (!_closing) EvalScript(WindowStateScript());
             if (UpdateSwap.Read(AppContext.BaseDirectory)?.Phase == "swapped") ConfirmUpdate();
         };
         core.Navigate("https://auratv.local/index.html");
@@ -344,7 +346,7 @@ internal sealed class AuraShell : IDisposable
             var methods = [
                 'platform','version','model','isTv','isMobile','isShield','isWifi','canUhd','supportsExoSdr',
                 'supportsNativeMultiview','supportsCatalogScan','isCatalogScanRunning','catalogScan','request',
-                'memory','light','startHelper','helperToken','secureGet','secureSet',
+                'memory','light','startHelper','helperToken','helperFeatures','secureGet','secureSet',
                 'open','openSession','prepare','play','pause','stop','close','seek','duration','position','rect','method',
                 'tracks','current','select','subtitles','subtitleDelay','audioDelay','property','stats','audioDevices','audioStatus','audioRouteChanged','setAuraAtmos','adjustAudioStage','suspend','restore',
                 'toneSession','toneMode','adjustTone','supportsSdrBrightness','sdrFeatures','previewSdrSplit','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
@@ -419,9 +421,9 @@ internal sealed class AuraShell : IDisposable
     {
         _videoForm.WindowState = FormWindowState.Normal;
         _videoForm.FormBorderStyle = FormBorderStyle.Sizable;
-        _videoForm.TopMost = false;
+        _videoForm.TopMost = _savedTopMost;
         _videoForm.MinimumSize = new Size(640, 360);
-        _videoForm.Bounds = _savedBounds;
+        _videoForm.Bounds = WindowsMiniWindow.Back(_savedBounds, Screen.AllScreens.Select(s => s.WorkingArea), Screen.FromControl(_videoForm).WorkingArea);
         _videoForm.WindowState = _savedState;
         _isMini = _isFullscreen = false;
     }
@@ -437,6 +439,7 @@ internal sealed class AuraShell : IDisposable
             if (!restore)
             {
                 _savedState = _videoForm.WindowState;
+                _savedTopMost = _videoForm.TopMost;
                 _savedBounds = _savedState == FormWindowState.Maximized ? _videoForm.RestoreBounds : _videoForm.Bounds;
                 Screen screen = Screen.FromControl(_videoForm);
                 _videoForm.WindowState = FormWindowState.Normal;
@@ -445,9 +448,8 @@ internal sealed class AuraShell : IDisposable
                     _isMini = true;
                     _videoForm.MinimumSize = new Size(320, 180);
                     _videoForm.TopMost = true;
-                    _videoForm.ClientSize = new Size(480, 270);
-                    _videoForm.Location = new Point(screen.WorkingArea.Right - _videoForm.Width - 20,
-                        screen.WorkingArea.Bottom - _videoForm.Height - 20);
+                    _videoForm.ClientSize = WindowsMiniWindow.Picture(screen.WorkingArea, _videoForm.DeviceDpi);
+                    _videoForm.Location = WindowsMiniWindow.Corner(screen.WorkingArea, _videoForm.Size);
                 }
                 else
                 {
@@ -459,9 +461,13 @@ internal sealed class AuraShell : IDisposable
             LayoutStage();
             _player.OnFullscreenChanged(_isFullscreen);
             _webView.Focus();
-            EvalScript($"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});");
+            EvalScript(WindowStateScript());
         });
     }
+
+    private string WindowStateScript()
+        => $"window.__aplFullscreenChanged && window.__aplFullscreenChanged({(_isFullscreen ? "true" : "false")});" +
+           $"window.__auraMini = {(_isMini ? "true" : "false")}; window.__aplMiniChanged && window.__aplMiniChanged(window.__auraMini);";
 
     public void ToggleFullscreen() => ToggleWindowMode(false);
     public void ToggleMiniPlayer() => ToggleWindowMode(true);

@@ -1953,7 +1953,7 @@
     /* The player inside the app comes with APL TV 1.1's own install (Samsung: config.xml lets the frame in and the
        service has the page; LG: the service; Android: the page in the .apk). A screen still on an older install, with
        1.1 from the automatic updates: the YouTube app straight away, not 9 s of waiting first */
-    function ytHere() { var U = global.TV_UPDATE; return !U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0; }
+    function ytHere() { if (TV.helper && TV.helper.lacks && TV.helper.lacks.yt) return false; var U = global.TV_UPDATE; return !U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0; }
     function openVideo(v) {
         if (TV.helper && TV.helper.PORT && ytHere() && !ytFailed[v.id]) ytPlay(v); else openVideoApp(v);
     }

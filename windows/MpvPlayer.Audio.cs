@@ -84,7 +84,7 @@ internal sealed partial class MpvPlayer
         if (!_objectEngine || !_prepared || !_available || _mpv == IntPtr.Zero) return false;
         string? track = _api.GetString(_mpv, "aid");
         if (string.IsNullOrEmpty(track) || track is "no" or "auto") return false;
-        lock (_lock) { _objects.Reset(); SetBassFilter(0); RemoveSurround(); }
+        lock (_lock) { _objects.Reset(); SetBassFilter(0); _listening = false; RemoveSurround(); }
         ApplyAtmosDecoder();
         _api.mpv_set_property_string(_mpv, "aid", "no");
         return _api.mpv_set_property_string(_mpv, "aid", track) >= 0;

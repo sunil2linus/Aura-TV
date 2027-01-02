@@ -1412,5 +1412,7 @@ window.TV_LANG_ES = {
     "Not available on this output": "No disponible en esta salida",
     "Apple's player": "Reproductor de Apple",
     "Left because of the sound delay": "Se dejó de usar por el retardo del sonido",
-    "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Cualquier retardo distinto de 0 desactiva el reproductor de Apple y, con él, el Atmos de las películas MP4 y HLS. Con 0 se vuelve a usar a partir de la próxima película."
+    "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Cualquier retardo distinto de 0 desactiva el reproductor de Apple y, con él, el Atmos de las películas MP4 y HLS. Con 0 se vuelve a usar a partir de la próxima película.",
+    "Mini-Player": "Minirreproductor",
+    "Leave Mini-Player": "Salir del minirreproductor"
 };

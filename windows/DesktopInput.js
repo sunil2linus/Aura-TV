@@ -41,6 +41,8 @@
         var action;
         if (key === 'f11' || (e.altKey && key === 'enter')) action = api.toggleFullscreen;
         else if (e.ctrlKey && key === 'm') action = api.toggleMiniPlayer;
+        // Esc leaves the Mini-Player before it closes anything in it
+        else if (key === 'escape' && window.__auraMini === true) action = api.toggleMiniPlayer;
         else if (key === 'browserback' || (e.altKey && key === 'arrowleft')) action = back;
         else if (editing(e.target)) return;
         else if (e.ctrlKey && (key === 'f' || key === 'k')) action = search;

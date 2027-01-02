@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\..\..\windows\Helper*.cs;..\..\..\..\windows\UpdatePackage.cs;..\..\..\..\windows\UpdateSwap.cs;..\..\..\..\windows\WindowsUpdater.cs;..\..\..\..\windows\UpdateTests.cs" />
-    <Compile Include="..\..\..\..\windows\WindowsSdrPlan.cs;..\..\..\..\windows\WindowsSdrShader.cs;..\..\..\..\windows\WindowsDropGuard.cs;..\..\..\..\windows\WindowsHdrLut.cs;..\..\..\..\windows\SdrTests.cs;..\..\..\..\windows\WindowsObjectEvidence.cs;..\..\..\..\windows\ObjectEvidenceTests.cs;..\..\..\..\windows\WindowsSurround.cs;..\..\..\..\windows\SurroundTests.cs" />
+    <Compile Include="..\..\..\..\windows\WindowsSdrPlan.cs;..\..\..\..\windows\WindowsSdrShader.cs;..\..\..\..\windows\WindowsDropGuard.cs;..\..\..\..\windows\WindowsSpeech.cs;..\..\..\..\windows\WindowsMiniWindow.cs;..\..\..\..\windows\DesktopTests.cs;..\..\..\..\windows\WindowsHdrLut.cs;..\..\..\..\windows\SdrTests.cs;..\..\..\..\windows\WindowsObjectEvidence.cs;..\..\..\..\windows\ObjectEvidenceTests.cs;..\..\..\..\windows\WindowsSurround.cs;..\..\..\..\windows\SurroundTests.cs" />
     <EmbeddedResource Include="..\..\..\..\audio\surround\surround-kernels.bin" LogicalName="AuraTV.SurroundKernels.bin" />
     <EmbeddedResource Include="..\..\..\..\tools\surround-policy.tsv" LogicalName="AuraTV.SurroundPolicy.tsv" />
     <EmbeddedResource Include="..\..\..\sdr-reference.csv" LogicalName="AuraTV.SdrReference.csv" />

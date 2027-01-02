@@ -1286,7 +1286,7 @@
                 { id: "sources", label: T("Sources & API Keys"), icon: "link", desc: T("Playlists, debrid service providers, on-device scrapers and API keys."), rows: sourceRows },
                 { id: "playback", label: T("Playback & Video"), icon: "play", desc: T("Stream quality, player engine, HDR/SDR, frame rate and picture size."), rows: playbackRows },
                 { id: "audio", label: T("Audio & Subtitles"), icon: "speaker", desc: T("Preferred audio tracks, AV sync delay and subtitle appearance."), rows: audioRows },
-                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: TV.WINDOWS ? "Live TV preview, channel sorting and provider guide." : T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
+                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: TV.WINDOWS && !TV.helper.epg ? "Live TV preview, channel sorting and provider guide." : T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
                 { id: "display", label: T("Display & Content"), icon: "aspect", desc: T("Display mode, Light Mode, OLED protection and content filters."), rows: displayRows },
                 { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: TV.WINDOWS ? "Check for Windows updates or roll back to the installed version." : TV.IOS ? "Check for app and IPA updates, or roll back to the installed version." : T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
                 { id: "about", label: T("About & Diagnostics"), icon: "info", desc: T("App version, playback diagnostic logs, crash reports and credits."), rows: aboutRows }
@@ -2045,7 +2045,8 @@
             var link = s.urls && s.urls[0];
             if (!link) throw new Error(T("The screen is not on a network."));
             box.innerHTML = "";
-            box.appendChild(TV.qr.canvas(link, 400));
+            // Windows: what the phone sends is encrypted with a key that only the QR code carries
+            box.appendChild(TV.qr.canvas(s.pairingKey ? link + "#" + s.pairingKey : link, 400));
             url.textContent = link.replace(/\?.*$/, "");
             pin.textContent = T("Code: {code}", { code: s.token });
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));

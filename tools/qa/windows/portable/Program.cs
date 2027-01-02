@@ -31,6 +31,7 @@ try
     HelperTests.Run(Assert);
     HelperServiceTests.Run(Assert);
     UpdateTests.Run(Assert);
+    DesktopTests.Run(Assert);
     SdrTests.Run(Assert);
     ObjectEvidenceTests.Run(Assert);
     SurroundTests.Run(Assert);

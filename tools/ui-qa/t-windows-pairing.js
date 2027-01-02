@@ -24,7 +24,7 @@ const ROOT=path.join(__dirname,'..','..');
    if(!/^\/js\/[\w.-]+\.js$/.test(p))return r.abort();
    return r.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(ROOT,'app',p),'utf8')});
   });
-  await tv.addInitScript(t=>{window.APLAndroid={platform:()=>'windows',startHelper(){},helperToken:()=>t};},token);
+  await tv.addInitScript(t=>{window.APLAndroid={platform:()=>'windows',startHelper(){},helperToken:()=>t,helperFeatures:()=>'epg,imdb,edit,ts,yt'};},token);
   await tv.goto('https://auratv.local/');
   const session=()=>tv.evaluate(()=>TV.helper.session());
   const pending=t=>tv.evaluate(t=>TV.helper.pending(t),t);
@@ -64,6 +64,27 @@ const ROOT=path.join(__dirname,'..','..');
   await phone.locator('#go').tap();
   await phone.locator('#done:visible').waitFor();
   assert.equal((await pending(s3.token)).items[0].server,'http://iptv.test:8080');
+
+  // The playlist editor: the page reads the list, and what it sends back is encrypted with the QR code's key
+  const list={v:1,kinds:{live:[{key:'k1',name:'News',count:2,off:false},{key:'k2',name:'Sport',count:3,off:false}]},groups:[],favs:['c1'],names:{},hidden:[],chans:[['c1','One','News','One']]};
+  const ed=await tv.evaluate(l=>TV.helper.editStart(l),list);
+  sent.length=0;
+  await phone.goto('about:blank');
+  await phone.goto(ed.urls[0]+'#'+ed.pairingKey);
+  await phone.locator('#cats >> text=Sport').waitFor();
+  assert.equal(new URL(phone.url()).hash,'');
+  await phone.locator('[data-a=sw]').nth(1).tap();
+  await phone.locator('#send').tap();
+  await phone.locator('.done').waitFor();
+  assert(sent.length===1&&/^\{"sealed":/.test(sent[0])&&!sent[0].includes('k2'),'the changes cross the network encrypted');
+  const back=await tv.evaluate(t=>TV.helper.editPending(t),ed.token);
+  assert.deepEqual(back.data.kinds.live,[{key:'k1',off:false},{key:'k2',off:true}]);
+  await tv.evaluate(()=>TV.helper.editClose());
+  assert.equal((await tv.evaluate(t=>TV.helper.editPending(t),ed.token)).expired,true);
+
+  // The guide through the page's own caller
+  const guide=await tv.evaluate(()=>TV.helper.epg('http://127.0.0.1:1/none',[],0,1,false).then(()=>'ok',e=>e.message));
+  assert.equal(guide,'guide: no answer');
 
   // Another website in a browser on this PC
   const evilCtx=await browser.newContext();

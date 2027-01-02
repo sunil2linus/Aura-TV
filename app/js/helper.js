@@ -255,11 +255,18 @@
         sendLog: function (lines, dev) { return call("/log", { method: "POST", timeout: 8000, body: JSON.stringify({ lines: lines, dev: !!dev }) }).catch(function () {}); }
     };
 
-    // The desktop helper supports playlist pairing, but not these optional services. mpv sends a stream's own headers
-    // and picks the best picture itself, so nothing there is played through the helper.
+    // On Windows the program says what its helper has; one from before 1.5.0.200 has none of these. mpv sends a stream's
+    // own headers and picks the best picture itself, so nothing there is relayed through the helper.
     if (TV.WINDOWS) {
-        ["epg", "epgMatch", "imdb", "editStart", "editPending", "editClose",
-            "tsStart", "tsInfo", "tsStop", "tsUrl", "relay", "best"].forEach(function (key) { delete TV.helper[key]; });
+        var winHas = "";
+        try { winHas = global.APLAndroid.helperFeatures ? String(global.APLAndroid.helperFeatures() || "") : ""; } catch (e) {}
+        TV.helper.lacks = {};
+        [["epg", ["epg", "epgMatch"]], ["imdb", ["imdb"]], ["edit", ["editStart", "editPending", "editClose"]],
+            ["ts", ["tsStart", "tsInfo", "tsStop", "tsUrl"]], ["yt", []], ["", ["relay", "best"]]].forEach(function (f) {
+            if (f[0] && winHas.split(",").indexOf(f[0]) >= 0) return;
+            TV.helper.lacks[f[0]] = true;
+            f[1].forEach(function (key) { delete TV.helper[key]; });
+        });
     }
 
     /* Development builds: the test remote. Each key is [keyCode, holdMs]; a keydown (and its repeats while

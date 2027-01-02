@@ -37,6 +37,7 @@ internal static class SelfTests
             TestUpdaterValidation();
             HelperTests.Run(Assert);
             HelperServiceTests.Run(Assert);
+            DesktopTests.Run(Assert);
             TestWindowsAudioPipeline();
             TestWindowsVideoPipeline();
             TestHdrDropProtection();
@@ -261,6 +262,7 @@ internal static class SelfTests
         ObjectEvidenceTests.Run(Assert);
         SurroundTests.Run(Assert);
         SurroundEngineTests.Run(MpvNative.Default.Value, Assert);
+        SurroundEngineTests.Speech(MpvNative.Default.Value, Assert);
         // Eight underruns in ten seconds stop it; the same number over a longer time does not
         var close = new Queue<long>();
         for (int i = 1; i <= 7; i++) Assert(!MpvPlayer.CountUnderrun(close, i * 1000), "Seven underruns are tolerated");
