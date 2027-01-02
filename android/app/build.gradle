@@ -13,7 +13,8 @@ android {
     compileSdk 36
     sourceSets.main.assets.srcDir("src/tone/assets")
     sourceSets.main.jniLibs.srcDir("build/sdr-libs")
-    sourceSets.main.jniLibs.srcDir("build/object-libs")
+    // Ignore leftover private Shield libraries in ordinary Gradle and CI builds.
+    if (project.hasProperty("aplShieldObjects")) sourceSets.main.jniLibs.srcDir("build/object-libs")
 
     defaultConfig {
         // fork: installs beside the official app; tools/make-android.py --variant world: APL TV World, beside this one

@@ -17,13 +17,15 @@
             objectAudioTimer = null;
             var status = {};
             try { status = JSON.parse(global.APLAndroid.audioStatus()); } catch (e) {}
-            if (status.objectPack === "installing") {
+            if (status.objectPack === "installing" || status.objectPack === "checking") {
                 objectAudioTimer = setTimeout(checkPack, 1500);
                 return;
             }
-            TV.toast(status.objectPack === "ready"
+            if (TV.WINDOWS) TV.toast(status.objectPack === "ready"
                 ? "Headphone pack installed. Select Atmos objects in Windows Audio Output."
                 : "Headphone pack unavailable. Retry in Audio settings.");
+            else if (status.objectPack === "ready") TV.toast("Atmos headphone pack installed. It starts with the next video.");
+            else if (status.objectPack !== "available") TV.toast("Atmos headphone pack: " + (status.objectPack || "unavailable") + ". Retry in Audio settings.");
             if (visible && pages.length) redraw();
         }, 1500);
     }
@@ -968,7 +970,7 @@
             audioRows.push({
                 label: "Audio Output", value: outputChoice[1], acc: "chevron",
                 desc: TV.IOS ? "iOS chooses the route and channel count. Stereo requests two channels where supported. Applies on next play." :
-                    andObjReady ? "Automatic uses Atmos object binaural rendering on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to force binaural rendering on any output, or PCM/Stereo for standard decoding." :
+                    andObjReady ? "Automatic plays Dolby Atmos tracks as 3D sound on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to do so on any output, or PCM/Stereo for standard decoding." :
                     "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
                 run: function () {
                     choose("Audio Output", modeKey, outputChoices, function () {
@@ -976,6 +978,25 @@
                     });
                 }
             });
+            if (!TV.IOS && !andObjReady && global.APLAndroid && global.APLAndroid.installObjectPack &&
+                    andStatus.objectPack && andStatus.objectPack !== "unavailable") {
+                var packBusy = andStatus.objectPack === "installing" || andStatus.objectPack === "checking";
+                var packLimit = andStatus.objectPackLimit;
+                if (packBusy) watchObjectPack();
+                audioRows.push({
+                    label: "Atmos headphone pack",
+                    value: packLimit ? "Not supported" : andStatus.objectPack === "installing" ? "Downloading…" : packBusy ? "Checking…" :
+                        andStatus.objectPack === "available" ? "Install · PACK_MB MB" : "Retry · " + andStatus.objectPack,
+                    acc: packLimit ? "" : "chevron",
+                    desc: packLimit ? (packLimit === "api_below_29" ? "Atmos for headphones needs Android 10 or newer." :
+                            packLimit === "not_arm64" ? "Atmos for headphones needs a 64-bit Android system. This device runs a 32-bit one." :
+                            "Atmos for headphones needs a faster processor or more memory than this device has.") :
+                        "Optional Omniphony and Harletty components (GPL-3.0). Plays Dolby Atmos tracks as 3D sound on headphones. Other tracks and HDMI receivers keep their normal sound. Automatic uses it once installed.",
+                    run: function () {
+                        if (!packBusy && !packLimit && global.APLAndroid.installObjectPack()) { watchObjectPack(); redraw(); }
+                    }
+                });
+            }
             if (andObjReady && (andMode === "auto" || andMode === "objects") && TV.audioStage) {
                 var aStFields = TV.audioStage.fields;
                 var aStVals = TV.audioStage.values();

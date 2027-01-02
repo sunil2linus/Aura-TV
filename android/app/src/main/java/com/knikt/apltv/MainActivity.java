@@ -140,6 +140,7 @@ public class MainActivity extends Activity {
 
         this.stage = stage;
         player = new Player(this, stage, this::updateAutoPip);
+        ObjectAudioRenderer.preparePack(getApplicationContext());
         videoDimmer = new View(this);
         videoDimmer.setBackgroundColor(Color.BLACK);
         videoDimmer.setClickable(false);
@@ -961,6 +962,8 @@ public class MainActivity extends Activity {
         }
         /* 1.0.11: Stream Info and the Quality button */
         @JavascriptInterface public String stats() { return player != null ? player.stats() : "{}"; }
+        // The app alone knows the address and the hashes: the page can only ask for the install.
+        @JavascriptInterface public boolean installObjectPack() { return ObjectAudioRenderer.installPack(getApplicationContext()); }
         @JavascriptInterface public String audioStatus() { return player != null ? player.audioStatusJson() : "{\"objectPack\":\"unavailable\"}"; }
         @JavascriptInterface public boolean adjustAudioStage(String spec) { return player != null && player.adjustAudioStage(spec); }
         @JavascriptInterface public String audioVad() { return player != null ? player.audioVadJson() : "{}"; }

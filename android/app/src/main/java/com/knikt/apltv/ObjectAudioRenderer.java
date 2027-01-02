@@ -21,10 +21,9 @@ import androidx.media3.exoplayer.audio.DecoderAudioRenderer;
 import java.io.File;
 import java.nio.ByteBuffer;
 
-/* Optional ARM64 Media3 object-based Atmos headphone renderer for Android TV / NVIDIA Shield TV.
-   Uses Omniphony (liborender.so) + Harletty Dolby bridge (libharletty_dolby_bridge.so) via
-   libauraobjects.so when staged in a local Shield sideload build. Returns unavailable cleanly
-   in standard release builds without those libraries. */
+/* ARM64 Atmos headphone renderer. Local Shield builds can bundle the libraries.
+   Standard builds use only the verified pack installed from Settings. Takes only tracks that
+   carry Atmos objects (AtmosTracks); any other goes to the ordinary decoders. */
 @UnstableApi
 final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer.Decoder> {
     static final class Capability {
@@ -42,6 +41,8 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
     }
 
     private static volatile Boolean availableCache = null;
+    private static volatile File importedDirectory;
+    private static volatile String packState = "unavailable";
     private static volatile Capability capabilityCache = null;
 
     // Route-aware default A/V sync offset for object audio. Kept at 0 us by default across all
@@ -67,13 +68,16 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         return new Capability(true, true, combined, combined ? "capable_all" : "capable_audio_only");
     }
 
-    static Capability probeCapability(Context ctx) {
+    static synchronized Capability probeCapability(Context ctx) {
         Capability cached = capabilityCache;
         if (cached != null) return cached;
-        boolean libs = isAvailable(ctx);
+        return capabilityCache = hardware(ctx, isAvailable(ctx));
+    }
+
+    private static Capability hardware(Context ctx, boolean libs) {
         boolean hasArm64 = false;
         try {
-            if (Build.SUPPORTED_64_BIT_ABIS != null) {
+            if (android.os.Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS != null) {
                 for (String abi : Build.SUPPORTED_64_BIT_ABIS) {
                     if ("arm64-v8a".equals(abi)) { hasArm64 = true; break; }
                 }
@@ -93,9 +97,62 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
         } catch (Throwable ignored) {}
         boolean shield = "NVIDIA".equalsIgnoreCase(Build.MANUFACTURER)
             && Build.MODEL != null && Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
-        Capability cap = evaluateHardware(libs, Build.VERSION.SDK_INT, hasArm64, cores, lowRam, totalMiB, shield);
-        capabilityCache = cap;
-        return cap;
+        return evaluateHardware(libs, Build.VERSION.SDK_INT, hasArm64, cores, lowRam, totalMiB, shield);
+    }
+
+    static String packStatus(Context ctx) {
+        return isAvailable(ctx) ? "ready" : packState;
+    }
+
+    /** Why this device cannot use the pack, or "" when it can. */
+    static String packLimit(Context ctx) {
+        Capability cap = hardware(ctx, true);
+        return cap.objectCapable ? "" : cap.reason;
+    }
+
+    // Hash and load away from the UI. Playback keeps its ordinary route until ready.
+    static void preparePack(Context ctx) {
+        if (isAvailable(ctx)) return;
+        synchronized (ObjectAudioRenderer.class) {
+            if (!"unavailable".equals(packState)) return;
+            if (!hardware(ctx, true).objectCapable) { packState = "incapable"; return; }
+            packState = "checking";
+        }
+        new Thread(() -> loadPack(ctx, false), "aura-object-pack").start();
+    }
+
+    /** Settings: downloads Aura TV's own pack, or tries again. */
+    static synchronized boolean installPack(Context ctx) {
+        if (isAvailable(ctx) || "installing".equals(packState) || "checking".equals(packState)
+                || "incapable".equals(packState) || "unavailable".equals(packState)) return false;
+        packState = "installing";
+        new Thread(() -> loadPack(ctx, true), "aura-object-pack").start();
+        return true;
+    }
+
+    private static void loadPack(Context ctx, boolean download) {
+        String result = "ready";
+        try {
+            File root = ctx.getNoBackupFilesDir().getCanonicalFile();
+            File dir = ObjectAudioPack.location(root);
+            if (download) dir = ObjectAudioPack.download(root);
+            else if (!dir.exists()) { packState = "available"; return; }
+            if (!ObjectAudioPack.load(root, dir, download)) result = "unsupported";
+            else synchronized (ObjectAudioRenderer.class) {
+                importedDirectory = dir;
+                capabilityCache = null;
+                availableCache = true;
+            }
+        } catch (ObjectAudioPack.InvalidPack e) {
+            result = "verification failed";
+        } catch (Exception e) {
+            result = download ? "download failed" : "verification failed";
+            VodTrace.log("AUDIO", "object_pack " + e.getClass().getSimpleName());
+        } catch (LinkageError e) {
+            result = "unsupported";
+        }
+        VodTrace.log("AUDIO", "object_pack " + result);
+        packState = result;
     }
 
     static boolean isAutoCapable(Context ctx, boolean withSdr) {
@@ -154,7 +211,9 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
             AudioSink sink, AndroidSoundstage.StageProfile initialStage, int initialBassDb) {
         super(eventHandler, listener, sink);
         this.appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        this.bridgePath = this.appCtx.getApplicationInfo().nativeLibraryDir + "/libharletty_dolby_bridge.so";
+        File directory = importedDirectory;
+        if (directory == null) directory = new File(this.appCtx.getApplicationInfo().nativeLibraryDir);
+        this.bridgePath = new File(directory, ObjectAudioPack.BRIDGE).getAbsolutePath();
         this.stage = initialStage != null ? initialStage : AndroidSoundstage.DEFAULT;
         this.bassDb = Math.max(0, Math.min(6, initialBassDb));
     }
@@ -184,10 +243,7 @@ final class ObjectAudioRenderer extends DecoderAudioRenderer<ObjectAudioRenderer
 
     @Override protected int supportsFormatInternal(Format f) {
         if (!isAvailable(appCtx) || f == null) return C.FORMAT_UNSUPPORTED_TYPE;
-        boolean supportedMime = MimeTypes.AUDIO_TRUEHD.equals(f.sampleMimeType)
-            || MimeTypes.AUDIO_E_AC3_JOC.equals(f.sampleMimeType)
-            || MimeTypes.AUDIO_E_AC3.equals(f.sampleMimeType);
-        if (!supportedMime) return C.FORMAT_UNSUPPORTED_TYPE;
+        if (!AtmosTracks.hasObjects(f)) return C.FORMAT_UNSUPPORTED_TYPE;
         if (f.drmInitData != null || (f.sampleRate != Format.NO_VALUE && f.sampleRate != 48000)) {
             return C.FORMAT_UNSUPPORTED_SUBTYPE;
         }

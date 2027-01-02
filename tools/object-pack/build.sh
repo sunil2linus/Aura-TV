@@ -61,9 +61,9 @@ export AURA_PINNED_BRIDGE="$libs/libharletty_dolby_bridge.so"
 for lib in "$libs"/*.so; do   # what Android's loader needs, checked before anything is published
   "$bin/llvm-readelf" -lW "$lib" | awk -v f="$lib" '$1=="LOAD" && $NF!="0x4000" {print f ": not 16 KB aligned"; bad=1} END {exit bad}'
   "$bin/llvm-readelf" -d "$lib" | grep NEEDED
-  "$bin/llvm-readelf" -d "$lib" | grep -q "SONAME.*\[$(basename "$lib")\]"
+  "$bin/llvm-readelf" -d "$lib" | grep "SONAME.*\[$(basename "$lib")\]" > /dev/null
 done
-"$bin/llvm-readelf" -d "$libs/libauraobjects.so" | grep -q 'NEEDED.*\[liborender.so\]'
+"$bin/llvm-readelf" -d "$libs/libauraobjects.so" | grep "NEEDED.*\[liborender.so\]" > /dev/null
 
 python3 "$here/notices.py" "$libs/LICENSES.txt" "$RUST" "$TARGET" \
   "$work/harletty-bridge:harletty-dolby-bridge:$HARLETTY_TAG:$HARLETTY_SHA" \
