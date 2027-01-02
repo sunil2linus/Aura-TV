@@ -239,6 +239,7 @@ internal sealed partial class MpvPlayer : IDisposable
             _api.mpv_observe_property(_mpv, 7, "video-params/colormatrix", MpvNative.FormatString);
             _api.mpv_observe_property(_mpv, 8, "container-fps", MpvNative.FormatDouble);
             _api.mpv_observe_property(_mpv, 9, "current-tracks/video/dolby-vision-profile", MpvNative.FormatInt64);
+            _api.mpv_observe_property(_mpv, 10, "current-tracks/sub/codec", MpvNative.FormatString);
             _api.mpv_request_log_messages(_mpv, "v");
 
             _unavailableReason = "";
@@ -1026,8 +1027,19 @@ internal sealed partial class MpvPlayer : IDisposable
     {
         using var access = new EngineAccess(_engineGate);
         _subsEnabled = on;
-        if (_available && _mpv != IntPtr.Zero)
-            _api.mpv_set_property_string(_mpv, "sub-visibility", on ? "yes" : "no");
+        ApplySubtitleVisibility();
+    }
+
+    // The page draws text subtitles itself from sub-text, which mpv reports even while hidden. mpv
+    // only draws the picture formats, where sub-text is empty; drawing both shows each line twice.
+    internal static bool IsPictureSubtitle(string? codec) => codec is
+        "hdmv_pgs_subtitle" or "dvd_subtitle" or "dvb_subtitle" or "xsub" or "dvb_teletext" or "arib_caption";
+
+    private void ApplySubtitleVisibility()
+    {
+        if (!_available || _mpv == IntPtr.Zero) return;
+        bool draw = _subsEnabled && IsPictureSubtitle(_api.GetString(_mpv, "current-tracks/sub/codec"));
+        _api.mpv_set_property_string(_mpv, "sub-visibility", draw ? "yes" : "no");
     }
 
     public void SetSubtitleDelay(long ms)
@@ -1061,9 +1073,10 @@ internal sealed partial class MpvPlayer : IDisposable
         {
             if (index > 0)
             {
+                _api.mpv_set_property_string(_mpv, "sub-visibility", "no");
                 _api.mpv_set_property_string(_mpv, "sid", index.ToString(CultureInfo.InvariantCulture));
-                _api.mpv_set_property_string(_mpv, "sub-visibility", "yes");
                 _subsEnabled = true;
+                ApplySubtitleVisibility();
             }
             else
             {
@@ -1744,6 +1757,10 @@ internal sealed partial class MpvPlayer : IDisposable
                         IntPtr sp = Marshal.ReadIntPtr(prop.Data);
                         string txt = sp != IntPtr.Zero ? (Marshal.PtrToStringUTF8(sp) ?? "") : "";
                         _emit("subtitle", JsonSerializer.Serialize(txt), sess);
+                    }
+                    else if (name == "current-tracks/sub/codec")
+                    {
+                        ApplySubtitleVisibility();
                     }
                     else if ((name == "video-params/gamma" || name == "video-params/colormatrix" ||
                         name == "video-params/primaries" || name == "current-tracks/video/dolby-vision-profile") && _prepared && !_isLive)
