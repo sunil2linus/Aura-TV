@@ -9,7 +9,8 @@ import androidx.media3.common.util.Size;
 import androidx.media3.effect.BaseGlShaderProgram;
 
 /** Compatibility path for GPUs without EXT_YUV_target. Media3 copies the external texture
- * to an RGB texture first. The decoder must still receive the original BT.2020 PQ tags. */
+ * to an RGB texture first. The decoder must still receive the original BT.2020 PQ or HLG tags,
+ * and the texture then holds the encoded R'G'B' of that signal, never linear light. */
 final class RgbToneMap extends BaseGlShaderProgram {
     private static final int GL_RGBA16F = 0x881A;
     private static final int GL_HALF_FLOAT = 0x140B;
@@ -20,6 +21,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
     private final boolean highTierGpu;
     private final SdrOutput graph;
     private ToneSettings lastTone;
+    private HdrSignal lastSignal;
     private SceneMeter meter;
     private SdrSceneMeter sdrMeter;
     private boolean sdrMeterFailed;
@@ -57,6 +59,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
         uniform int uMode;
         uniform int uIsSdrSource;
         uniform int uTier;
+        // HDR only. uPeak is the level in cd/m^2 that becomes peak white.
+        uniform int uHlg;
+        uniform float uPeak;
         #endif
         uniform vec2 uTexel;
         uniform vec4 uSdrParams;
@@ -86,6 +91,16 @@ final class RgbToneMap extends BaseGlShaderProgram {
             vec3 v = max(p - 3424.0 / 4096.0, 0.0) / (2413.0 / 128.0 - (2392.0 / 128.0) * p);
             return 10000.0 * safePow(v, 16384.0 / 2610.0);
         }
+
+        #ifndef PERF_709
+        // BT.2100 HLG: inverse OETF, then the OOTF of the 1,000 cd/m^2 reference display with its system gamma of 1.2.
+        vec3 hlgToNits(vec3 code) {
+            vec3 e = clamp(code, 0.0, 1.0);
+            vec3 scene = mix(e * e / 3.0, (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0, step(vec3(0.5), e));
+            float ys = dot(scene, vec3(0.2627, 0.6780, 0.0593));
+            return 1000.0 * scene * (ys > 1e-6 ? pow(ys, 0.2) : 0.0);
+        }
+        #endif
 
         float luma709(vec3 rgb) {
             return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -406,7 +421,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 gl_FragColor = vec4(uBypass == 1 ? raw : enhanceSdr(raw), 1.0);
                 return;
             }
-            vec3 wide = pqToNits(raw);
+            #ifndef PERF_709
+            vec3 wide = uHlg == 1 ? hlgToNits(raw) : pqToNits(raw);
             float y = dot(wide, vec3(0.2627, 0.6780, 0.0593));
             // Convert BT.2020 primaries to BT.709 or Display-P3 (D65) in linear light. GLSL uses column order.
             vec3 rgb = uMode == 0
@@ -418,11 +434,12 @@ final class RgbToneMap extends BaseGlShaderProgram {
                            -0.282180,  1.075787, -0.019598,
                            -0.061398, -0.010490,  1.016776) * wide
                     : wide;
-            // Set diffuse white at 203 nits and map 10,000 nits exactly to peak white.
+            // Set diffuse white at 203 nits and map the peak exactly to peak white: 10,000 nits for PQ unless the film's
+            // own level is used, 1,000 for HLG, where 75% signal is the same 203 nits.
             float scene = texture2D(uScene, vec2(0.5)).r - 0.5;
-            float knee = 203.0 * (1.0 - uWhite) / (uWhite - 0.0203);
+            float knee = 203.0 * (1.0 - uWhite) / (uWhite - 203.0 / uPeak);
             knee *= 1.0 + 0.46 * uAdaptive * scene;
-            float scale = (1.0 + knee * 0.0001) / (y + knee);
+            float scale = (1.0 + knee / uPeak) / (y + knee);
             float gray = clamp(y * scale, 0.0, 1.0);
             // All trims act on luminance before gamut compression and the output transfer.
             // Soft toe with a finite slope at black and little spill above dark gray.
@@ -464,6 +481,7 @@ final class RgbToneMap extends BaseGlShaderProgram {
                 outColor = mix(outColor, dithered, step(vec3(1.0 / 4096.0), outColor));
             }
             gl_FragColor = vec4(outColor, 1.0);
+            #endif
         }
         """;
 
@@ -610,13 +628,13 @@ final class RgbToneMap extends BaseGlShaderProgram {
     }
 
     // Created with the first SDR frame that needs it, so HDR playback never allocates it.
-    private int updateSdrMeter(int texture, long timeUs) {
+    private int updateSdrMeter(int texture, long timeUs, SdrPlan.Domain domain) {
         try {
             if (sdrMeter == null) {
                 sdrMeter = new SdrSceneMeter();
                 sdrMeter.init(VERTEX);
             }
-            return sdrMeter.update(texture, timeUs, w, h, graph.sdrDomain);
+            return sdrMeter.update(texture, timeUs, w, h, domain);
         } catch (GlUtil.GlException fail) {
             VodTrace.log("SDR", "sdr_scene_meter_failed using fixed curve");
             sdrMeterFailed = true;
@@ -626,9 +644,9 @@ final class RgbToneMap extends BaseGlShaderProgram {
         }
     }
 
-    private SdrPlan plan(ToneSettings tone, int paused) {
+    private SdrPlan plan(ToneSettings tone, int paused, SdrPlan.Domain domain) {
         return SdrPlan.decide(tone, highTierGpu, w, h, graph.inputFps, graph.debandGuard.autoTierCap(), paused,
-                graph.sdrDomain.gamma, !sdrMeterFailed);
+                domain.gamma, !sdrMeterFailed);
     }
 
     @Override public Size configure(int width, int height) {
@@ -665,21 +683,30 @@ final class RgbToneMap extends BaseGlShaderProgram {
                         + " float=" + signal.isFloatSurface()
                         + " ditherSteps=" + (int) ditherSteps);
             }
-            boolean isSdr = graph.sdrSource;
+            HdrSignal source = graph.signals.at(timeUs);
+            if (source == null) source = HdrSignal.sdr(SdrPlan.Domain.BT709);
+            if (source != lastSignal) {
+                // The picture before says nothing about the brightness of this one.
+                if (lastSignal != null && meter != null) meter.reset();
+                if (lastSignal != null && sdrMeter != null) sdrMeter.reset();
+                lastSignal = source;
+                VodTrace.log("SDR", "signal=" + source + " ptsUs=" + timeUs);
+            }
+            boolean isSdr = source.kind == HdrSignal.Kind.SDR, hlg = source.kind == HdrSignal.Kind.HLG;
             int paused = graph.debandGuard.pausedMask();
-            SdrPlan plan = isSdr ? plan(tone, paused) : null;
+            SdrPlan plan = isSdr ? plan(tone, paused, source.domain) : null;
             boolean wantMeter = isSdr ? plan.meter
                     : meter != null && tone.adaptive && (paused & SdrOutput.DebandGuard.HDR_METER) == 0;
             int scene = texture;
             if (wantMeter && isSdr) {
-                scene = updateSdrMeter(texture, timeUs);
+                scene = updateSdrMeter(texture, timeUs, source.domain);
                 if (scene < 0) {
                     scene = texture;
-                    plan = plan(tone, paused);
+                    plan = plan(tone, paused, source.domain);
                     wantMeter = false;
                 }
             } else if (wantMeter) {
-                try { scene = meter.update(texture, timeUs, w, h); }
+                try { scene = meter.update(texture, timeUs, w, h, hlg); }
                 catch (GlUtil.GlException fail) { disableMeter(); wantMeter = false; }
             }
             graph.plan = plan;
@@ -707,6 +734,8 @@ final class RgbToneMap extends BaseGlShaderProgram {
             // HDR and dynamic mode uniforms are optimized out of the BT.709-only shader.
             if (program != performance) {
                 program.setIntUniform("uSplit", split ? 1 : 0);
+                program.setIntUniform("uHlg", hlg ? 1 : 0);
+                program.setFloatUniform("uPeak", isSdr ? HdrMetadata.FULL_RANGE : source.peak);
                 program.setFloatUniform("uWhite", tone.white * 0.01f);
                 program.setFloatUniform("uShadows", tone.shadows * 0.85f);
                 program.setFloatUniform("uMid", tone.mid * 0.4f);

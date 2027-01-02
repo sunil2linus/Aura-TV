@@ -9,7 +9,7 @@ const L = require('./lib');
             if (player === 'windows') window.APLAndroid.platform = () => 'windows';
             Object.assign(window.APLAndroid, {supportsExoSdr: () => true, supportsSdrBrightness: () => true, previewSdrSplit: () => true,
                 toneSession: () => 7, toneMode: () => 'sdr', adjustTone: (id, values) => { (window.qaTones = window.qaTones || []).push(values); return true; }});
-            if (player !== 'older android') window.APLAndroid.sdrFeatures = () => player === 'windows' ? 'scene' : 'scene,uhdhdr';
+            if (player !== 'older android') window.APLAndroid.sdrFeatures = () => player === 'windows' ? 'scene' : 'scene,uhdhdr,hlg,film,av1';
             const prefs = JSON.parse(localStorage.getItem('apltv.prefs') || '{}');
             if (!prefs.sdrEnhance) Object.assign(prefs, {vodPlayer: 'exo_sdr', sdrEnhance: 'custom', sdrDetail: '20', sdrContrast: '40',
                 sdrVibrance: '10', sdrDeband: '0', sdrBrightness: '0', sdr4kSdrMode: 'supersample'});
@@ -35,11 +35,23 @@ const L = require('./lib');
             assert.equal(await pref('sdr4kHdrMode'), 'supersample');
         } else assert.equal(has(list, '4K Playback on 1080p TVs'), player === 'older android');
 
+        // HDR formats: only what the app lists, all off, and one choice sends one name
+        for (const [text, there] of [['HLG to SDR', true], ['AV1 HDR to SDR', true], ['Film Brightness Data', true], ['VP9 HDR to SDR', false]]) {
+            assert.equal(has(list, text), player === 'android' && there, player + ' ' + text);
+            if (player === 'android' && there) assert.match(list.find(r => r.includes(text)), /Off/, text + ' starts off');
+        }
+        assert.equal(await page.evaluate(() => TV.hdrPaths()), '');
+        if (player === 'android') {
+            await page.evaluate(() => { TV.setPref('sdrHlg', 'on'); TV.setPref('sdrVp9Hdr', 'on'); });
+            assert.equal(await page.evaluate(() => TV.hdrPaths()), 'hlg', 'a path this device lacks is never asked for');
+            assert.match((await rows()).find(r => r.includes('HLG to SDR')), /On/);
+        }
+
         // the live panel: choose Projector, leave without saving, then save it and go back
         await page.evaluate(() => {
             TV.meta.lookup = async () => null; TV.fetchJSON = async () => ({});
             APLAndroid.stats = () => JSON.stringify({w: 3840, h: 2160, sdrSize: '3840 × 2160 → 1920 × 1080', sdrRange: 'Limited, expanded once',
-                sdrQuality: 'High · 4K above 35 fps', sdrScene: 'Auto · running'});
+                sdrQuality: 'High · 4K above 35 fps', sdrScene: 'Auto · running', hdrPath: window.qaHdr});
             TV.osd.vod({title: 'Movie', id: 'test', url: 'https://test.invalid/movie.mkv', item: {kind: 'movie', id: 'test'}, onClose: () => {}});
         });
         await page.waitForFunction(() => TV.player.state() === 'PLAYING');
@@ -76,6 +88,16 @@ const L = require('./lib');
         await icon('info');
         for (const text of ['3840 × 2160 → 1920 × 1080', 'Limited, expanded once', 'High · 4K above 35 fps', 'Auto · running'])
             assert.equal(await item(text).count(), 1, text);
+        for (const [path, want] of [
+            [{signal: 'hlg', code: 'hlg', converts: true, peak: 1000, peakSource: 'reference'}, ['HLG to SDR', '1000 nits · HLG reference']],
+            [{signal: 'pq', code: 'pq', converts: true, peak: 4000, peakSource: 'mastering'}, ['HDR10 to SDR', '4000 nits · from the film (mastering screen)']],
+            [{signal: 'pq', code: 'pq', converts: true, peak: 10000, peakSource: 'default'}, ['HDR10 to SDR', '10000 nits · full range']],
+            [{signal: 'hlg', code: 'off_hlg', converts: false}, ['Not converted: HLG to SDR is off in Settings']],
+            [{signal: 'unknown', code: 'dv_profile', converts: false}, ['Not converted: This Dolby Vision profile has no HDR10 picture inside']]]) {
+            await page.evaluate(path => { window.qaHdr = path; TV.osd.touchBack(); }, path);
+            await icon('info');
+            for (const text of want) assert.equal(await item(text).count(), 1, text + ' in ' + await page.locator('.osd__pop').innerText());
+        }
         await page.evaluate(() => TV.osd.close());
 
         // the same from Settings

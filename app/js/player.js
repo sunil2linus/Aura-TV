@@ -281,6 +281,19 @@
                 String(global.APLAndroid.sdrFeatures()).split(",").indexOf(name) >= 0;
         } catch (e) { return false; }
     };
+    /* HDR sources beyond HEVC HDR10 that the SDR engine may convert: [name for the player, setting, label, help].
+       The app lists only what this device's decoders can do, and nothing is sent to an app that does not know them. */
+    TV.hdrFormats = function () {
+        return [
+            ["hlg", "sdrHlg", TV.t("HLG to SDR"), TV.t("Converts HLG video, mostly TV recordings and phone clips, with its own brightness curve. Off keeps the device's own HLG picture.")],
+            ["vp9", "sdrVp9Hdr", TV.t("VP9 HDR to SDR"), TV.t("Converts 10-bit VP9 video in HDR10. For HLG, turn on HLG to SDR too. Off keeps the device's own picture.")],
+            ["av1", "sdrAv1Hdr", TV.t("AV1 HDR to SDR"), TV.t("Converts 10-bit AV1 video in HDR10. For HLG, turn on HLG to SDR too. Off keeps the device's own picture.")],
+            ["film", "sdrFilmPeak", TV.t("Film Brightness Data"), TV.t("Uses the brightest level an HDR10 film declares, so its highlights reach full white. Off fits every film without using this data. Some films declare it wrongly and lose detail in very bright spots.")]
+        ].filter(function (f) { return TV.sdrFeature(f[0]); });
+    };
+    TV.hdrPaths = function () {
+        return TV.hdrFormats().filter(function (f) { return TV.pref(f[1]) === "on"; }).map(function (f) { return f[0]; }).join(",");
+    };
     TV.noUhd = function () { TV.save("no4k", 1); uhdPanel = false; };
     function streamInfo() {
         try {
@@ -524,6 +537,7 @@
             opts._sourceShape = true;
             if (started && lastTime > 0) opts.start = lastTime / 1000;
             if (userPaused) opts._paused = true;
+            if (started) opts._compareTracks = keepTracks(!subtitlesDisabled);
             vodTrace("FALLBACK", "t+" + (Date.now() - openAt) + "ms exo_sdr->exo " + reason);
             if (TV.toast) TV.toast(reason === "no_yuv_target" ?
                 "This GPU lacks HDR texture support. Using default ExoPlayer." :
@@ -537,6 +551,7 @@
             if (reason === "SDR_BLANK_OUTPUT") return retryNative("blank_output");
             if (reason === "SDR_NO_YUV_TARGET") return retryNative("no_yuv_target");
             if (reason === "SDR_PERF_FALLBACK") return retryNative("perf_fallback");
+            if (reason === "SDR_DECODER_OUTPUT") return retryNative("decoder_output");
             return /SDR_|VIDEO_FRAME_PROCESS|DECODING_FAILED|DECODER_INIT_FAILED/.test(String(reason)) && retryNative("video_error");
         }
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;
@@ -585,6 +600,7 @@
                         try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
                         try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
                         try { av.setStreamingProperty("AURA_SDR_UHD_MODE", TV.uhdMode("sdr")); } catch (e) {}
+                        if (TV.sdrFeature("hlg")) try { av.setStreamingProperty("AURA_SDR_FORMATS", TV.hdrPaths()); } catch (e) {}
                         if (TV.sdrFeature("uhdhdr")) try { av.setStreamingProperty("AURA_SDR_UHD_HDR_MODE", TV.uhdMode("hdr")); } catch (e) {}
                     }
                     try { av.setStreamingProperty("AURA_SDR_TONE", toneValues()); } catch (e) {}

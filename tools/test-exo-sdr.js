@@ -127,6 +127,31 @@ for (const windows of [false, true]) {
     assert.deepEqual(modes(before), ["supersample", undefined], "older player");
     assert.equal(before.prefs.sdr4kHdrMode, undefined);
 }
+// HDR formats: one choice each, all off, and only what the app lists is ever sent.
+{
+    const all = "scene,uhdhdr,hlg,film,vp9,av1";
+    const sent = (prefs, features = all) => trial("exo_sdr", false, true, prefs, false, true, false, features).opens[0].AURA_SDR_FORMATS;
+    assert.equal(sent({}), "");
+    assert.equal(sent({sdrHlg:"on"}), "hlg");
+    assert.equal(sent({sdrHlg:"on", sdrVp9Hdr:"on", sdrAv1Hdr:"on", sdrFilmPeak:"on"}), "hlg,vp9,av1,film");
+    assert.equal(sent({sdrVp9Hdr:"on", sdrAv1Hdr:"on"}, "scene,uhdhdr,hlg,film"), "", "no such decoder");
+    assert.equal(sent({sdrHlg:"on"}, "scene,uhdhdr"), undefined, "older app");
+    assert.equal(trial("media3", false, true, {sdrHlg:"on"}, false, true, false, all).opens[0].AURA_SDR_FORMATS, undefined);
+    assert.equal(trial("exo_sdr", true, true, {sdrHlg:"on"}, false, true, false, all).opens[0].AURA_SDR_FORMATS, undefined, "live TV");
+    // A decoder that hands over another picture than it should: the default player once, same moment and tracks
+    const t = trial("exo_sdr", false, true, {sdrHlg:"on"}, false, true, false, all);
+    t.opens[0].ready();
+    t.player.selectTrack("AUDIO", 2);
+    t.opens[0].listener.oncurrentplaytime(61000);
+    t.opens[0].listener.onerror("SDR_DECODER_OUTPUT");
+    assert.equal(t.opens.length, 2);
+    assert.equal(t.opens[1].AURA_EXO_SDR, undefined);
+    assert.equal(t.opens[1].AURA_START_MS, "61000");
+    t.opens[1].ready();
+    assert.equal(t.opens[1].AUDIO, 2, "the audio track is kept");
+    assert.equal(t.prefs.vodPlayer, "exo_sdr", "the setting stays");
+    assert.equal(t.prefs.sdrHlg, "on");
+}
 // The Projector preset can be undone.
 {
     const t = trial("exo_sdr", false, true, {sdrEnhance:"custom",sdrDetail:"20",sdrContrast:"30",sdrVibrance:"10",sdrDeband:"0",sdrBrightness:"10",sdrQuality:"high"}, false, true, false, "scene");

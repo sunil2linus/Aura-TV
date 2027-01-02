@@ -8,7 +8,7 @@ import java.util.Arrays;
 
 /** Run on Android. These SPS fixtures are from synthetic 960x540 Main10 x265 clips. */
 public final class HdrEvidenceChecks {
-    private static byte[] sps(String color) {
+    static byte[] sps(String color) {
         String hex = "0000000142010102200000030090000003000003005aa0078200887db6595952930bc05a"
                 + color + "820000030002000003003010";
         byte[] b = new byte[hex.length()/2];
@@ -43,6 +43,7 @@ public final class HdrEvidenceChecks {
         session = new HdrEvidence.Session();
         expect(!session.get(missing).convert, "new playback isolation");
         expect(!session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_HLG,2), "decoder HLG");
+        session = new HdrEvidence.Session();   // HLG is remembered for its video
         expect(session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_ST2084,2), "decoder PQ");
         expect(!session.confirm(track(null),C.COLOR_SPACE_BT2020,C.COLOR_TRANSFER_ST2084,2), "decoder once");
         // A 4K HEVC track may omit container colours but carry BT.709 on its first keyframe.

@@ -11,13 +11,24 @@ final class SceneMeter {
         uniform highp sampler2D uFrame;
         uniform sampler2D uHistory;
         uniform float uBlend;
+        uniform int uHlg;
+        // The thresholds below are PQ code values. HLG goes there through its light on the 1,000 cd/m2 reference display.
+        vec3 hlgAsPq(vec3 code) {
+            vec3 e = clamp(code, 0.0, 1.0);
+            vec3 scene = mix(e * e / 3.0, (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0, step(vec3(0.5), e));
+            float ys = dot(scene, vec3(0.2627, 0.6780, 0.0593));
+            vec3 light = 0.1 * scene * (ys > 1e-6 ? pow(ys, 0.2) : 0.0);
+            vec3 p = pow(max(light, vec3(1e-9)), vec3(2610.0 / 16384.0));
+            return pow((3424.0 / 4096.0 + 2413.0 / 128.0 * p) / (1.0 + 2392.0 / 128.0 * p), vec3(2523.0 / 32.0));
+        }
         void main() {
             float sum = 0.0, weight = 0.0, bright = 0.0;
             for (int j = 0; j < 8; ++j) {
                 for (int i = 0; i < 16; ++i) {
                     vec2 p = (vec2(float(i), float(j)) + 0.5) / vec2(16.0, 8.0);
                     // Approximate scene brightness in perceptual PQ code space. Ignore letterboxing.
-                    float v = dot(texture2D(uFrame, p).rgb, vec3(0.2627, 0.6780, 0.0593));
+                    vec3 code = texture2D(uFrame, p).rgb;
+                    float v = dot(uHlg == 1 ? hlgAsPq(code) : code, vec3(0.2627, 0.6780, 0.0593));
                     float w = smoothstep(0.012, 0.055, v);
                     weight += w;
                     sum += w * min(v, 0.76);
@@ -59,7 +70,7 @@ final class SceneMeter {
     }
 
     void reset() { last = Long.MIN_VALUE; }
-    int update(int frame, long pts, int w, int h) throws GlUtil.GlException {
+    int update(int frame, long pts, int w, int h, boolean hlg) throws GlUtil.GlException {
         boolean reset = last == Long.MIN_VALUE || pts < last || pts - last > 600000;
         if (!reset && pts - last < 125000) return tex[current];
         float blend = reset ? 1f : (float) (1 - Math.exp(-(pts - last) / 780000.0));
@@ -71,6 +82,7 @@ final class SceneMeter {
             program.setSamplerTexIdUniform("uFrame", frame, 0);
             program.setSamplerTexIdUniform("uHistory", tex[current], 1);
             program.setFloatUniform("uBlend", blend);
+            program.setIntUniform("uHlg", hlg ? 1 : 0);
             program.bindAttributesAndUniforms();
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GlUtil.checkGlError();
