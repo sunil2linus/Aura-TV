@@ -66,6 +66,8 @@ public final class AtmosTracksChecks {
         final List<Format> formats = new ArrayList<>();
         final ByteArrayOutputStream data = new ByteArrayOutputStream();
         int samples, early;
+        final List<byte[]> taken = new ArrayList<>();
+        final List<Long> times = new ArrayList<>();
         @Override public void format(Format f) { formats.add(f); }
         @Override public int sampleData(DataReader in, int n, boolean end, int part) throws IOException {
             byte[] b = new byte[n];
@@ -81,6 +83,9 @@ public final class AtmosTracksChecks {
         @Override public void sampleMetadata(long t, int flags, int size, int offset, CryptoData c) {
             if (formats.isEmpty()) early++;
             samples++;
+            byte[] all = data.toByteArray();          // the bytes the player would read for this sample
+            taken.add(Arrays.copyOfRange(all, all.length - offset - size, all.length - offset));
+            times.add(t);
         }
     }
     private static final class Sinks implements ExtractorOutput {
@@ -90,6 +95,33 @@ public final class AtmosTracksChecks {
         @Override public void seekMap(SeekMap m) {}
     }
     private static Format mime(String m) { return new Format.Builder().setSampleMimeType(m).setSampleRate(48000).build(); }
+
+    /* Feeds samples until the track is announced. Returns how many that took, or -1. */
+    private static int announcedAfter(String mimeType, byte[][] samples, long stepUs, int expected, boolean objects) {
+        Sinks sinks = new Sinks();
+        AtmosTracks.Output out = new AtmosTracks.Output(sinks);
+        TrackOutput t = out.track(1, C.TRACK_TYPE_AUDIO);
+        t.format(mime(mimeType));
+        Sink s = sinks.all.get(1);
+        int after = -1;
+        for (int i = 0; i < samples.length; i++) {
+            t.sampleData(new ParsableByteArray(samples[i].clone()), samples[i].length, TrackOutput.SAMPLE_DATA_PART_MAIN);
+            t.sampleMetadata(i * stepUs, C.BUFFER_FLAG_KEY_FRAME, samples[i].length, 0, null);
+            if (after < 0 && !s.formats.isEmpty()) after = i + 1;
+        }
+        out.release();
+        check(s.formats.size() == 1 && s.early == 0 && s.samples == samples.length, "every sample, after one format");
+        check(AtmosTracks.hasObjects(s.formats.get(0)) == objects, "objects " + objects);
+        for (int i = 0; i < samples.length; i++)
+            check(Arrays.equals(s.taken.get(i), samples[i]) && s.times.get(i) == i * stepUs, "sample " + i + " keeps its bytes and time");
+        check(after == expected, "announced after " + after + ", expected " + expected);
+        return after;
+    }
+    private static byte[][] times(int n, byte[] sample) {
+        byte[][] out = new byte[n][];
+        Arrays.fill(out, sample);
+        return out;
+    }
 
     private static Sink play(String mimeType, byte[] sample) throws IOException {
         Sinks sinks = new Sinks();
@@ -102,6 +134,15 @@ public final class AtmosTracksChecks {
         while (left > 0) left -= t.sampleData(reader, left, false);
         t.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, sample.length, 0, null);
         Sink s = sinks.all.get(1);
+        for (int i = 1; i < AtmosTracks.PLAIN_FRAMES && s.formats.isEmpty(); i++) {
+            t.sampleData(new ParsableByteArray(sample.clone()), sample.length, TrackOutput.SAMPLE_DATA_PART_MAIN);
+            t.sampleMetadata(i, C.BUFFER_FLAG_KEY_FRAME, sample.length, 0, null);
+            if (s.formats.isEmpty()) continue;
+            byte[] all = new byte[0];
+            for (int k = 0; k <= i; k++) all = join(all, sample);
+            check(s.formats.size() == 1 && s.early == 0 && Arrays.equals(s.data.toByteArray(), all), "plain track, samples unchanged");
+            return s;
+        }
         check(s.formats.size() == 1 && s.early == 0 && s.samples == 1, "one format, before the sample");
         check(Arrays.equals(s.data.toByteArray(), sample), "samples pass unchanged");
         return s;
@@ -133,6 +174,18 @@ public final class AtmosTracksChecks {
         check(AtmosTracks.hasObjects(play(MimeTypes.AUDIO_TRUEHD, trueHd(4, 0x8C)).formats.get(0)), "TrueHD Atmos goes to the renderer");
         check(!AtmosTracks.hasObjects(play(MimeTypes.AUDIO_TRUEHD, trueHd(3, 0x3C)).formats.get(0)), "plain TrueHD keeps its decoder");
         play(MimeTypes.AUDIO_AC3, new byte[100]);
+
+        // Damaged starts: the next clear sample answers, and the wait has an end
+        String ec3 = MimeTypes.AUDIO_E_AC3, thd = MimeTypes.AUDIO_TRUEHD;
+        byte[] broken = new byte[1536], yes = trueHd(4, 0x8C), no = trueHd(3, 0x3C);
+        announcedAfter(ec3, new byte[][] { broken, plain, atmos, plain }, 32000, 3, true);
+        announcedAfter(ec3, times(6, plain), 32000, AtmosTracks.PLAIN_FRAMES, false);
+        announcedAfter(ec3, times(40, broken), 10000, AtmosTracks.MAX_UNITS, false);
+        announcedAfter(ec3, times(40, broken), 250000, 5, false);                    // one second of the track
+        announcedAfter(thd, new byte[][] { new byte[64], yes, yes }, 13333, 2, true);
+        announcedAfter(thd, new byte[][] { new byte[64], no, yes }, 13333, 2, false); // one good major sync is an answer
+        announcedAfter(thd, times(20, new byte[60000]), 13333, 9, false);             // 512 KiB
+        announcedAfter(ec3, times(2, plain), 32000, -1, false);                       // a short file: announced at its end
 
         Sinks sinks = new Sinks();                     // a silent track must not hold up the start
         AtmosTracks.Output out = new AtmosTracks.Output(sinks);

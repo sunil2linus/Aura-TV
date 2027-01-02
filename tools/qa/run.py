@@ -82,6 +82,10 @@ def collect(group, temp):
             ["javac", "-encoding", "UTF-8", "-d", temp + "/keys",
              "android/app/src/main/java/com/knikt/apltv/AccountKey.java", "tools/AccountKeyChecks.java"],
             ["java", "-cp", temp + "/keys", "com.knikt.apltv.AccountKeyChecks"]]))
+        jobs.append(("object-stream", [
+            ["javac", "-encoding", "UTF-8", "-d", temp + "/objects",
+             "android/app/src/main/java/com/knikt/apltv/ObjectStream.java", "tools/ObjectStreamChecks.java"],
+            ["java", "-cp", temp + "/objects", "com.knikt.apltv.ObjectStreamChecks"]]))
         # The Windows parts that need no Windows. GitHub's runners have the SDK.
         if shutil.which("dotnet"):
             app = temp + "/dotnet/bin/portable/debug/portable.dll"
