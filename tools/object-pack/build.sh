@@ -29,6 +29,8 @@ fetch() {  # url tag sha folder: a moved tag stops the build
 fetch "$OMNIPHONY" "$OMNIPHONY_TAG" "$OMNIPHONY_SHA" Omniphony
 fetch "$HARLETTY" "$HARLETTY_TAG" "$HARLETTY_SHA" harletty-bridge
 git -C "$work/Omniphony" apply "$here/omniphony-android.patch"
+# The engine records its build time: the commit's date keeps rebuilds identical
+export SOURCE_DATE_EPOCH="$(git -C "$work/Omniphony" show -s --format=%ct HEAD)"
 
 rustup toolchain install "$RUST" --profile minimal --target "$TARGET"
 bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
