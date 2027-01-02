@@ -45,7 +45,8 @@ jobs:
           if (-not (Test-Path dist/aura-tv-windows-x64/app/index.html)) {
             throw "app/index.html missing from published output"
           }
-          $st = Start-Process -FilePath "dist/aura-tv-windows-x64/AuraTV.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $st = Start-Process -FilePath "dist/aura-tv-windows-x64/AuraTV.exe" -ArgumentList "--self-test" -Wait -PassThru -RedirectStandardOutput selftest.txt -RedirectStandardError selftest-error.txt
+          Get-Content selftest.txt, selftest-error.txt
           if ($st.ExitCode -ne 0) {
             throw "AuraTV Windows self-tests failed with exit code $($st.ExitCode)"
           }
