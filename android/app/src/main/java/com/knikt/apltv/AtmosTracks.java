@@ -160,7 +160,7 @@ final class AtmosTracks implements ExtractorsFactory {
         private Output output;
         Reader(Extractor file) { this.file = file; }
         @Override public boolean sniff(ExtractorInput in) throws IOException { return file.sniff(in); }
-        @Override public com.google.common.collect.ImmutableList<SniffFailure> getSniffFailureDetails() { return file.getSniffFailureDetails(); }
+        @Override public List<SniffFailure> getSniffFailureDetails() { return file.getSniffFailureDetails(); }
         @Override public void init(ExtractorOutput to) { output = new Output(to); file.init(output); }
         @Override public int read(ExtractorInput in, PositionHolder seek) throws IOException {
             int result = file.read(in, seek);
