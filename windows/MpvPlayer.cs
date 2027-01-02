@@ -1454,7 +1454,7 @@ internal sealed partial class MpvPlayer : IDisposable
                 profile > 0 && hdr == "Dolby Vision" ? $"Dolby Vision P{profile}" : hdr;
             else if (!_isLive)
             {
-                o["sdrQuality"] = SdrStatus + (_sdrPlan.TierReasonLabel.Length > 0 ? " · " + _sdrPlan.TierReasonLabel : "");
+                o["sdrQuality"] = SdrStatus + (_activeSdrEnhance && _sdrPlan.TierReasonLabel.Length > 0 ? " · " + _sdrPlan.TierReasonLabel : "");
                 if (_activeSdrEnhance)
                 {
                     o["sdrScene"] = _sdrPlan.SceneLabel;
