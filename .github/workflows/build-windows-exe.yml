@@ -11,6 +11,7 @@ on:
       - "app/fork-version.txt"
       - "app/config.xml"
       - "windows/**"
+      - "tools/ios-pairing/phone-seal.js"
       - ".github/workflows/build-windows-exe.yml"
 
 concurrency:

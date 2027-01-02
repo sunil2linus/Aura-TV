@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -77,6 +78,12 @@ def collect(group, temp):
              "android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java",
              "tools/ProviderTrafficChecks.java"],
             ["java", "-cp", temp, "com.knikt.apltv.ProviderTrafficChecks"]]))
+        # The Windows parts that need no Windows. GitHub's runners have the SDK.
+        if shutil.which("dotnet"):
+            jobs.append(("windows-portable", [
+                ["dotnet", "run", "--project", "tools/qa/windows/portable/portable.csproj", "--artifacts-path", temp + "/dotnet"]]))
+        else:
+            print("SKIP windows-portable (no .NET SDK)", flush=True)
     if group == "discovery":
         jobs.extend((name, [["node", "tools/" + name]]) for name in
                     ("test-discovery.js", "test-vod.js", "test-later-seasons.js", "test-p1-p5-boot-cache.js"))

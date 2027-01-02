@@ -14,6 +14,8 @@ on:
       - "android/**"
       - "app/service/service.js"
       - "tools/make-android.py"
+      - "tools/phone_pages.py"
+      - "tools/ios-pairing/phone-seal.js"
       - "tools/build-sdr-window.py"
       - ".github/workflows/build-android-apk.yml"
 

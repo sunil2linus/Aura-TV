@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The parts of windows/ that need no Windows: run by tools/qa/run.py unit wherever a .NET 8 SDK is installed. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AuraTV</RootNamespace>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\..\windows\HelperServer.cs;..\..\..\..\windows\HelperTests.cs" />
+    <EmbeddedResource Include="..\..\..\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
+  </ItemGroup>
+</Project>

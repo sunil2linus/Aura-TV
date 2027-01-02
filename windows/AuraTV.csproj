@@ -19,6 +19,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\tools\sdr-reference.csv" LogicalName="AuraTV.SdrReference.csv" />
     <EmbeddedResource Include="DesktopInput.js" LogicalName="AuraTV.DesktopInput.js" />
+    <EmbeddedResource Include="..\tools\ios-pairing\phone-seal.js" LogicalName="AuraTV.PhoneSeal.js" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 

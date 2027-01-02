@@ -15,6 +15,7 @@ on:
       - "app/fork-version.txt"
       - "ios/**"
       - "tools/make-ios.py"
+      - "tools/phone_pages.py"
       - "tools/ios-pairing/**"
       - ".github/workflows/build-ios-ipa.yml"
       - ".github/workflows/ios-ipa-job.yml"
@@ -23,6 +24,7 @@ on:
     paths:
       - "ios/**"
       - "tools/make-ios.py"
+      - "tools/phone_pages.py"
       - ".github/workflows/build-ios-ipa.yml"
       - ".github/workflows/ios-ipa-job.yml"
 
