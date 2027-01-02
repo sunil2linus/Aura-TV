@@ -115,7 +115,7 @@ final class Player {
         try {
             ObjectAudioRenderer obj = activeObjectRenderer;
             boolean objActive = obj != null && obj.isActive();
-            int objCount = objActive ? obj.getObjectCount() : 0;
+            int objCount = objActive ? obj.getObjectCount() : -1;    // -1: nothing measured yet
             boolean atmos = AtmosTracks.hasObjects(source) ||
                 (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos")) ||
                 (objActive && objCount > 0);
@@ -123,8 +123,11 @@ final class Player {
             // A track title or a plain Dolby codec alone cannot enable the switch.
             o.put("atmosEligible", ObjectAudioRenderer.eligibleTrack(source));
             if (objActive) {
-                o.put("audioObjects", objCount);
-                o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects") : "Binaural · Channel bed");
+                if (objCount >= 0) o.put("audioObjects", objCount);
+                o.put("objectsConfirmed", obj.objectsConfirmed());
+                o.put("objectStatus", objCount > 0 ? ("Binaural · " + objCount + " objects")
+                    : objCount < 0 ? "Binaural · Starting"
+                    : obj.objectsConfirmed() ? "Binaural · No objects at this moment" : "Binaural · Channel bed");
                 o.put("objectStage", AndroidSoundstage.displayLabel(audioStage, obj.roomPath()));
                 if ("ready".equals(StudioRoom.status())) {
                     o.put("studioRoom", obj.studioActive() ? "Selected for this decoder" :
@@ -137,6 +140,7 @@ final class Player {
                 boolean limited = sdrRequested && cap.objectCapable && !cap.combinedSdrAndObjectCapable;
                 if (limited && atmos && ("objects".equals(audioMode) || ("auto".equals(audioMode) && AudioRouter.getCached(act).isHeadphones)))
                     o.put("objectStatus", "Standard decoding while SDR processing is enabled");
+                else if (!objectFailure.isEmpty()) o.put("objectStatus", "Standard decoding · " + objectFailureText(objectFailure));
                 o.put("audioProcessing", ("stereo".equals(audioMode) ? "Manual · Stereo" :
                     "pcm".equals(audioMode) ? "Manual · PCM" :
                     "objects".equals(audioMode) ? "Manual · Atmos objects" : "Automatic") + (obj != null && !auraAtmos ? " · Aura Atmos off" : "") + (forcePcmDecode ? " · PCM retry" : ""));
@@ -151,7 +155,7 @@ final class Player {
                 " · " + track.getSampleRate() + " Hz");
             if (objActive) {
                 o.put("audioDelivery", "Object render → headphone PCM");
-                o.put("audioMetadata", objCount > 0 ? "Rendered in Aura" : (atmos ? "Bed binauralized in Aura" : ""));
+                o.put("audioMetadata", obj.objectsConfirmed() ? "Rendered in Aura" : (atmos ? "Bed binauralized in Aura" : ""));
             } else if (pcm) {
                 o.put("audioDelivery", source.channelCount > track.getChannelCount() ? "PCM downmix" : "PCM");
                 if (atmos) o.put("audioMetadata", "PCM · Object delivery unverified");
@@ -204,6 +208,7 @@ final class Player {
                     + " encoding=" + track.getAudioFormat()
                     + " xruns=" + xruns)
                     + " objActive=" + objActive + " objs=" + (objActive ? obj.getObjectCount() : 0)
+                    + (objActive ? obj.streamLog() : "") + (objectFailure.isEmpty() ? "" : " objFallback=" + objectFailure)
                     + " bass=" + headphoneBass + " syncMs=" + ((audioOffsetUs + objSyncUs) / 1000L)
                     + " sdr=" + isSdrActive()
                     + " vFrames=" + vRendered + " vDrops=" + vDrops
@@ -231,6 +236,13 @@ final class Player {
     private volatile int headphoneBass = 0;
     private volatile ObjectAudioRenderer activeObjectRenderer = null;
     private boolean engineUsedObjects = false;
+    // Why this playback went on without the object renderer, "" while it did not. Kept until the next open():
+    // no other event, a route change included, starts the renderer again by itself.
+    private volatile String objectFailure = "";
+    private static String objectFailureText(String reason) {
+        return "underruns".equals(reason) ? "this device could not keep up"
+            : "damaged_audio".equals(reason) ? "damaged Atmos sound" : "the Atmos renderer stopped";
+    }
 
     /* "Aura Atmos" On / Off. While a file plays, both decoders are in the player: the track only changes hands, at the
        same moment, and the picture goes on. False: this player has no object renderer, the page opens the file again. */
@@ -285,7 +297,7 @@ final class Player {
 
     private boolean useObjectAudio() {
         return allowObjects(ObjectAudioRenderer.probeCapability(act), audioMode, comparingObjects,
-                AudioRouter.getCached(act).isHeadphones, isLiveStream, sdrRequested, forcePcmDecode);
+                AudioRouter.getCached(act).isHeadphones, isLiveStream, sdrRequested, forcePcmDecode || !objectFailure.isEmpty());
     }
 
     static boolean monitorObjectAudio(boolean active, boolean pcmRetry, boolean ready) {
@@ -325,14 +337,24 @@ final class Player {
             o.put("brirPack", StudioRoom.status());
             o.put("brirLoaded", obj != null && !obj.roomPath().isEmpty());
             o.put("brirActive", obj != null && obj.studioActive());
-            o.put("atmosAllowed", !forcePcmDecode && cap.objectCapable
+            // The renderer that stopped may be asked for again by hand (the page opens the file again)
+            o.put("atmosAllowed", cap.objectCapable
                     && (!sdrRequested || cap.combinedSdrAndObjectCapable));
             o.put("atmosCompare", comparingObjects);
             o.put("activeMode", objActive ? "objects" : audioMode);
             o.put("objectActive", objActive);
             o.put("atmosSwitch", obj != null);
             o.put("atmosOn", auraAtmos);
-            o.put("audioObjects", objActive ? obj.getObjectCount() : 0);
+            // Four separate facts: what the file's track says, a decoder that runs, objects seen in it, and how many now
+            o.put("trackEvidence", trackHasObjects);
+            o.put("rendererReady", objActive);
+            o.put("objectsConfirmed", objActive && obj.objectsConfirmed());
+            int objectsNow = objActive ? obj.getObjectCount() : 0;
+            o.put("audioObjects", objectsNow < 0 ? JSONObject.NULL : objectsNow);
+            o.put("objectGeneration", objActive ? obj.generation() : 0);
+            o.put("objectFallback", objectFailure);
+            o.put("bassRequested", headphoneBass);
+            o.put("bassApplied", objActive ? headphoneBass : 0);
             o.put("syncOffsetMs", (audioOffsetUs + autoSyncUs) / 1000L);
             o.put("audioStage", AndroidSoundstage.formatSpec(audioStage));
             o.put("audioStageLabel", AndroidSoundstage.displayLabel(audioStage, obj == null ? "" : obj.roomPath()));
@@ -341,6 +363,7 @@ final class Player {
             return "{\"objectPack\":\"unavailable\"}";
         }
     }
+    private volatile boolean trackHasObjects;
     private volatile boolean dvP7Fallback = false;
     // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
     private volatile boolean dvP7Failed = false;
@@ -1542,26 +1565,16 @@ final class Player {
                     engineUsedObjects, forcePcmDecode, codeName, isRendererErr, errRendererName, errRendererMime);
                 if (!forcePcmDecode && url != null && exo != null && (codeName.contains("AUDIO_TRACK") || objDecodeErr)) {
                     forcePcmDecode = true;
-                    boolean isLive = exo.isCurrentMediaItemLive();
-                    long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
-                    String resumeUrl = url;
-                    boolean resumePlay = wantPlay;
-                    boolean wasPrepared = prepared;
-                    AudioRouter.Profile prof = AudioRouter.getCached(act);
-                    if (objDecodeErr || (!prof.isHeadphones && prof.maxChannels <= 2)) {
-                        // Rebuild sink/renderers cleanly (drops object renderer or adds SafeStereoDownmixer)
-                        discardPlaybackEngine();
-                        ensure();
-                        url = resumeUrl;
-                        prepared = wasPrepared;
-                        wantPlay = resumePlay;
+                    if ("AuraObjectAudio".equals(errRendererName)) {
+                        ObjectAudioRenderer failed = activeObjectRenderer;
+                        objectFailed(failed == null || failed.failure().isEmpty() ? "renderer_error" : failed.failure());
                     }
-                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
-                    String l = resumeUrl.toLowerCase();
-                    if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-                    else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-                    if (resumePos > 0L) exo.setMediaItem(b.build(), resumePos);
-                    else exo.setMediaItem(b.build());
+                    AudioRouter.Profile prof = AudioRouter.getCached(act);
+                    // Rebuild sink/renderers cleanly (drops object renderer or adds SafeStereoDownmixer)
+                    if (objDecodeErr || (!prof.isHeadphones && prof.maxChannels <= 2)) { rebuildHere(); return; }
+                    long resumePos = exo.isCurrentMediaItemLive() ? 0L : Math.max(0L, exo.getCurrentPosition());
+                    if (resumePos > 0L) exo.setMediaItem(mediaItem(url), resumePos);
+                    else exo.setMediaItem(mediaItem(url));
                     applyPlayback();
                     exo.prepare();
                     return;
@@ -1580,6 +1593,11 @@ final class Player {
                         return;
                     }
                 }
+                // The ordinary decoder failed too: a fault of the sound alone, which another audio track may not have
+                if (isRendererErr && codeName.contains("DECOD") && errRendererMime != null && errRendererMime.startsWith("audio/")) {
+                    event("error", JSONObject.quote("AUDIO_DECODER_FAILED"));
+                    return;
+                }
                 event("error", JSONObject.quote(codeName + (e != null && e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
             }
             @Override public void onSurfaceSizeChanged(int width, int height) {
@@ -1590,6 +1608,7 @@ final class Player {
                 }
             }
             @Override public void onTracksChanged(Tracks t) {
+                restoreTracks(t);
                 readTracks();
                 if (sdrRequested) {
                     for (Tracks.Group group : t.getGroups()) {
@@ -1661,26 +1680,8 @@ final class Player {
                                 VodTrace.log("AUDIO", "object_perf_fallback xruns=" + (xruns - objUnderrunBase) + " windowMs=" + (nowU - objUnderrunWindowStart));
                                 forcePcmDecode = true;
                                 objUnderrunBase = -1;
-                                String resumeUrl = url;
-                                boolean isLive = exo.isCurrentMediaItemLive();
-                                long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
-                                boolean resumePlay = wantPlay;
-                                boolean wasPrepared = prepared;
-                                discardPlaybackEngine();
-                                if (resumeUrl != null) {
-                                    ensure();
-                                    url = resumeUrl;
-                                    prepared = wasPrepared;
-                                    wantPlay = resumePlay;
-                                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
-                                    String l = resumeUrl.toLowerCase();
-                                    if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-                                    else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-                                    if (resumePos > 0L) exo.setMediaItem(b.build(), resumePos);
-                                    else exo.setMediaItem(b.build());
-                                    applyPlayback();
-                                    exo.prepare();
-                                }
+                                objectFailed("underruns");
+                                rebuildHere();
                                 return;
                             }
                         }
@@ -1788,31 +1789,80 @@ final class Player {
 
     private void onAudioRouteChanged() {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
-        if (prof.isHeadphones == lastIsHeadphones && prof.routeKind.equals(lastRouteKind) && !forcePcmDecode) return;
+        if (prof.isHeadphones == lastIsHeadphones && prof.routeKind.equals(lastRouteKind)
+                && (!forcePcmDecode || !objectFailure.isEmpty())) return;
         forcePcmDecode = false;
         comparingObjects = requestedComparison = false;
         lastIsHeadphones = prof.isHeadphones;
         lastRouteKind = prof.routeKind;
+        rebuildHere();
+    }
+
+    private void objectFailed(String reason) {
+        objectFailure = reason;
+        VodTrace.log("AUDIO", "object_fallback reason=" + reason);
+    }
+
+    private static MediaItem mediaItem(String address) {
+        MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(address));
+        String l = address.toLowerCase();
+        if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+        return b.build();
+    }
+
+    /* The same file in a new engine, at the same moment: other renderers or another output. The page is not told, so
+       what it chose comes along: pause, the tracks, subtitles off, the best quality. Speed and delay live outside it. */
+    private void rebuildHere() {
         if (exo == null) return;
         String resumeUrl = url;
-        boolean isLive = exo.isCurrentMediaItemLive();
-        long resumePos = isLive ? 0L : Math.max(0L, exo.getCurrentPosition());
-        boolean resumePlay = wantPlay;
-        boolean wasPrepared = prepared;
+        long resumePos = exo.isCurrentMediaItemLive() ? 0L : Math.max(0L, exo.getCurrentPosition());
+        boolean resumePlay = wantPlay, wasPrepared = prepared;
+        androidx.media3.common.PlaybackParameters speed = exo.getPlaybackParameters();
+        androidx.media3.common.TrackSelectionParameters choices = exo.getTrackSelectionParameters();
+        List<Object[]> tracks = chosenTracks(exo.getCurrentTracks(), choices);
+        // Before the tracks of an earlier rebuild were known, its own list still counts
+        if (tracks.isEmpty() && keepTracks != null) tracks = keepTracks;
         discardPlaybackEngine();
         if (resumeUrl == null) return;
         ensure();
         url = resumeUrl;
         prepared = wasPrepared;
         wantPlay = resumePlay;
-        MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
-        String l = resumeUrl.toLowerCase();
-        if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-        else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-        exo.setMediaItem(b.build());
-        if (resumePos > 0L) exo.seekTo(resumePos);
+        exo.setTrackSelectionParameters(choices.buildUpon().clearOverrides().build());
+        exo.setPlaybackParameters(speed);
+        keepTracks = tracks.isEmpty() ? null : tracks;
+        if (resumePos > 0L) exo.setMediaItem(mediaItem(resumeUrl), resumePos);
+        else exo.setMediaItem(mediaItem(resumeUrl));
         applyPlayback();
         exo.prepare();
+    }
+
+    // { type, the group's id in the file, index in the group }. The order of the groups depends on the renderers, the id does not.
+    private List<Object[]> keepTracks;
+    private static List<Object[]> chosenTracks(Tracks tracks, androidx.media3.common.TrackSelectionParameters choices) {
+        List<Object[]> out = new ArrayList<>();
+        for (Tracks.Group g : tracks.getGroups()) {
+            androidx.media3.common.TrackSelectionOverride o = choices.overrides.get(g.getMediaTrackGroup());
+            int index = o != null && !o.trackIndices.isEmpty() ? o.trackIndices.get(0) : -1;
+            // The sound that plays is kept even when nobody chose it: other renderers could prefer another track
+            if (index < 0 && g.getType() == C.TRACK_TYPE_AUDIO)
+                for (int i = 0; i < g.length; i++) if (g.isTrackSelected(i)) index = i;
+            if (index >= 0) out.add(new Object[]{g.getType(), g.getMediaTrackGroup().id, index});
+        }
+        return out;
+    }
+    private void restoreTracks(Tracks tracks) {
+        List<Object[]> kept = keepTracks;
+        if (kept == null || exo == null || tracks.getGroups().isEmpty()) return;
+        keepTracks = null;
+        androidx.media3.common.TrackSelectionParameters.Builder b = exo.getTrackSelectionParameters().buildUpon();
+        for (Tracks.Group g : tracks.getGroups())
+            for (Object[] k : kept)
+                if ((Integer) k[0] == g.getType() && g.getMediaTrackGroup().id.equals(k[1]) && (Integer) k[2] < g.length
+                        && (g.getType() != C.TRACK_TYPE_AUDIO || g.isTrackSupported((Integer) k[2], true)))
+                    b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), (Integer) k[2]));
+        exo.setTrackSelectionParameters(b.build());
     }
 
     void setAfrMode(String mode) {
@@ -1995,6 +2045,9 @@ final class Player {
             if (activeObjectRenderer != null) activeObjectRenderer.setEnabled(auraAtmos);
             isLiveStream = requestedIsLive;
             forcePcmDecode = false;
+            objectFailure = "";
+            keepTracks = null;
+            trackHasObjects = false;
             ensure();
             vadReset();
             dvP7Failed = false;
@@ -2013,13 +2066,9 @@ final class Player {
     void prepare() {
         ui.post(() -> {
             if (exo == null || url == null) return;
-            MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
-            String l = url.toLowerCase();
-            if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-            else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
             long startAt = initialStartMs;
-            if (startAt > 0L) exo.setMediaItem(b.build(), startAt);
-            else exo.setMediaItem(b.build());
+            if (startAt > 0L) exo.setMediaItem(mediaItem(url), startAt);
+            else exo.setMediaItem(mediaItem(url));
             applyPlayback();
             exo.prepare();
         });
@@ -2126,6 +2175,7 @@ final class Player {
         audio.clear(); text.clear(); video.clear();
         JSONArray all = new JSONArray(), cur = new JSONArray(), vids = new JSONArray();
         StringBuilder sum = new StringBuilder();
+        boolean objects = false;
         boolean anyAudio = false, audioOk = false;
         String badAudio = "";
         boolean anyVideo = false, videoOk = false;
@@ -2189,11 +2239,15 @@ final class Player {
                     if (f.label != null) extra.put("label", f.label);
                     JSONObject t = new JSONObject();
                     t.put("index", index); t.put("type", kind); t.put("extra_info", extra.toString());
+                    // The same track in another engine: this list's order depends on the decoders in the player
+                    t.put("file", grp.getMediaTrackGroup().id + "/" + i);
                     if (type != C.TRACK_TYPE_VIDEO) all.put(t);
                     if (grp.isTrackSelected(i)) cur.put(t);
+                    if (type == C.TRACK_TYPE_AUDIO && grp.isTrackSelected(i)) objects = AtmosTracks.hasObjects(f);
                 }
             }
         } catch (Exception ignored) {}
+        trackHasObjects = objects;
         tracksJson = all.toString();
         currentJson = cur.toString();
         try { JSONObject v = new JSONObject(); v.put("override", videoOverride); v.put("list", vids); videoJson = v.toString(); } catch (Exception ignored) {}
@@ -2374,11 +2428,14 @@ final class Player {
             if (exo == null) return;
             List<int[]> list = "AUDIO".equals(type) ? audio : text;
             if (index < 0 || index >= list.size()) return;
+            keepTracks = null;
             int[] gi = list.get(index);
             Tracks.Group grp = exo.getCurrentTracks().getGroups().get(gi[0]);
             exo.setTrackSelectionParameters(exo.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(grp.getType(), false)
                 .setOverrideForType(new TrackSelectionOverride(grp.getMediaTrackGroup(), gi[1])).build());
+            // Another audio track after one that could not be decoded: the player stopped on that error
+            if (grp.getType() == C.TRACK_TYPE_AUDIO && url != null && exo.getPlayerError() != null) exo.prepare();
         });
     }
     void subtitles(boolean on) {

@@ -113,7 +113,8 @@ public final class AndroidSoundstageChecks {
         // Bluetooth speaker vs headphone name fallback (never misclassify Marshall/Sonos headphones!)
         for (String hp : new String[] {
                 "AKG N700NC M2", "RIG 900 MAX", "Audeze Maxwell", "WH-1000XM5",
-                "Marshall Major IV", "Marshall Monitor II", "Sonos Ace",
+                "Marshall Major IV", "Marshall Monitor II", "Sonos Ace", "Bose SoundLink Around-Ear II",
+                "WF-1000XM5", "SteelSeries Arctis Nova 7", "INZONE H9",
                 "Bose QC Ultra Headphones", "AirPods Max", "Galaxy Buds2 Pro", "Bluetooth Audio", "" }) {
             check(!AudioRouter.isLikelyBluetoothSpeakerName(hp), "headphone not rejected: " + hp);
         }
