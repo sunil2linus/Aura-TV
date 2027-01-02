@@ -255,6 +255,13 @@
         return uhdPanel;
     }
     TV.canUhd = canUhd;
+    /* Buffer for 4K HDR converted to SDR: "4k" or "layout" (1080p). Without a choice in Settings, 4K on Shield only:
+       its GPU has the headroom, and the player lowers the buffer for a video that drops frames. */
+    TV.sdrRender = function () {
+        var v = TV.pref("sdr4kMode");
+        if (v === "4k" || v === "layout") return v;
+        try { return global.APLAndroid && global.APLAndroid.isShield && global.APLAndroid.isShield() ? "4k" : "layout"; } catch (e) { return "layout"; }
+    };
     TV.noUhd = function () { TV.save("no4k", 1); uhdPanel = false; };
     function streamInfo() {
         try {
@@ -399,7 +406,7 @@
             && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
         var wantSdr = wantExoSdr || !!(TV.WINDOWS && !opts.live);
         cur.sdr = wantSdr;
-        var wantSdr4k = !!(wantExoSdr && TV.pref("sdr4kMode") === "4k");
+        var wantSdr4k = !!(wantExoSdr && TV.sdrRender() === "4k");
         var rawSdrColor = wantSdr ? TV.pref("sdrColorMode") : null;
         var sdrGamut = (rawSdrColor === "p3" || rawSdrColor === "bt2020" || (TV.WINDOWS && rawSdrColor === "bt2020_signaled")) ? rawSdrColor : "bt709";
         var wantSdrWide = !!(wantExoSdr && sdrGamut !== "bt709");

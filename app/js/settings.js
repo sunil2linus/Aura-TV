@@ -634,7 +634,7 @@
                 }
             });
             if (canSdr && engine === "exo_sdr" && global.APLAndroid.adjustTone && TV.tone) {
-                var sdr4k = TV.pref("sdr4kMode") === "4k" ? "4k" : "layout";
+                var sdr4k = TV.sdrRender(), sdr4kAuto = ["4k", "layout"].indexOf(TV.pref("sdr4kMode")) < 0;
                 var rawSdrColor = TV.pref("sdrColorMode");
                 var sdrColor = (rawSdrColor === "p3" || rawSdrColor === "bt2020") ? rawSdrColor : "bt709";
                 TV.tone.fields.forEach(function (field) {
@@ -671,12 +671,13 @@
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
                 playbackRows.push({
                     label: "SDR Render Resolution (Experimental)",
-                    value: sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout (Default)",
+                    value: sdr4kAuto ? (sdr4k === "4k" ? "Automatic (4K)" : "Automatic (1080p)") : sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout",
                     acc: "chevron",
-                    desc: "Controls the Media3 SurfaceHolder backing buffer for eligible 4K HDR/DV-base-layer SDR conversion on a physical 4K display. UI and overlays stay at 1920\u00d71080.",
+                    desc: "Controls the Media3 SurfaceHolder backing buffer for eligible 4K HDR/DV-base-layer SDR conversion on a physical 4K display. Automatic uses 4K on Shield TV and 1080p elsewhere, and returns to 1080p for a video that drops frames. UI and overlays stay at 1920\u00d71080.",
                     run: function () {
                         choose("SDR Render Resolution", "sdr4kMode", [
-                            ["layout", "1080p Layout (Default)"],
+                            ["auto", "Automatic (Default)"],
+                            ["layout", "1080p Layout"],
                             ["4k", "True 4K Buffer (3840\u00d72160)"]
                         ]);
                     }
@@ -1997,7 +1998,7 @@
             apkVersion: apkVersion(),
             variant: global.TV_VARIANT || "official",
             vodPlayer: TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
-            sdr4kMode: TV.pref("sdr4kMode") === "4k" ? "4k" : "layout",
+            sdr4kMode: TV.sdrRender ? TV.sdrRender() : "layout",
             sdr4kSdrMode: TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native",
             sdrColorMode: (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709",
             sdrScene: TV.pref("sdrScene") || "auto",
