@@ -35,11 +35,11 @@ REINSTALL = "1.0.1"  # minimum installed version: raise it when config.xml or se
 # Samsung screens with APL TV 1.0.3 or older only read the top-level "reinstall" (= Samsung's).
 # The minimum native version. Every release builds a full APK so older devices can skip
 # intermediate versions. Devices already meeting this minimum can use the smaller web update.
-ANDROID_PACKAGE = "1.5.0.199"
+ANDROID_PACKAGE = "1.5.0.200"
 ANDROID_APK_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
-IOS_PACKAGE = "1.5.0.199"
+IOS_PACKAGE = "1.5.0.200"
 IOS_IPA_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
-WINDOWS_PACKAGE = "1.5.0.199"
+WINDOWS_PACKAGE = "1.5.0.200"
 WINDOWS_ZIP_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"
 PLATFORMS = {
     "tizen":   {"reinstall": REINSTALL},

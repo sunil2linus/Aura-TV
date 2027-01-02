@@ -96,6 +96,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         )
         self.playerEngine = pe
         br.player = pe
+        pe.onPip = { [weak self, weak br] on in
+            br?.pipChanged(on)
+            // The window was closed while the app was away: what its video still needed stops now.
+            if !on, UIApplication.shared.applicationState == .background { self?.stopForBackground() }
+        }
         observeVolume()
 
         makeWebView()
@@ -158,9 +163,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             "brightness": Double(brightnessLevel),
             "volume": Double(AVAudioSession.sharedInstance().outputVolume),
             "debridStatus": DebridClient.statusJson(),
-            // The device may support it, the player does not yet: the page then shows no control for it.
-            "supportsPiP": false,
-            "inPiP": false,
+            "supportsPiP": AVPictureInPictureController.isPictureInPictureSupported(),
+            "inPiP": playerEngine?.pipActive ?? false,
             "duration": 0,
             "position": 0,
             "tracks": "[]",
@@ -530,6 +534,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         stopKeyRepeat()
         webView?.evaluateJavaScript("window.TV&&TV.shelfNow&&TV.shelfNow()", completionHandler: nil)
         resetBrightness()
+        // The floating window and AirPlay go on, also with a video that comes through the helper.
+        if playerEngine?.playsElsewhere == true { return }
+        stopForBackground()
+    }
+
+    private func stopForBackground() {
         playerEngine?.suspend()
         if !HelperServer.shared.isTimeshiftActive {
             HelperServer.shared.pauseForBackground()

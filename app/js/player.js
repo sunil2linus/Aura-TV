@@ -592,6 +592,8 @@
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_IS_LIVE", opts.live ? "1" : "0"); } catch (e) {}
+                // A portal's link plays once: the player must not look into it first
+                if (TV.IOS && /^stalker:/.test(opts._via || "")) try { av.setStreamingProperty("AURA_ONE_USE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || (TV.WINDOWS ? "auto" : "off")); } catch (e) {}
                 if (wantSdr) {
                     if (wantExoSdr) {

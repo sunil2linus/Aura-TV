@@ -124,6 +124,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 traktAuthAsync: function (reqId, authUrl, scheme) { post("traktAuthAsync", [reqId | 0, String(authUrl || ""), String(scheme || "auratv")]); },
                 supportsPiP: function () { return !!S.supportsPiP; },
                 isInPiP: function () { return !!S.inPiP; },
+                setAutoPiPEnabled: function (on) { post("setAutoPiPEnabled", [!!on]); },
                 supportsCatalogScan: function () { return false; },
                 catalogScan: function () {},
                 isCatalogScanRunning: function () { return false; },
@@ -266,6 +267,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             player?.selectVideo(index: (args.first as? NSNumber)?.intValue ?? -1)
         case "audioDelay":
             player?.setAudioDelay(ms: (args.first as? NSNumber)?.intValue ?? 0)
+        case "setAutoPiPEnabled": player?.setAutoPip((args.first as? Bool) ?? false)
         case "suspend": player?.suspend()
         case "restore": player?.restore()
 
@@ -460,6 +462,11 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     func pushSync(_ patch: [String: Any]) {
         let json = VodTrace.jsonString(patch)
         eval("window.__aplSync&&__aplSync(\(json))")
+    }
+
+    func pipChanged(_ on: Bool) {
+        pushSync(["inPiP": on])
+        eval("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(\(on))")
     }
 
     private func replyAuraCb(reqId: Int, payload: String) {

@@ -1405,5 +1405,12 @@ window.TV_LANG_ES = {
     "from the film (MaxCLL)": "según la película (MaxCLL)",
     "from the film (mastering screen)": "según la película (pantalla de masterización)",
     "HLG reference": "referencia HLG",
-    "full range": "rango completo"
+    "full range": "rango completo",
+    "Apple Spatial Audio": "Audio espacial de Apple",
+    "Not used by this player": "Este reproductor no lo usa",
+    "Available on this output. iOS does not tell apps whether it is on.": "Disponible en esta salida. iOS no indica a las apps si está activado.",
+    "Not available on this output": "No disponible en esta salida",
+    "Apple's player": "Reproductor de Apple",
+    "Left because of the sound delay": "Se dejó de usar por el retardo del sonido",
+    "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Cualquier retardo distinto de 0 desactiva el reproductor de Apple y, con él, el Atmos de las películas MP4 y HLS. Con 0 se vuelve a usar a partir de la próxima película."
 };

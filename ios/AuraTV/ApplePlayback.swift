@@ -3,71 +3,90 @@ import KSPlayer
 
 /// Finds MP4 and HLS movies with Dolby Digital Plus audio. Apple's player keeps their Atmos objects;
 /// FFmpeg only decodes them to ordinary channels. MKV and TS files never qualify: AVPlayer can't open them.
+/// Everything else about a link (its kind, its first bytes, its playlist) is read in MediaProbe.
 enum ApplePlayback {
     struct Plan {
         // File-level availability cannot identify the selected language.
         let atmosTrackIDs: Set<CMPersistentTrackID>
         let hls: Bool
+        /// For a link whose name and server do not tell Apple's player what it is (iOS 17 and later).
+        var mime: String?
     }
 
-    private static let files: Set<String> = ["mp4", "m4v", "mov"]
+    static let sniffBytes = 64 * 1024
+    static let sniffSeconds: TimeInterval = 1.5
 
-    static func isHLS(_ url: URL) -> Bool { kind(url) == "m3u8" }
-
-    /// The name can be in the path or, on some debrid links, in the query.
-    private static func kind(_ url: URL) -> String {
-        let ext = url.pathExtension.lowercased()
-        if !ext.isEmpty && ext.count <= 4 { return ext }
-        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
-            let ext = ((item.value ?? "") as NSString).pathExtension.lowercased()
-            if files.contains(ext) || ext == "m3u8" { return ext }
-        }
-        return ""
-    }
-
+    /// A link is looked at when its name says MP4 or HLS, or says nothing. One that works only once never is.
     static func worthProbing(_ url: URL) -> Bool {
-        guard url.scheme == "http" || url.scheme == "https" else { return false }
-        let ext = kind(url)
-        return files.contains(ext) || ext == "m3u8"
+        guard url.scheme == "http" || url.scheme == "https", !MediaKind.worksOnce(url) else { return false }
+        return MediaKind.named(url) != .other
     }
 
     static func probe(_ url: URL, avOptions: [String: Any]) async -> Plan? {
-        if isHLS(url) { return await probeHLS(url, avOptions: avOptions) }
-        let asset = AVURLAsset(url: url, options: avOptions)
-        defer { asset.cancelLoading() }
-        do {
-            let tracks = try await asset.load(.tracks)
-            guard let video = tracks.first(where: { $0.mediaType == .video }),
-                  try await video.load(.isPlayable) else { return nil }
-            var dolby = false
-            var atmosTrackIDs = Set<CMPersistentTrackID>()
-            for track in tracks where track.mediaType == .audio {
-                let formats = try await track.load(.formatDescriptions)
-                guard let format = formats.first(where: { isDolbyDigitalPlus($0) }),
-                      try await track.load(.isPlayable) else { continue }
-                dolby = true
-                if hasAtmos(format) { atmosTrackIDs.insert(track.trackID) }
-            }
-            guard dolby else { return nil }
-            return Plan(atmosTrackIDs: atmosTrackIDs, hls: false)
-        } catch {
+        let headers = avOptions["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String] ?? [:]
+        switch MediaKind.named(url) {
+        case .hls?:
+            guard let answer = await BoundedFetch.start(url, headers: headers, limit: 256 * 1024, seconds: 4, range: false) else { return nil }
+            return plan(playlist: answer, mime: nil)
+        case .mp4?:
+            return await probeFile(url, avOptions: avOptions, mime: nil)
+        case .other?, .unknown?:
             return nil
+        case nil:
+            guard let answer = await BoundedFetch.start(url, headers: headers, limit: sniffBytes, seconds: sniffSeconds, range: true, enough: {
+                let kind = MediaKind.read($0)
+                return kind == .mp4 || kind == .other
+            }) else { return nil }
+            let kind = MediaKind.read(answer.data)
+            VodTrace.log("KSP", "unnamed link holds \(kind.rawValue)")
+            guard kind == .hls || kind == .mp4 else { return nil }
+            // Apple's player goes by the server's type or the name. Before iOS 17 it can't be told otherwise.
+            var mime: String?
+            if MediaKind.answered(mime: answer.mime, filename: nil) != kind {
+                guard #available(iOS 17.0, *) else { return nil }
+                mime = kind == .hls ? "application/vnd.apple.mpegurl" : "video/mp4"
+            }
+            return kind == .hls ? plan(playlist: answer, mime: mime) : await probeFile(url, avOptions: avOptions, mime: mime)
         }
     }
 
-    private static func probeHLS(_ url: URL, avOptions: [String: Any]) async -> Plan? {
-        var request = URLRequest(url: url, timeoutInterval: 4)
-        for (name, value) in avOptions["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String] ?? [:] {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: data.prefix(1_000_000), encoding: .utf8),
-              text.contains("#EXT-X-STREAM-INF"),
-              text.range(of: "CODECS=\"[^\"]*ec-3", options: [.regularExpression, .caseInsensitive]) != nil
-        else { return nil }
+    /// The options Apple's player opens this plan with.
+    static func options(_ avOptions: [String: Any], mime: String?) -> [String: Any] {
+        guard #available(iOS 17.0, *), let mime else { return avOptions }
+        return avOptions.merging([AVURLAssetOverrideMIMETypeKey: mime]) { _, new in new }
+    }
+
+    private static func plan(playlist: BoundedFetch.Answer, mime: String?) -> Plan? {
+        guard HLSMaster.offersDolbyPlus(playlist.data, complete: playlist.complete) else { return nil }
         // A master playlist can offer JOC in one rendition and stereo in another.
-        return Plan(atmosTrackIDs: [], hls: true)
+        return Plan(atmosTrackIDs: [], hls: true, mime: mime)
+    }
+
+    private static func probeFile(_ url: URL, avOptions: [String: Any], mime: String?) async -> Plan? {
+        let asset = AVURLAsset(url: url, options: options(avOptions, mime: mime))
+        defer { asset.cancelLoading() }
+        return await withTaskCancellationHandler {
+            do {
+                let tracks = try await asset.load(.tracks)
+                guard let video = tracks.first(where: { $0.mediaType == .video }),
+                      try await video.load(.isPlayable) else { return nil }
+                var dolby = false
+                var atmosTrackIDs = Set<CMPersistentTrackID>()
+                for track in tracks where track.mediaType == .audio {
+                    let formats = try await track.load(.formatDescriptions)
+                    guard let format = formats.first(where: { isDolbyDigitalPlus($0) }),
+                          try await track.load(.isPlayable) else { continue }
+                    dolby = true
+                    if hasAtmos(format) { atmosTrackIDs.insert(track.trackID) }
+                }
+                guard dolby else { return nil }
+                return Plan(atmosTrackIDs: atmosTrackIDs, hls: false, mime: mime)
+            } catch {
+                return nil
+            }
+        } onCancel: {
+            asset.cancelLoading()
+        }
     }
 
     @MainActor

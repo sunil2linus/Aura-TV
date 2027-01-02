@@ -1457,6 +1457,9 @@
         if (s.surround && s.surround.running) row(T("Aura Surround"), [acLabel, +s.surround.channels === 8 ? "7.1" : "5.1"].filter(Boolean).join(" ") +
             (s.surround.channels && s.audioAtmos ? " (" + T("without the Atmos objects") + ")" : "") + " → Aura Surround → " + T("Headphones") + " 2.0");
         else if (s.surround && s.surround.requested) row(T("Aura Surround"), TV.surround.why(s.surround));
+        if (TV.IOS && s.spatial) row(T("Apple Spatial Audio"), !s.spatial.path ? T("Not used by this player") :
+            s.spatial.output ? T("Available on this output. iOS does not tell apps whether it is on.") : T("Not available on this output"));
+        if (TV.IOS && s.appleLeft === "audio_delay") row(T("Apple's player"), T("Left because of the sound delay"));
         row("Audio delivery", s.audioDelivery);
         row("Atmos metadata", s.audioMetadata || (s.audioAtmos ? "Output unverified" : ""));
         row("Headphone bass", s.audioBass);
