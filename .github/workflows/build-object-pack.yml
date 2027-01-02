@@ -1,0 +1,60 @@
+name: Aura TV Atmos headphone pack
+
+# Builds the optional GPL pack that the Android app offers under Settings > Audio, and publishes it
+# with its source on its own release. A published pack never changes: the app pins its hashes. A new
+# build needs a new version in tools/object-pack/build.sh, notices.py, ObjectAudioPack.java and below.
+on:
+  workflow_dispatch:
+  push:
+    branches: [aura-tv, "claude/**"]
+    paths:
+      - "tools/object-pack/**"
+      - "tools/make-object-pack.py"
+      - "android/app/src/main/cpp/aura_objects.c"
+      - "android/app/src/main/java/com/knikt/apltv/ObjectAudioPack.java"
+      - ".github/workflows/build-object-pack.yml"
+
+concurrency:
+  group: aura-object-pack
+
+permissions:
+  contents: write
+
+env:
+  TAG: aura-objects-android-v1
+  PACK: aura-objects-android-arm64-v1
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build from the pinned sources
+        run: |
+          tools/object-pack/build.sh dist
+          python3 tools/make-object-pack.py pins "dist/$PACK.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-object-pack
+          path: dist/*
+      - name: Publish once
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "$TAG is already published and stays as it is"
+            exit 0
+          fi
+          # Only the very files the app pins: a rebuild gives the same ones
+          if ! python3 tools/make-object-pack.py check "dist/$PACK.zip"; then
+            echo "::warning::Not published: ObjectAudioPack.java does not pin this build"
+            exit 0
+          fi
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Atmos headphone pack for Android (v1)" \
+            --notes "Optional download used by Aura TV for Android: renders Dolby Atmos tracks for headphones. Contains Omniphony v0.8.0 and harletty-bridge v0.10.0, GPL-3.0-or-later, with their complete source in the -source.tar.xz file. Install it from Settings > Audio & Subtitles in the app, not by hand." \
+            "dist/$PACK.zip" "dist/$PACK-source.tar.xz" "dist/SHA256SUMS-$PACK.txt"

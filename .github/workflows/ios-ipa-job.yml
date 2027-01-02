@@ -1,0 +1,79 @@
+name: Aura TV iOS build on one runner
+
+# Called by build-ios-ipa.yml, once per kind of Mac until one of them takes the job.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+    outputs:
+      started:
+        description: "true once a Mac picked the job up, whatever happened afterwards"
+        value: ${{ jobs.ipa.outputs.started }}
+      done:
+        description: "true when the package was built (and published, on aura-tv)"
+        value: ${{ jobs.ipa.outputs.done }}
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      done: ${{ steps.done.outputs.done }}
+    steps:
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow and XcodeGen
+        run: |
+          python3 -m pip install --quiet pillow
+          which xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodebuild -version
+
+      - name: Run shared web and iOS bridge checks
+        run: python3 tools/qa/run.py unit --jobs 4
+
+      - run: npm ci --prefix tools/ios-pairing --ignore-scripts --no-audit --no-fund
+
+      - name: Build Aura TV iOS IPA (unsigned)
+        run: python3 tools/make-ios.py --release --build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-tv-ios
+          path: |
+            dist/aura-tv-ios.ipa
+            dist/SHA256SUMS-ipa.txt
+
+      - name: GitHub Release "aura-tv-ios-latest"
+        if: github.ref == 'refs/heads/aura-tv'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml).$(cat app/fork-version.txt)"
+          # GitHub sometimes answers 500 here, after the whole build has passed.
+          retry() { for wait in 10 30 60; do "$@" && return 0; echo "Retrying in $wait s"; sleep "$wait"; done; "$@"; }
+          if ! gh release view aura-tv-ios-latest > /dev/null 2>&1; then
+            retry gh release create aura-tv-ios-latest --title "Aura TV for iPhone & iPad" --notes "Aura TV iOS unsigned IPA for SideStore, AltStore, and Sideloadly (wraps the same app/ web bundle with KSPlayer & on-device debrid/scrapers)."
+          fi
+          # A build that waited for a Mac can finish after a newer one. Never replace the newer package.
+          live="$(retry gh release view aura-tv-ios-latest --json body --jq .body | sed -n 's/^Aura TV \([0-9][0-9.]*\) for.*/\1/p' | head -1)"
+          newest="$(printf '%s\n%s\n' "$live" "$version" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)"
+          if [ -n "$live" ] && [ "$newest" != "$version" ]; then
+            echo "::notice::$live is already published, so $version was not."
+            exit 0
+          fi
+          retry gh release upload aura-tv-ios-latest dist/aura-tv-ios.ipa dist/SHA256SUMS-ipa.txt --clobber
+          retry gh release edit aura-tv-ios-latest --notes "Aura TV $version for iPhone & iPad (iOS 15+, unsigned IPA for SideStore / AltStore / Sideloadly). Built from $GITHUB_SHA."
+
+      - id: done
+        run: echo "done=true" >> "$GITHUB_OUTPUT"

@@ -60,6 +60,7 @@ def main():
         ("tools/SdrFormatChecks.java", "com.knikt.apltv.SdrFormatChecks"),
         ("tools/InstallerChecks.java", "com.knikt.apltv.InstallerChecks"),
         ("tools/AndroidSoundstageChecks.java", "com.knikt.apltv.AndroidSoundstageChecks"),
+        ("tools/AtmosTracksChecks.java", "com.knikt.apltv.AtmosTracksChecks"),
     ]
     with tempfile.TemporaryDirectory() as out_dir:
         sources = [str(ROOT / src) for src, _ in checks]

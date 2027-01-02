@@ -17,13 +17,15 @@
             objectAudioTimer = null;
             var status = {};
             try { status = JSON.parse(global.APLAndroid.audioStatus()); } catch (e) {}
-            if (status.objectPack === "installing") {
+            if (status.objectPack === "installing" || status.objectPack === "checking") {
                 objectAudioTimer = setTimeout(checkPack, 1500);
                 return;
             }
-            TV.toast(status.objectPack === "ready"
+            if (TV.WINDOWS) TV.toast(status.objectPack === "ready"
                 ? "Headphone pack installed. Select Atmos objects in Windows Audio Output."
                 : "Headphone pack unavailable. Retry in Audio settings.");
+            else if (status.objectPack === "ready") TV.toast("Atmos headphone pack installed. It starts with the next video.");
+            else if (status.objectPack !== "available") TV.toast("Atmos headphone pack: " + (status.objectPack || "unavailable") + ". Retry in Audio settings.");
             if (visible && pages.length) redraw();
         }, 1500);
     }
@@ -634,7 +636,7 @@
                 }
             });
             if (canSdr && engine === "exo_sdr" && global.APLAndroid.adjustTone && TV.tone) {
-                var sdr4k = TV.pref("sdr4kMode") === "4k" ? "4k" : "layout";
+                var sdr4k = TV.sdrRender(), sdr4kAuto = ["4k", "layout"].indexOf(TV.pref("sdr4kMode")) < 0;
                 var rawSdrColor = TV.pref("sdrColorMode");
                 var sdrColor = (rawSdrColor === "p3" || rawSdrColor === "bt2020") ? rawSdrColor : "bt709";
                 TV.tone.fields.forEach(function (field) {
@@ -671,12 +673,13 @@
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
                 playbackRows.push({
                     label: "SDR Render Resolution (Experimental)",
-                    value: sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout (Default)",
+                    value: sdr4kAuto ? (sdr4k === "4k" ? "Automatic (4K)" : "Automatic (1080p)") : sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout",
                     acc: "chevron",
-                    desc: "Controls the Media3 SurfaceHolder backing buffer for eligible 4K HDR/DV-base-layer SDR conversion on a physical 4K display. UI and overlays stay at 1920\u00d71080.",
+                    desc: "Controls the Media3 SurfaceHolder backing buffer for eligible 4K HDR/DV-base-layer SDR conversion on a physical 4K display. Automatic uses 4K on Shield TV and 1080p elsewhere, and returns to 1080p for a video that drops frames. UI and overlays stay at 1920\u00d71080.",
                     run: function () {
                         choose("SDR Render Resolution", "sdr4kMode", [
-                            ["layout", "1080p Layout (Default)"],
+                            ["auto", "Automatic (Default)"],
+                            ["layout", "1080p Layout"],
                             ["4k", "True 4K Buffer (3840\u00d72160)"]
                         ]);
                     }
@@ -963,12 +966,13 @@
             var andMode = TV.pref(modeKey) || "auto";
             var outputChoices = [["auto", "Automatic (Recommended)"], ["stereo", TV.IOS ? "Prefer stereo" : "Stereo PCM"]];
             if (!TV.IOS) outputChoices.push(["pcm", "Decode to PCM"]);
+            else if (global.APLAndroid.supportsApplePlayer) outputChoices.push(["spatial", "Apple Spatial Audio (Experimental)"], ["compat", "Compatibility (No Atmos)"]);
             if (andObjReady) outputChoices.splice(1, 0, ["objects", "Atmos objects (Headphones · Binaural)"]);
             var outputChoice = outputChoices.filter(function (x) { return x[0] === andMode; })[0] || outputChoices[0];
             audioRows.push({
                 label: "Audio Output", value: outputChoice[1], acc: "chevron",
-                desc: TV.IOS ? "iOS chooses the route and channel count. Stereo requests two channels where supported. Applies on next play." :
-                    andObjReady ? "Automatic uses Atmos object binaural rendering on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to force binaural rendering on any output, or PCM/Stereo for standard decoding." :
+                desc: TV.IOS ? "Automatic plays Dolby Digital Plus and Atmos in MP4 and HLS with Apple's player. MKV Atmos plays as ordinary surround. Apple Spatial Audio places that surround sound around you on supported AirPods, headphones and speakers, without the Atmos objects. Compatibility never uses Apple's player first. Stereo requests two channels where supported. Applies on next play." :
+                    andObjReady ? "Automatic plays Dolby Atmos tracks as 3D sound on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to do so on any output, or PCM/Stereo for standard decoding." :
                     "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
                 run: function () {
                     choose("Audio Output", modeKey, outputChoices, function () {
@@ -976,6 +980,25 @@
                     });
                 }
             });
+            if (!TV.IOS && !andObjReady && global.APLAndroid && global.APLAndroid.installObjectPack &&
+                    andStatus.objectPack && andStatus.objectPack !== "unavailable") {
+                var packBusy = andStatus.objectPack === "installing" || andStatus.objectPack === "checking";
+                var packLimit = andStatus.objectPackLimit;
+                if (packBusy) watchObjectPack();
+                audioRows.push({
+                    label: "Atmos headphone pack",
+                    value: packLimit ? "Not supported" : andStatus.objectPack === "installing" ? "Downloading…" : packBusy ? "Checking…" :
+                        andStatus.objectPack === "available" ? "Install · 8 MB" : "Retry · " + andStatus.objectPack,
+                    acc: packLimit ? "" : "chevron",
+                    desc: packLimit ? (packLimit === "api_below_29" ? "Atmos for headphones needs Android 10 or newer." :
+                            packLimit === "not_arm64" ? "Atmos for headphones needs a 64-bit Android system. This device runs a 32-bit one." :
+                            "Atmos for headphones needs a faster processor or more memory than this device has.") :
+                        "Optional Omniphony and Harletty components (GPL-3.0). Plays Dolby Atmos tracks as 3D sound on headphones. Other tracks and HDMI receivers keep their normal sound. Automatic uses it once installed.",
+                    run: function () {
+                        if (!packBusy && !packLimit && global.APLAndroid.installObjectPack()) { watchObjectPack(); redraw(); }
+                    }
+                });
+            }
             if (andObjReady && (andMode === "auto" || andMode === "objects") && TV.audioStage) {
                 var aStFields = TV.audioStage.fields;
                 var aStVals = TV.audioStage.values();
@@ -1997,7 +2020,7 @@
             apkVersion: apkVersion(),
             variant: global.TV_VARIANT || "official",
             vodPlayer: TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
-            sdr4kMode: TV.pref("sdr4kMode") === "4k" ? "4k" : "layout",
+            sdr4kMode: TV.sdrRender ? TV.sdrRender() : "layout",
             sdr4kSdrMode: TV.pref("sdr4kSdrMode") === "supersample" ? "supersample" : "native",
             sdrColorMode: (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709",
             sdrScene: TV.pref("sdrScene") || "auto",

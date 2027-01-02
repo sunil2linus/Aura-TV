@@ -1,6 +1,6 @@
 // Native JNI bridge for Aura TV Android/Shield TV object-based Atmos headphone rendering.
-// Compiled only for optional local arm64-v8a Shield builds (never shipped with GPL binaries
-// in public release APKs). Never accepts a library path from media metadata.
+// Part of the optional headphone pack (tools/object-pack) and of local Shield builds, never of the
+// public APK. Never accepts a library path from media metadata.
 #include <jni.h>
 #include <math.h>
 #include <stdatomic.h>

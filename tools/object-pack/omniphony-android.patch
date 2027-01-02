@@ -1,0 +1,57 @@
+diff --git a/omniphony-renderer/orender_engine/src/bridge_loader.rs b/omniphony-renderer/orender_engine/src/bridge_loader.rs
+index b8a03b59..cfdcc954 100644
+--- a/omniphony-renderer/orender_engine/src/bridge_loader.rs
++++ b/omniphony-renderer/orender_engine/src/bridge_loader.rs
+@@ -662,6 +662,38 @@ fn check_bridge_header(path: &Path) -> Result<()> {
+ /// check resolved and found closed to other accounts from the root down, so
+ /// that nothing they do between the check and the load changes the file.
+ fn ensure_trusted_library(path: &Path) -> Result<PathBuf> {
++    // Aura TV, Android: an app's private folder sits under /data, which belongs to the
++    // system account, so the folder check below refuses every path an app can install to.
++    // Accept only the exact bridge this engine was built with, read-only and owned by this
++    // app, and pass the same open inode to the dynamic loader.
++    #[cfg(target_os = "android")]
++    if path.file_name() == Some(std::ffi::OsStr::new("libharletty_dolby_bridge.so")) {
++        use std::io::Read;
++        use std::os::unix::{fs::MetadataExt, io::AsRawFd};
++        // One open copy for the life of the process, however many titles are played.
++        static PINNED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
++        let mut pinned_slot = PINNED.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some(pinned) = pinned_slot.as_ref() {
++            return Ok(pinned.clone());
++        }
++        let expected = include_bytes!(env!("AURA_PINNED_BRIDGE"));
++        let mut file = std::fs::File::open(path)?;
++        let meta = file.metadata()?;
++        let private_copy = meta.mode() & 0o222 == 0 && meta.uid() == unsafe { libc::geteuid() };
++        let apk_copy = path.starts_with("/data/app") && meta.mode() & 0o022 == 0
++            && (meta.uid() == 1000 || meta.uid() == 0);
++        if !meta.is_file() || !(private_copy || apk_copy) || meta.len() != expected.len() as u64 {
++            bail!("the bridge must be a read-only copy owned by this app");
++        }
++        let mut bytes = Vec::new();
++        file.read_to_end(&mut bytes)?;
++        if bytes.as_slice() != expected.as_slice() { bail!("not the bridge this engine was built with"); }
++        let pinned = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
++        // The library stays loaded until the process ends, and so does this descriptor.
++        std::mem::forget(file);
++        *pinned_slot = Some(pinned.clone());
++        return Ok(pinned);
++    }
+     match sys::trust::trusted_library(path) {
+         Ok(Ok(trusted)) => Ok(trusted),
+         Ok(Err(reason)) => bail!("refusing to load bridge {}: {reason}", path.display()),
+diff --git a/omniphony-renderer/orender_engine/src/head_tracker/resolve.rs b/omniphony-renderer/orender_engine/src/head_tracker/resolve.rs
+index 67995b5b..cfa5ba25 100644
+--- a/omniphony-renderer/orender_engine/src/head_tracker/resolve.rs
++++ b/omniphony-renderer/orender_engine/src/head_tracker/resolve.rs
+@@ -405,6 +405,9 @@ fn may_execute(path: &Path) -> bool {
+                 libc::AT_FDCWD,
+                 c_path.as_ptr(),
+                 libc::X_OK,
++                #[cfg(target_os = "android")]
++                0x200, // AT_EACCESS in the Android NDK linux/fcntl.h
++                #[cfg(not(target_os = "android"))]
+                 libc::AT_EACCESS,
+             ) == 0
+         }

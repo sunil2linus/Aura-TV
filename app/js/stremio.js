@@ -1944,9 +1944,12 @@
         n += qMap[q] || 4;
         var isDv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t);
         var isDvP7 = isDv && (/\b(profile[\s._-]*7|dv[\s._-]*p7|p7|fel|mel)\b/i.test(t) || /\bremux\b/i.test(t)) && !/\b(profile[\s._-]*[58]|dv[\s._-]*p[58]|p[58])\b/i.test(t);
-        if (isDvP7) n -= 8;
+        // Android falls back to the HDR10 layer of a P7 disc and Windows maps it: no penalty there
+        if (isDvP7 && (!TV.ANDROID || TV.IOS)) n -= 8;
         else if (isDv) n += 4;
         else if (/(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t)) n += 2;
+        // An untouched disc copy beats a web release or re-encode of the same resolution, never a higher resolution
+        if (REMUX_RE.test(t) && !/web[\s._-]*(?:dl|rip)|hdtv/i.test(t)) n += 7;
         if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
         var stStatus = statusTextOf(x);
         if (!UNCACHED_RE.test(stStatus) && CACHED_RE.test(stStatus)) n += 8;    // verified instant cached stream over unverified
@@ -1979,6 +1982,7 @@
         if (TV.canUhd && !TV.canUhd() && q === "2160p") n -= 18;
         return n;
     }
+    var REMUX_RE = /(?:^|[^a-z0-9])(?:bd|br|uhd|blu[\s._-]?ray)?remux(?=$|[^a-z0-9])/i;
     var UNCACHED_RE = /\b(download|uncached|not cached)\b|\u23F3/i;
     var CACHED_RE = /\u26A1|\u2705|\[(?:RD|TB|AD|PM|DL|ED|OC|PK|DB|TR)\s*(?:\+|\u26A1)\]|\b(?:instant|cached)\b/i;
     function statusTextOf(x) {

@@ -116,7 +116,7 @@ final class Player {
             ObjectAudioRenderer obj = activeObjectRenderer;
             boolean objActive = obj != null && obj.isActive();
             int objCount = objActive ? obj.getObjectCount() : 0;
-            boolean atmos = MimeTypes.AUDIO_E_AC3_JOC.equals(source.sampleMimeType) ||
+            boolean atmos = AtmosTracks.hasObjects(source) ||
                 (source.label != null && source.label.toLowerCase(java.util.Locale.ROOT).contains("atmos")) ||
                 (objActive && objCount > 0);
             if (atmos) o.put("audioAtmos", true);
@@ -267,7 +267,6 @@ final class Player {
     String audioStatusJson() {
         try {
             ObjectAudioRenderer.Capability cap = ObjectAudioRenderer.probeCapability(act);
-            boolean avail = cap.librariesReady;
             AudioRouter.Profile prof = AudioRouter.getCached(act);
             ObjectAudioRenderer obj = activeObjectRenderer;
             boolean objActive = obj != null && obj.isActive();
@@ -277,7 +276,8 @@ final class Player {
             o.put("endpointName", prof.deviceName);
             o.put("routeKind", prof.routeKind);
             o.put("isHeadphones", prof.isHeadphones);
-            o.put("objectPack", avail ? "ready" : "unavailable");
+            o.put("objectPack", ObjectAudioRenderer.packStatus(act));
+            o.put("objectPackLimit", ObjectAudioRenderer.packLimit(act));
             o.put("autoCapable", cap.objectCapable);
             o.put("combinedCapable", cap.combinedSdrAndObjectCapable);
             o.put("capabilityReason", cap.reason);
@@ -1357,7 +1357,7 @@ final class Player {
             .setAudioAttributes(MEDIA_ATTRS, !suspended)
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(http, engineUsedObjects ? new AtmosTracks(ex) : ex))
             .setLoadControl(load)
             .build();
         applyExoAfrStrategy();

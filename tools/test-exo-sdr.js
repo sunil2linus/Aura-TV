@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/../app/js/player.js", "utf8");
 const noop = () => {};
-function trial(preference, live, available, extraPrefs, windows = false, brightness = false) {
+function trial(preference, live, available, extraPrefs, windows = false, brightness = false, shield = false) {
     let current;
     const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
@@ -22,6 +22,7 @@ function trial(preference, live, available, extraPrefs, windows = false, brightn
     const TV = {ANDROID:true, WINDOWS:windows, pref:k => prefs[k] === undefined ? null : prefs[k], onPref:noop, load:(k,d)=>d,
         setPref:(k,v)=>{prefs[k]=v;}, save:noop, log:noop, toast:noop, t:s=>s};
     const window = {TV, webapis:{avplay:av}, APLAndroid: available == null ? {} : {supportsExoSdr:()=>available}};
+    if (shield) window.APLAndroid.isShield = () => true;
     if (brightness) window.APLAndroid.supportsSdrBrightness = () => true;
     if (windows) window.APLAndroid.stats = () => JSON.stringify({
         winPicture:current.AURA_WIN_PICTURE, winBaseLayer:current.AURA_WIN_BASE_LAYER === "1"
@@ -98,6 +99,11 @@ assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"vivid",sdrQuality:"pro"}).o
 assert.equal(trial("exo_sdr",false,true,{sdrEnhance:"cinema",sdrQuality:"perf"}).opens[0].AURA_SDR_TONE, "auto,75,0,22,0,0,50,50,40,60,perf");
 assert.equal(trial("exo_sdr",false,true).opens[0].AURA_SDR_UHD_MODE, "native");
 assert.equal(trial("exo_sdr",false,true,{sdr4kSdrMode:"supersample"}).opens[0].AURA_SDR_UHD_MODE, "supersample");
+// 4K rendering is automatic on Shield. A saved choice always wins.
+for (const [shield, pref, want] of [[true, undefined, "1"], [true, "auto", "1"], [true, "layout", "0"],
+        [false, undefined, "0"], [false, "auto", "0"], [false, "4k", "1"]]) {
+    assert.equal(trial("exo_sdr", false, true, pref ? { sdr4kMode: pref } : {}, false, false, shield).opens[0].AURA_SDR_4K, want);
+}
 const only4k = trial("exo_sdr", false, true, { sdr4kMode: "4k", sdrColorMode: "bt709", sdrWinColorMode: "wide" });
 assert.equal(only4k.opens[0].AURA_SDR_4K, "1");
 assert.equal(only4k.opens[0].AURA_SDR_GAMUT, "bt709");

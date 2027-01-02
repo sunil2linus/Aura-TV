@@ -11,6 +11,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Record hits, favorites, resume points and settings before an OTA. Verify them after restarting. On a test profile with limited space verify a rejected update leaves the working bundle usable.
 - [ ] Open an older test package with two newer releases. One Update press should install the latest compatible build. Check cancellation and retry.
 - [ ] Switch ExoPlayer and experimental playback. Check resume, subtitle timing, chapter preview, SDR/HDR, audio, cast drawer and Skip Intro visibility. Verify connection speed after playback.
+- [ ] Atmos on headphones: install the pack under Settings > Audio & Subtitles, then play a TrueHD Atmos and a Dolby Digital Plus Atmos film on USB or Bluetooth headphones. Stream Info shows Headphone rendering with an object count. Plain Dolby Digital Plus and TrueHD films must not show it. Restart the app and check it stays installed. Over HDMI the encoded track must still reach the receiver.
 - [ ] Check Live TV, Guide and Sports. Test 2x2 Multiview, audio focus and decoder release. Test account sync, profiles, first-run phone pairing and sign-out on disposable accounts.
 
 ## Android phones and tablets

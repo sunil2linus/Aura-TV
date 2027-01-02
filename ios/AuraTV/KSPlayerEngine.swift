@@ -5,7 +5,8 @@ import KSPlayer
 
 /// Native video engine wrapping KSPlayer (FFmpeg / KSMEPlayer + VideoToolbox hardware decoding)
 /// behind Aura TV's AVPlay-compatible JS event contract (__aplEvent / __aplSync).
-final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
+/// Movies with Dolby Digital Plus in MP4 or HLS start in Apple's player instead (see ApplePlayback).
+final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegibleOutputPushDelegate {
     private let container: UIView
     private let eventHandler: (String, String?) -> Void
     private let statePusher: ([String: Any]) -> Void
@@ -49,6 +50,18 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
     private var statsTimer: Timer?
 
+    // Apple's player
+    private var isLive = false
+    private var openToken = 0
+    private var plan: ApplePlayback.Plan?
+    private var appleFailed = Set<URL>()
+    private var appleTry: (url: URL, at: TimeInterval, moved: Bool)?
+    private var appleAudio: [AVMediaSelectionOption] = []
+    private var appleText: [AVMediaSelectionOption] = []
+    private var captionOutput: AVPlayerItemLegibleOutput?
+    private var lastAudioIndex = -1
+    private var replaced = false
+
     init(container: UIView,
          onEvent: @escaping (String, String?) -> Void,
          onSyncState: @escaping ([String: Any]) -> Void) {
@@ -66,6 +79,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     private var preferStereo = false
+    private var allowApplePlayer = true
+    private var preferSpatial = false
 
     private func applyOutputPreference() {
         let session = AVAudioSession.sharedInstance()
@@ -155,6 +170,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             sub.removeFromSuperview()
         }
         if let pView = layer.player.view {
+            pView.translatesAutoresizingMaskIntoConstraints = true
             pView.frame = container.bounds
             pView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             pView.contentMode = fillMode ? .scaleAspectFill : .scaleAspectFit
@@ -174,7 +190,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     func setPendingURL(_ urlStr: String) {
         // Stop callbacks from the previous item before the next prepare request.
         playerLayer?.delegate = nil
+        openToken += 1
         pendingURL = urlStr
+        isLive = false
         pendingUserAgent = nil
         pendingStartMs = 0
     }
@@ -194,6 +212,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             self.teardownLayer()
             self.configureAudioSession()
 
+            // A stream that Apple's player opened but never moved goes straight to FFmpeg on the next try.
+            if let last = self.appleTry, last.url == url, !last.moved,
+               ProcessInfo.processInfo.systemUptime - last.at > 10 { self.appleFailed.insert(url) }
+            self.appleTry = nil
             self.terminal = false
             self.currentURL = url
             self.prepared = false
@@ -211,10 +233,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             self.statsJson = "{}"
             self.pushMirror()
 
-            KSOptions.firstPlayerType = KSMEPlayer.self
-            KSOptions.secondPlayerType = KSAVPlayer.self
-            KSOptions.isAutoPlay = false
-            KSOptions.canStartPictureInPictureAutomaticallyFromInline = self.autoPipEnabled
+            self.setIdleDisabled(true)
 
             let options = KSOptions()
             options.hardwareDecode = true
@@ -227,19 +246,84 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 options.appendHeader(["User-Agent": ua])
             }
 
-            VodTrace.log("KSP", "open startMs=\(startMs)")
-            let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
-            self.playerLayer = layer
-            self.container.isHidden = false
-            self.attachPlayerView(of: layer)
-            self.applyLayout(viewportW: self.container.superview?.bounds.width ?? 1920,
-                             viewportH: self.container.superview?.bounds.height ?? 1080)
-            self.setupRemoteCommands()
-            layer.prepareToPlay()
-            self.setIdleDisabled(true)
-            self.startStatsTimer()
-            self.updateNowPlaying()
+            self.openToken += 1
+            let token = self.openToken
+            guard self.allowApplePlayer, !self.preferStereo, !self.isLive, self.audioDelayMs == 0,
+                  !self.appleFailed.contains(url), ApplePlayback.worthProbing(url) else {
+                self.start(url: url, options: options, plan: nil)
+                return
+            }
+            var decided = false
+            let decide: @MainActor (ApplePlayback.Plan?) -> Void = { [weak self] plan in
+                guard let self, !decided, token == self.openToken else { return }
+                decided = true
+                self.start(url: url, options: options, plan: plan)
+            }
+            let avOptions = options.avOptions
+            Task { @MainActor in decide(await ApplePlayback.probe(url, avOptions: avOptions)) }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                decide(nil)
+            }
         }
+    }
+
+    @MainActor
+    private func start(url: URL, options: KSOptions, plan: ApplePlayback.Plan?) {
+        self.plan = plan
+        if plan != nil {
+            KSOptions.firstPlayerType = KSAVPlayer.self
+            KSOptions.secondPlayerType = KSMEPlayer.self
+            options.isAccurateSeek = true
+            appleTry = (url, ProcessInfo.processInfo.systemUptime, false)
+        } else {
+            KSOptions.firstPlayerType = KSMEPlayer.self
+            KSOptions.secondPlayerType = KSAVPlayer.self
+        }
+        // iOS only spatializes surround sound (with head tracking) that reaches it through this renderer.
+        // KSPlayer reads the type when it creates the FFmpeg engine, also when that takes over from Apple's player.
+        if preferSpatial && !isLive {
+            KSOptions.audioPlayerType = AudioRendererPlayer.self
+        } else {
+            KSOptions.audioPlayerType = AudioEnginePlayer.self
+        }
+        KSOptions.isAutoPlay = false
+        KSOptions.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
+
+        VodTrace.log("KSP", "open engine=\(plan == nil ? "ffmpeg" : "apple") atmos=\(plan?.atmos == true) startMs=\(Int(options.startPlayTime * 1000))")
+        let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
+        playerLayer = layer
+        container.isHidden = false
+        attachPlayerView(of: layer)
+        applyLayout(viewportW: container.superview?.bounds.width ?? 1920,
+                    viewportH: container.superview?.bounds.height ?? 1080)
+        setupRemoteCommands()
+        layer.prepareToPlay()
+        if plan != nil, let apple = layer.player as? KSAVPlayer {
+            // KSAVPlayer sets its own audio session category when it is created.
+            try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
+            apple.player.appliesMediaSelectionCriteriaAutomatically = false
+            let token = openToken
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                guard let self, token == self.openToken, !self.prepared else { return }
+                self.leaveApplePlayer("start_timeout")
+            }
+        }
+        startStatsTimer()
+        updateNowPlaying()
+    }
+
+    /// Continues the same film in the FFmpeg engine from the current position.
+    @MainActor
+    private func leaveApplePlayer(_ reason: String) {
+        guard let layer = playerLayer, let url = currentURL, !terminal, layer.player is KSAVPlayer, plan != nil else { return }
+        VodTrace.log("KSP", "apple->ffmpeg \(reason)")
+        if positionMs > 0 { layer.options.startPlayTime = positionMs / 1000.0 }
+        let old = layer.player
+        old.delegate = nil
+        old.shutdown()
+        layer.player = KSMEPlayer(url: url, options: layer.options)
     }
 
     func play() {
@@ -274,6 +358,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     func close() {
+        openToken += 1
         pendingURL = nil
         playerLayer?.delegate = nil
         DispatchQueue.main.async { [weak self] in
@@ -360,6 +445,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         switch key {
         case "AURA_AUDIO_MODE":
             preferStereo = value == "stereo"
+            allowApplePlayer = value != "compat"
+            preferSpatial = value == "spatial"
+        case "AURA_IS_LIVE":
+            isLive = value == "1"
         case "AURA_START_MS":
             pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
         case "USER_AGENT":
@@ -376,7 +465,15 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     func selectTrack(type: String, index: Int) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let player = self.playerLayer?.player else { return }
-            if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
+            if type == "AUDIO" { self.lastAudioIndex = index }
+            if type == "AUDIO", self.appleAudio.indices.contains(index) {
+                self.selectApple(self.appleAudio[index], for: .audible)
+            } else if type == "TEXT", self.appleText.indices.contains(index) {
+                self.subtitlesEnabled = true
+                self.lastSubtitleIndex = index
+                self.clearCues()
+                self.selectApple(self.appleText[index], for: .legible)
+            } else if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
                 let track = self.audioTracks[index]
                 track.selectOn(player)
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
@@ -414,9 +511,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     private func renderCues(at time: TimeInterval) {
-        guard subtitlesEnabled, time.isFinite, captions.subtitle(currentTime: time) else { return }
+        guard plan == nil, subtitlesEnabled, time.isFinite, captions.subtitle(currentTime: time) else { return }
         captionImage.image = captions.parts.compactMap { $0.image }.first
-        let text = captions.parts.compactMap { $0.text?.string }.joined(separator: "\n")
+        emitCue(captions.parts.compactMap { $0.text?.string }.joined(separator: "\n"))
+    }
+
+    private func emitCue(_ text: String) {
         let json = VodTrace.jsonString([text])
         emit("subtitle", String(json.dropFirst().dropLast()))
     }
@@ -427,7 +527,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             self.subtitlesEnabled = on
             if !on {
                 self.clearCues()
+                if self.plan != nil { self.selectApple(nil, for: .legible) }
                 for track in self.textTracks where track.isEnabled { track.isEnabled = false }
+                self.refreshTracks()
+            } else if !self.appleText.isEmpty {
+                let idx = self.appleText.indices.contains(self.lastSubtitleIndex) ? self.lastSubtitleIndex : 0
+                self.lastSubtitleIndex = idx
+                self.selectApple(self.appleText[idx], for: .legible)
                 self.refreshTracks()
             } else if let player = self.playerLayer?.player, !self.textTracks.isEmpty {
                 let idx = (self.lastSubtitleIndex >= 0 && self.lastSubtitleIndex < self.textTracks.count) ? self.lastSubtitleIndex : 0
@@ -446,6 +552,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             guard let self = self else { return }
             self.audioDelayMs = clamped
             self.playerLayer?.options.videoDelay = -Double(clamped) / 1000.0
+            // Apple's player has no audio delay.
+            if clamped != 0 { self.leaveApplePlayer("audio_delay") }
         }
     }
 
@@ -477,6 +585,44 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         setIdleDisabled(false)
     }
 
+    // MARK: - Apple's player: audio and subtitle choices
+
+    @MainActor
+    private var appleItem: AVPlayerItem? {
+        plan == nil ? nil : (playerLayer?.player as? KSAVPlayer)?.player.currentItem
+    }
+
+    @MainActor
+    private func readAppleChoices() {
+        guard let plan, let item = appleItem else { return }
+        // In a file every audio track is listed by KSPlayer. HLS only lists the one that is playing.
+        if plan.hls, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), group.options.count > 1 {
+            appleAudio = group.options
+        }
+        if let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
+            appleText = AVMediaSelectionGroup.mediaSelectionOptions(from: group.options, withoutMediaCharacteristics: [.containsOnlyForcedSubtitles])
+            // The page draws the lines, so the player must not.
+            let output = AVPlayerItemLegibleOutput()
+            output.suppressesPlayerRendering = true
+            output.setDelegate(self, queue: .main)
+            item.add(output)
+            captionOutput = output
+            item.select(nil, in: group)
+        }
+    }
+
+    @MainActor
+    private func selectApple(_ option: AVMediaSelectionOption?, for characteristic: AVMediaCharacteristic) {
+        guard let item = appleItem, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: characteristic) else { return }
+        item.select(option, in: group)
+    }
+
+    func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString],
+                       nativeSampleBuffers nativeSamples: [Any], forItemTime itemTime: CMTime) {
+        guard output === captionOutput, subtitlesEnabled else { return }
+        emitCue(strings.map { $0.string }.joined(separator: "\n"))
+    }
+
     // MARK: - KSPlayerLayerDelegate
 
     @MainActor
@@ -489,22 +635,38 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             // Its delegate runs in willSet, so inspect the final state on the next turn,
             // and reattach the replacement KSAVPlayer view so fallback never renders black.
             DispatchQueue.main.async { [weak self, weak layer] in
-                guard let self, let layer, layer === self.playerLayer, !self.terminal,
-                      layer.player is KSAVPlayer, layer.state == .initialized else { return }
+                guard let self, let layer, layer === self.playerLayer, !self.terminal else { return }
+                if layer.player is KSMEPlayer, self.plan != nil {
+                    VodTrace.log("KSP", "now in ffmpeg")
+                    if let url = self.currentURL { self.appleFailed.insert(url) }
+                    layer.options.isAccurateSeek = false
+                    self.forgetApple()
+                } else if layer.state != .initialized {
+                    return
+                }
                 self.attachPlayerView(of: layer)
-                layer.prepareToPlay()
+                if layer.state == .initialized { layer.prepareToPlay() }
             }
         case .buffering:
             self.emit("buffering", "true")
         case .readyToPlay:
             let dur = layer.player.duration
             self.durationMs = (dur.isFinite && dur > 0) ? dur * 1000.0 : 0
+            if self.plan != nil, self.appleText.isEmpty, self.captionOutput == nil { self.readAppleChoices() }
             self.refreshTracks()
             if !self.prepared {
                 self.prepared = true
+                // Apple's player has no start position of its own.
+                if self.plan != nil, layer.options.startPlayTime > 0 {
+                    layer.player.seek(time: layer.options.startPlayTime) { _ in }
+                }
                 VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
                 self.pushMirror()
                 self.emit("prepared", nil)
+            } else if self.replaced {
+                self.replaced = false
+                if self.lastAudioIndex >= 0 { self.selectTrack(type: "AUDIO", index: self.lastAudioIndex) }
+                if self.subtitlesEnabled { self.setSubtitles(on: true) }
             }
             self.emit("buffering", "false")
             self.updateNowPlaying()
@@ -529,6 +691,11 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
         if currentTime.isFinite && currentTime >= 0 {
             self.renderCues(at: currentTime)
+            if self.plan != nil, self.prepared {
+                if layer.player.isPlaying, currentTime > layer.options.startPlayTime { self.appleTry?.moved = true }
+                // Where FFmpeg continues if Apple's player fails.
+                if currentTime > 0 { layer.options.startPlayTime = currentTime }
+            }
             self.positionMs = currentTime * 1000.0
             self.pushMirror()
             self.emit("time", String(Int64(self.positionMs)))
@@ -561,6 +728,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
     // MARK: - Track & Stats Serialization (AVPlay Schema)
 
+    @MainActor
+    private func selectedApple(_ characteristic: AVMediaCharacteristic) -> AVMediaSelectionOption? {
+        guard let item = appleItem, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: characteristic) else { return nil }
+        return item.currentMediaSelection.selectedMediaOption(in: group)
+    }
+
+    @MainActor
     private func refreshTracks() {
         guard let player = playerLayer?.player else { return }
         audioTracks = player.tracks(mediaType: .audio)
@@ -593,7 +767,23 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             }
         }
 
-        for (i, t) in audioTracks.enumerated() {
+        func add(_ type: String, _ i: Int, _ option: AVMediaSelectionOption, codec: String, on: Bool) {
+            let lang = option.extendedLanguageTag ?? ""
+            let extra: [String: Any] = ["language": lang, "fourCC": codec, "label": option.displayName]
+            let entry: [String: Any] = ["index": i, "type": type, "extra_info": VodTrace.jsonString(extra)]
+            all.append(entry)
+            if on { cur.append(entry) }
+            summaryParts.append("\(type == "AUDIO" ? "audio" : "text") \(lang) \(option.displayName)")
+        }
+        if !appleAudio.isEmpty {
+            let playing = selectedApple(.audible)
+            for (i, option) in appleAudio.enumerated() { add("AUDIO", i, option, codec: "", on: option == playing) }
+        }
+        for (i, option) in appleText.enumerated() {
+            add("TEXT", i, option, codec: "sub", on: subtitlesEnabled && i == lastSubtitleIndex)
+        }
+
+        for (i, t) in audioTracks.enumerated() where appleAudio.isEmpty {
             let lang = t.languageCode ?? t.language ?? ""
             let ch = t.audioStreamBasicDescription.map { $0.mChannelsPerFrame > 0 ? String(Int($0.mChannelsPerFrame)) : "" } ?? ""
             let extra: [String: Any] = [
@@ -608,7 +798,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             summaryParts.append("audio \(lang) \(t.name)")
         }
 
-        for (i, t) in textTracks.enumerated() {
+        for (i, t) in textTracks.enumerated() where plan == nil {
             let lang = t.languageCode ?? t.language ?? ""
             let extra: [String: Any] = [
                 "language": lang,
@@ -646,6 +836,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         return String(bytes: bytes, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? ""
     }
 
+    @MainActor
     private func refreshStats() {
         guard let layer = playerLayer else { return }
         let player = layer.player
@@ -667,6 +858,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 }
             }
         }
+        s["engine"] = plan == nil ? "FFmpeg" : "Apple player"
         if let a = audioTracks.first(where: { $0.isEnabled }) ?? audioTracks.first {
             var acodec = a.name
             if let asbd = a.audioStreamBasicDescription {
@@ -684,6 +876,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             let routes = session.currentRoute.outputs.map { $0.portName }.joined(separator: ", ")
             if !routes.isEmpty { s["audioEndpoint"] = routes }
             s["audioProcessing"] = preferStereo ? "Manual · Stereo requested" : "Automatic · iOS"
+            if plan == nil, KSOptions.audioPlayerType == AudioRendererPlayer.self {
+                let ready = session.currentRoute.outputs.contains { $0.isSpatialAudioEnabled }
+                s["audioProcessing"] = "Apple Spatial Audio · " + (ready ? "Requested" : "Off on this output")
+            }
             if session.outputNumberOfChannels > 0 {
                 s["audioOutput"] = "\(session.outputNumberOfChannels) ch · \(Int(session.sampleRate)) Hz"
             }
@@ -692,18 +888,24 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 s["audioAtmos"] = true
                 s["audioMetadata"] = "Output unverified"
             }
+            if let plan {
+                if !preferStereo { s["audioProcessing"] = "Automatic · Apple player" }
+                if plan.atmos {
+                    s["audioAtmos"] = true
+                    s["audioMetadata"] = "Sent to Apple player · Output unverified"
+                }
+            }
             if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
         }
         let bufSec = max(0, player.playableTime - player.currentPlaybackTime)
         s["buffered"] = bufSec
-        if let dyn = player.dynamicInfo {
+        if let bytes = player.dynamicInfo?.bytesRead ?? (player as? KSAVPlayer)?.numberOfBytesTransferred {
             let now = ProcessInfo.processInfo.systemUptime
-            let bytes = dyn.bytesRead
             if let last = throughputSample, now > last.time, bytes > last.bytes {
                 s["bandwidth"] = Double(bytes - last.bytes) * 8.0 / (now - last.time)
             }
             throughputSample = (now, bytes)
-            if dyn.droppedVideoFrameCount > 0 { s["dropped"] = Int(dyn.droppedVideoFrameCount) }
+            if let dropped = player.dynamicInfo?.droppedVideoFrameCount, dropped > 0 { s["dropped"] = Int(dropped) }
         }
         statsJson = VodTrace.jsonString(s)
         pushMirror()
@@ -712,8 +914,16 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private func startStatsTimer() {
         statsTimer?.invalidate()
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.refreshStats()
+            MainActor.assumeIsolated { self?.refreshStats() }
         }
+    }
+
+    private func forgetApple() {
+        replaced = prepared
+        plan = nil
+        appleAudio = []
+        appleText = []
+        captionOutput = nil
     }
 
     private func teardownLayer() {
@@ -723,6 +933,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         wasPlaying = false
         throughputSample = nil
         subtitlesEnabled = false
+        forgetApple()
+        replaced = false
+        lastAudioIndex = -1
         clearCues()
         captionImage.removeFromSuperview()
         if let layer = playerLayer {

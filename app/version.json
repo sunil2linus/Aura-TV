@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.189",
+ "version": "1.5.0.192",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Windows no longer shows the video's own subtitles twice.",
+ "notes": "4K Blu-ray remuxes are picked before smaller web copies, and Shield TV draws 4K HDR in full 4K. Android can play Dolby Atmos on headphones with an optional 8 MB pack (Settings, Audio & Subtitles). iPhone and iPad play Atmos in MP4 and HLS with Apple's player.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,13 +12,15 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.188",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.192",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.179",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
+   "package": "1.5.0.192",
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
+   "off": true
   },
   "windows": {
    "reinstall": "1.0.3",
@@ -101,13 +103,13 @@
   "js/smart.js": "82ac4af5a23bc1dea2bc6c31f0dad5d20910cd406453fc26ebbcb206f9545b6f",
   "js/stalker.js": "476d6c724e936b116eb7cf5c84e10031d55fdcdc09e0a87335f7518c9b99f49c",
   "js/media.js": "239926c7aaadedd64101167f3b977330af3bc97de7e34fe3f846179498b5d154",
-  "js/stremio.js": "869eb09f1a120c59c709ad3335cf2d47d70fa95d4ac0671083f6503e5fb1fd38",
+  "js/stremio.js": "c6a81c03435f72741bdf0dfd8e42db39dcf6b25650ba117f4deeafb7e81e130b",
   "js/freefilms.js": "0f16f66d46d4fa3dd0d0a6424ad23535570da532edb1fc4c6e25b8ad1e291690",
   "js/data.js": "310d2b5f585276bb429a27ba56c36364129d63db8b26c0af74cd1681b300461e",
   "js/epg.js": "79d254047763c4eba2ccb0a2fe330d2ac20d736175332d21d910076a20e8d7b6",
   "js/meta.js": "ad86c6eed35ea180774bddb5e8d1a6cf266b868c90ecf81ddeffbfddda907f5e",
   "js/mkv.js": "bb59f0327ae5f527a2878243aecb38293145a163bd5f71088db6a5304d8ef1f2",
-  "js/player.js": "a0dc49d6df24ea8072c1ca19c6628507f2696bfc8faae240b190e4cdf3f05651",
+  "js/player.js": "adafa00fc45493d8664fb581c6cbb8e89bb6de00d2112866960a2a45d1633e6c",
   "js/netspeed.js": "a945ce731f36266a582bd995fdcf6c76f8562be56624f0ca817b21ab3bc23b26",
   "js/ui.js": "fa43cab8a7ed1c01cd591a9d24fd85170047693bc4d9d09104ccd85cf012a745",
   "js/live.js": "b3f50fa42d1ab99286ac8b7a0b0181a02559728c8f1dfb1824982bd57581e91b",
@@ -128,11 +130,11 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "5fe336aad886378f0051637a18eea2dc4211888d0da3c77e9957f8ba7b9c8930",
+  "js/settings.js": "fa37d2de9ba61928109ab724cad1e7946100c7721617ef7cf0a5b0740fba8a04",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
-  "js/osd.js": "82282b3f74122cdac1f0ec188fe5432330bcc27ad543291981dac1142cb21ea3",
+  "js/osd.js": "71d5e4e8e613c4aba1f0c8ba8416ef97a22dd3fec03938fa86215f35753c5ba7",
   "js/voice.js": "6b99a738c378578daaeffc5f6e6748a46010f52c4a38bfcfa283f47892f7721f",
   "js/saver.js": "1cd595ea465314b78c2d085f064bb613e380b0a9c0265b6fc0abf3b53c74c04e",
   "js/updater.js": "39cd26b9805d8e2cb81fbafbd7a274c95d4ae0f0c72ae9bf3ac18c9affd90e33",
