@@ -1,5 +1,5 @@
 {
- "version": "1.5.0.191",
+ "version": "1.5.0.192",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Dolby Atmos on headphones for Android: install the 8 MB pack in Settings, Audio & Subtitles. Plain Dolby tracks keep their normal sound.",
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.191",
+   "package": "1.5.0.192",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
