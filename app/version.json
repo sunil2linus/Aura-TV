@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.189",
+ "version": "1.5.0.191",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Windows no longer shows the video's own subtitles twice.",
+ "notes": "Dolby Atmos on headphones for Android: install the 8 MB pack in Settings, Audio & Subtitles. Plain Dolby tracks keep their normal sound.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.188",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.191",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
@@ -128,7 +129,7 @@
   "js/detail.js": "42fd1a268ad6e8cbe0b89651358fbe73bc80ccb63e59d33cde4209bcb7fa2a7d",
   "js/person.js": "606c577eb50ebec66701035f8e5844e6e66f36bb2e91f2c2f40d8d419877cecd",
   "js/search.js": "6fdc34c171994a7aedf2fdf54c34fcdc61428834c4cbf9e1c86ed6ab33748c52",
-  "js/settings.js": "5fe336aad886378f0051637a18eea2dc4211888d0da3c77e9957f8ba7b9c8930",
+  "js/settings.js": "20a145d9be9afb653b90646d2fde97c70a99b7362c81b6ce02d05a7b96006180",
   "js/firstrun.js": "c5238263c39b53264d2d7ffa50e3b1f6dbea4cf858db70bc503d540b1fbd2470",
   "js/multiview.js": "8f5f660b33fd8c81258a1c4cc26a62bfdcde60f309663963d0252a5d8bc1bcce",
   "js/subfind.js": "09b728fb7fbf2e9280f24f59c1aef3069c94961a054d9771ba6c38c7dc1b2cdb",
