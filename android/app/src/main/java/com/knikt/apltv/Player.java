@@ -490,6 +490,7 @@ final class Player {
     private volatile float lastVideoAspect = 0f;
     private ToneSettings tone = ToneSettings.DEFAULT;
     private int requestGamut = SdrWindow.GAMUT_BT709;
+    private HdrPaths hdrPaths = HdrPaths.NONE;
     private int savedWinColorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT;
     private long nextOutputTrace = Long.MAX_VALUE;
     private int traceFrames, traceDrops;
@@ -1049,6 +1050,16 @@ final class Player {
             + " color={" + colorSummary(f.colorInfo) + "}";
     }
 
+    private static byte[] staticInfo(android.media.MediaFormat mf) {
+        try {
+            java.nio.ByteBuffer b = mf == null ? null : mf.getByteBuffer(android.media.MediaFormat.KEY_HDR_STATIC_INFO);
+            if (b == null) return null;
+            byte[] out = new byte[b.remaining()];
+            b.duplicate().get(out);
+            return out;
+        } catch (RuntimeException ignored) { return null; }
+    }
+
     private static int colorKey(android.media.MediaFormat mf, String key) {
         try { return mf.getInteger(key, Format.NO_VALUE); }
         catch (RuntimeException ignored) { return Format.NO_VALUE; }
@@ -1116,12 +1127,12 @@ final class Player {
             if (output != null) output.selectPath();
             super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format), output.evidence.get(format).convert));
             if (output != null) {
-                output.sdrDomain = SdrPlan.Domain.of(format);
+                // The first picture. Later ones start with their own first frame, see processOutputBuffer.
+                if (output.signals.last() == null) output.signals.begin(Long.MIN_VALUE, output.signalOf(format, null));
                 output.sdrSource = !output.evidence.get(format).convert;
                 if (format.frameRate > 0f) output.inputFps = format.frameRate;
                 output.debandGuard.noteDisruption(android.os.SystemClock.elapsedRealtime());
-                output.input = output.sdrSource ? "SDR Cinema"
-                    : (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10");
+                output.input = output.inputName(format);
                 output.configured = true;
                 VodTrace.log("SDR", "graph_ready path=" + output.path() + " sdrSource=" + output.sdrSource
                     + " input=" + formatSummary(format)
@@ -1152,6 +1163,7 @@ final class Player {
         @Override protected void onPositionReset(long positionUs, boolean joining)
                 throws androidx.media3.exoplayer.ExoPlaybackException {
             if (output != null && output.timing != null) output.timing.flush();
+            if (output != null) output.signals.flush();
             super.onPositionReset(positionUs, joining);
         }
 
@@ -1182,7 +1194,29 @@ final class Player {
             });
         }
 
+        private HdrSignal nextSignal;
+        // The frames of the format before may still wait in the graph, so a new meaning begins at a timestamp.
+        @Override protected boolean processOutputBuffer(long positionUs, long elapsedRealtimeUs,
+                androidx.media3.exoplayer.mediacodec.MediaCodecAdapter codec, java.nio.ByteBuffer buffer, int bufferIndex,
+                int bufferFlags, int sampleCount, long bufferPresentationTimeUs, boolean isDecodeOnlyBuffer,
+                boolean isLastBuffer, Format format) throws androidx.media3.exoplayer.ExoPlaybackException {
+            if (nextSignal != null) {
+                output.signals.begin(bufferPresentationTimeUs + getBufferTimestampAdjustmentUs(), nextSignal);
+                nextSignal = null;
+            }
+            return super.processOutputBuffer(positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex, bufferFlags,
+                sampleCount, bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format);
+        }
+
         @Override protected void onOutputFormatChanged(Format format, android.media.MediaFormat mediaFormat) {
+            if (output != null) {
+                nextSignal = output.signalOf(format, staticInfo(mediaFormat));
+                int transfer = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_TRANSFER);
+                if (owner == selector && output == sdrOutput && output.evidence.contradicts(format, transfer)) {
+                    VodTrace.log("SDR", "decoder output differs transfer=" + transfer + " expected=" + nextSignal.kind);
+                    event("error", JSONObject.quote("SDR_DECODER_OUTPUT"));
+                }
+            }
             SdrOutput graph = sdrOutput;
             if (sdrRequested && owner == selector && graph != null) {
                 VodTrace.log("SDR", "decoder_output graph=" + (output != null)
@@ -1317,7 +1351,7 @@ final class Player {
                             isTvDevice(), is4kDisplayMode(), isShieldDevice(), requestUhdSdrSupersample);
                         int uhdHdrPolicy = SdrOutput.resolveUhdSdrPolicy(
                             isTvDevice(), is4kDisplayMode(), isShieldDevice(), requestUhdHdrSupersample);
-                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, uhdSdrPolicy, uhdHdrPolicy);
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone, uhdSdrPolicy, uhdHdrPolicy, hdrPaths);
                         out.add(i, new DvFallbackVideoRenderer(
                             context, getCodecAdapterFactory(), mediaCodecSelector,
                             allowedVideoJoiningTimeMs, enableDecoderFallback,
@@ -2131,6 +2165,12 @@ final class Player {
 
     void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session,
               boolean uhdSdrSupersample, boolean uhdHdrSupersample) {
+        open(u, requestSdr, uhd, gamut, wcgWin, settings, session, uhdSdrSupersample, uhdHdrSupersample, HdrPaths.NONE);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings, int session,
+              boolean uhdSdrSupersample, boolean uhdHdrSupersample, HdrPaths wantPaths) {
+        final HdrPaths paths = requestSdr ? wantPaths.and(HdrPaths.device()) : HdrPaths.NONE;
         final int normGamut = requestSdr && (gamut == SdrWindow.GAMUT_DISPLAY_P3 || gamut == SdrWindow.GAMUT_BT2020)
                 ? gamut : SdrWindow.GAMUT_BT709;
         final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
@@ -2144,6 +2184,7 @@ final class Player {
                 + " req4k=" + uhd + " reqGamut=" + SdrWindow.gamutName(normGamut)
                 + " reqWide=" + wide + " reqWcgWin=" + wcgWin
                 + " uhdSdrSs=" + (requestSdr && uhdSdrSupersample) + " uhdHdrSs=" + (requestSdr && uhdHdrSupersample)
+                + " hdrPaths=" + paths
                 + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
@@ -2167,6 +2208,7 @@ final class Player {
             requestUhdSdrSupersample = requestSdr && uhdSdrSupersample;
             requestUhdHdrSupersample = requestSdr && uhdHdrSupersample;
             requestGamut = normGamut;
+            hdrPaths = paths;
             requestWide = wide;
             requestWcgWin = wide && wcgWin;
             traceFrames = traceDrops = 0;
@@ -2462,15 +2504,28 @@ final class Player {
                     o.put("hdr", "HDR10 (DV P7 fallback)");
                 } else if (isDv) {
                     o.put("hdr", "Dolby Vision" + dvProfileTag(v));
-                } else if (sdrRequested && sdrOutput != null && sdrOutput.evidence.get(v).convert) {
-                    o.put("hdr", "HDR10");
+                } else if (sdrRequested && sdrOutput != null && sdrOutput.evidence.get(v).isHdr()) {
+                    o.put("hdr", sdrOutput.evidence.get(v).signal == HdrEvidence.Signal.HLG ? "HLG" : "HDR10");
                 } else if (v.colorInfo != null) {
                     if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", "HDR10");
                     else if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) o.put("hdr", "HLG");
                 }
                 if (sdrRequested) {
                     o.put("sdrOutput", sdrStatus());
-                    if (sdrOutput != null) o.put("sdrDetection", sdrOutput.evidence.get(v).reason);
+                    if (sdrOutput != null) {
+                        HdrEvidence e = sdrOutput.evidence.get(v);
+                        o.put("sdrDetection", e.reason);
+                        // A stable name that the page translates, and only what the shader really uses.
+                        HdrSignal shown = sdrOutput.configured ? sdrOutput.signals.last() : null;
+                        boolean converts = shown != null && shown.kind != HdrSignal.Kind.SDR;
+                        JSONObject path = new JSONObject();
+                        path.put("signal", e.signal == HdrEvidence.Signal.HLG ? "hlg" : e.signal == HdrEvidence.Signal.PQ ? "pq"
+                            : e.confirmedSdr ? "sdr" : "unknown");
+                        path.put("code", e.code);
+                        path.put("converts", converts && sdrFirstFrame);
+                        if (converts) { path.put("peak", (int) shown.peak); path.put("peakSource", shown.peakSource); }
+                        o.put("hdrPath", path);
+                    }
                     if (sdrOutput != null && sdrOutput.configured) {
                         SdrWindow w = sdrOutput.window;
                         String ssTag = sdrOutput.supersampled ? " (4K supersampled)" : "";

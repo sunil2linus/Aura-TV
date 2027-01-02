@@ -58,6 +58,7 @@ def main():
         ("tools/ScraperChecks.java", "com.knikt.apltv.ScraperChecks"),
         ("tools/HdrEvidenceChecks.java", "com.knikt.apltv.HdrEvidenceChecks"),
         ("tools/SdrFormatChecks.java", "com.knikt.apltv.SdrFormatChecks"),
+        ("tools/HdrFormatChecks.java", "com.knikt.apltv.HdrFormatChecks"),
         ("tools/InstallerChecks.java", "com.knikt.apltv.InstallerChecks"),
         ("tools/AndroidSoundstageChecks.java", "com.knikt.apltv.AndroidSoundstageChecks"),
         ("tools/AtmosTracksChecks.java", "com.knikt.apltv.AtmosTracksChecks"),

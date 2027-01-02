@@ -24,9 +24,10 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     VideoFrameReleaseControl.FrameTimingEvaluator renderer;
     volatile boolean configured;
     volatile boolean sdrSource;
+    /** What each frame in the graph means. The draw loop asks by timestamp. */
+    final HdrSignal.Timeline signals = new HdrSignal.Timeline();
     volatile float inputFps;
     volatile int activeTier;
-    volatile SdrPlan.Domain sdrDomain = SdrPlan.Domain.BT709;
     volatile SdrPlan plan;
     volatile boolean splitPreview;
     volatile String input = "";
@@ -67,6 +68,12 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     }
 
     SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdSdrPolicy, int uhdHdrPolicy) {
+        this(context, joiningMs, gamut, tone, uhdSdrPolicy, uhdHdrPolicy, HdrPaths.NONE);
+    }
+
+    SdrOutput(Context context, long joiningMs, int gamut, ToneSettings tone, int uhdSdrPolicy, int uhdHdrPolicy, HdrPaths paths) {
+        this.paths = paths;
+        evidence = new HdrEvidence.Session(paths);
         this.uhdSdrPolicy = uhdSdrPolicy;
         this.uhdHdrPolicy = uhdHdrPolicy;
         this.allowUhdSdrEnhance = uhdSdrPolicy != UHD_SDR_NATIVE;
@@ -453,7 +460,29 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
 
     // P8 also covers HLG and SDR. Require explicit BT.2020 PQ for that profile.
     // Never reinterpret a proprietary P5 base layer, an encrypted stream or a missing HDR tag as HDR10.
-    final HdrEvidence.Session evidence = new HdrEvidence.Session();
+    final HdrPaths paths;
+    final HdrEvidence.Session evidence;
+
+    /** decoded: HDR metadata of the running decoder, which also knows what only the bitstream says. */
+    HdrSignal signalOf(Format f, byte[] decoded) {
+        HdrEvidence e = evidence.get(f);
+        if (!e.convert) return HdrSignal.sdr(SdrPlan.Domain.of(f));
+        if (e.signal == HdrEvidence.Signal.HLG) return HdrSignal.hlg();
+        HdrMetadata film = HdrMetadata.parse(f.colorInfo == null ? null : f.colorInfo.hdrStaticInfo);
+        if (film.peakSource().equals("default")) film = HdrMetadata.parse(decoded);
+        return HdrSignal.pq(film, paths.film);
+    }
+
+    /** The name of a converted source, as Stream Info shows it. */
+    String inputName(Format f) {
+        HdrEvidence e = evidence.get(f);
+        boolean hlg = e.signal == HdrEvidence.Signal.HLG;
+        return !e.convert ? "SDR Cinema"
+                : MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType) ? hlg ? "DV HLG base layer" : "DV base layer"
+                : (MimeTypes.VIDEO_VP9.equals(f.sampleMimeType) ? "VP9 " : MimeTypes.VIDEO_AV1.equals(f.sampleMimeType) ? "AV1 " : "")
+                    + (hlg ? "HLG" : "HDR10");
+    }
+
     static boolean isEnhanceableSdr(Format f) {
         return f != null && isEnhanceableSdr(f, HdrEvidence.inspect(f));
     }
@@ -466,6 +495,8 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         if (c != null && (c.colorTransfer == C.COLOR_TRANSFER_ST2084 || c.colorTransfer == C.COLOR_TRANSFER_HLG)) {
             return false;
         }
+        // An HDR codec string without container tags, or sources that disagree: not SDR.
+        if (!MimeTypes.VIDEO_H265.equals(f.sampleMimeType) && evidence.maybeHdr()) return false;
         // Re-inspecting the container here loses colour evidence obtained from the first keyframe.
         return !MimeTypes.VIDEO_H265.equals(f.sampleMimeType) || evidence.confirmedSdr;
     }
@@ -531,7 +562,7 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
         ColorInfo c = f.colorInfo;
         ColorInfo.Builder color = c == null ? new ColorInfo.Builder() : c.buildUpon();
         return b.setColorInfo(color.setColorSpace(C.COLOR_SPACE_BT2020)
-            .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+            .setColorTransfer(evidence.get(f).signal == HdrEvidence.Signal.HLG ? C.COLOR_TRANSFER_HLG : C.COLOR_TRANSFER_ST2084)
             .setColorRange(evidence.get(f).range == Format.NO_VALUE ? C.COLOR_RANGE_LIMITED : evidence.get(f).range)
             .build()).build();
     }

@@ -8,9 +8,9 @@ for fragment in ["203.0 * (1.0 - uWhite)", "1.0 + 0.46 * uAdaptive * scene", "ov
     assert fragment in shader, "update the reference equations for shader changes"
 
 
-def curve(nits, white, shadows, scene, mid=0, gamma=22):
-    knee = 203 * (1 - white) / (white - .0203) * (1 + .46 * scene)
-    gray = nits * (1 + knee * .0001) / (nits + knee)
+def curve(nits, white, shadows, scene, mid=0, gamma=22, peak=10000):
+    knee = 203 * (1 - white) / (white - 203 / peak) * (1 + .46 * scene)
+    gray = nits * (1 + knee / peak) / (nits + knee)
     gray *= 1 + .85 * shadows * (1 - gray) / (1 + 36 * gray)**2
     gray *= 1 + .4 * mid * gray * (1 - gray)**2
     return gray * max(.00001, gray)**(gamma / 22 - 1)
@@ -39,6 +39,15 @@ for white in (.60, .70, .75, .80, .85, .90):
                     assert values[0] == 0 and isclose(values[-1], 1)
                     assert all(a < b for a, b in zip(values, values[1:]))
                     cases += 1
+# The same for the smaller peaks: HLG, and a film's own level down to the lowest one that is used.
+for peak in (600, 1000, 4000):
+    for white in (.55, .75, .90):
+        for scene in (-.5, 0, .5):
+            for shadows, mid, gamma in ((0, 0, 22), (3, 3, 18), (3, -3, 25), (0, 3, 25), (0, -3, 18)):
+                values = [curve(peak * (i / 512)**4, white, shadows, scene, mid, gamma, peak) for i in range(513)]
+                assert values[0] == 0 and isclose(values[-1], 1)
+                assert all(a < b for a, b in zip(values, values[1:])), (peak, white, scene, shadows, mid, gamma)
+                cases += 1
 assert curve(.5, .75, 2, 0) > curve(.5, .75, 1, 0) > curve(.5, .75, 0, 0)
 assert curve(40, .75, 0, 0, 1) > curve(40, .75, 0, 0) > curve(40, .75, 0, 0, -1)
 assert curve(40, .75, 0, 0, 0, 21) > curve(40, .75, 0, 0) > curve(40, .75, 0, 0, 0, 23)

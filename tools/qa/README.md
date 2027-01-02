@@ -58,7 +58,7 @@ A push to aura-tv can start a release.
   tools/ui-qa. Discovery uses an adapted PR 73 test and the Opus simulator.
   [Discovery notes](DISCOVERY.md) describe the workload and limits.
 - [Device checklist](DEVICES.md) covers real playback, mobile and TV hardware.
-  Physical HDR, Android ScraperChecks, SdrFormatChecks, HdrEvidenceChecks,
+  Physical HDR, Android ScraperChecks, SdrFormatChecks, HdrEvidenceChecks, HdrFormatChecks,
   iOS builds and live providers require their respective platforms or fixtures.
   They are outside the portable command. No device is reset or upgraded by it.
 - On the shared PC, tools/qa/archive holds the original Codex, Neon and Opus
