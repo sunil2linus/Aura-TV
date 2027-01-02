@@ -851,6 +851,15 @@ public class MainActivity extends Activity {
             android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
             return am == null || !am.isLowRamDevice();
         }
+        /* How many channels at once: the decoders the chip says it can run together, four at most. The page adds what
+           the window has room for (js/multiview.js) and what it has seen fail. */
+        @JavascriptInterface public String mvCapacity() {
+            return "{\"players\":" + (supportsNativeMultiview() ? Math.max(1, Math.min(4, mvDecoders())) : 1) + "}";
+        }
+        @JavascriptInterface public void mvRect(int slot, int x, int y, int w, int h) {
+            if (slot < 1 || slot > 3 || w < 1 || h < 1) return;
+            runOnUiThread(() -> { if (mvViews[slot] != null) mvViews[slot].setLayoutParams(mvPlace(x, y, w, h)); });
+        }
         @JavascriptInterface public boolean mvPlay(int slot, String url, int x, int y, int w, int h) {
             if (slot < 1 || slot > 3 || url == null || url.isEmpty() || !supportsNativeMultiview()) return false;
             runOnUiThread(() -> mvPlayNow(slot, url, x, y, w, h));
@@ -1750,22 +1759,57 @@ public class MainActivity extends Activity {
     private final androidx.media3.exoplayer.ExoPlayer[] mvPlayers = new androidx.media3.exoplayer.ExoPlayer[4];
     private final android.view.SurfaceView[] mvViews = new android.view.SurfaceView[4];
 
+    private static int mvDecoderCount;
+    /* How many H.264 videos the hardware decodes together, as the maker declares it. Two when nothing is declared. */
+    private static synchronized int mvDecoders() {
+        if (mvDecoderCount > 0) return mvDecoderCount;
+        int most = 0;
+        try {
+            for (android.media.MediaCodecInfo c : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (c.isEncoder()) continue;
+                String name = c.getName().toLowerCase(java.util.Locale.US);
+                if (Build.VERSION.SDK_INT >= 29 ? !c.isHardwareAccelerated() : name.startsWith("omx.google.") || name.startsWith("c2.android.")) continue;
+                for (String type : c.getSupportedTypes())
+                    if ("video/avc".equalsIgnoreCase(type)) most = Math.max(most, c.getCapabilitiesForType(type).getMaxSupportedInstances());
+            }
+        } catch (Throwable t) { VodTrace.log("MV", "decoder count: " + t); }
+        mvDecoderCount = most > 0 ? most : 2;
+        VodTrace.log("MV", "decoders together=" + mvDecoderCount);
+        return mvDecoderCount;
+    }
+
+    /* The page's 1920 x 1080 to this window */
+    private FrameLayout.LayoutParams mvPlace(int x, int y, int w, int h) {
+        int baseW = web != null && web.getWidth() > 0 ? web.getWidth() : (stage.getWidth() > 0 ? stage.getWidth() : 1920);
+        int baseH = web != null && web.getHeight() > 0 ? web.getHeight() : (stage.getHeight() > 0 ? stage.getHeight() : 1080);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            Math.max(1, Math.round(w * baseW / 1920f)), Math.max(1, Math.round(h * baseH / 1080f)));
+        lp.leftMargin = (web != null ? web.getLeft() : 0) + Math.round(x * baseW / 1920f);
+        lp.topMargin = (web != null ? web.getTop() : 0) + Math.round(y * baseH / 1080f);
+        return lp;
+    }
+
+    /* Tells the page about one tile, with the address it was opened for: a late word about the channel before is not for
+       the one there now. "decoder": the chip has no room for one more. "stream": this channel. */
+    private void mvTell(String what, int slot, String why, String url) {
+        if (web == null) return;
+        web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview." + what + "&&TV.multiview." + what + "(" + slot + ","
+            + (why == null ? "" : "'" + why + "',") + org.json.JSONObject.quote(url) + ")", null);
+    }
+    private static boolean mvNoRoom(int code) {
+        return code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+            || code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED;
+    }
+
     private void mvPlayNow(int slot, String url, int x, int y, int w, int h) {
         mvStopNow(slot);
         if (stage == null || isFinishing() || isDestroyed()) return;
         try {
-            int baseW = web != null && web.getWidth() > 0 ? web.getWidth() : (stage.getWidth() > 0 ? stage.getWidth() : 1920);
-            int baseH = web != null && web.getHeight() > 0 ? web.getHeight() : (stage.getHeight() > 0 ? stage.getHeight() : 1080);
-            int offX = web != null ? web.getLeft() : 0;
-            int offY = web != null ? web.getTop() : 0;
-            int px = offX + Math.round(x * baseW / 1920f), py = offY + Math.round(y * baseH / 1080f);
-            int pw = Math.max(1, Math.round(w * baseW / 1920f)), ph = Math.max(1, Math.round(h * baseH / 1080f));
             android.view.SurfaceView sv = new android.view.SurfaceView(this);
             sv.setZOrderMediaOverlay(false);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
-            lp.leftMargin = px; lp.topMargin = py;
             int webIdx = web != null ? stage.indexOfChild(web) : stage.getChildCount();
-            stage.addView(sv, Math.max(0, webIdx), lp);
+            stage.addView(sv, Math.max(0, webIdx), mvPlace(x, y, w, h));
+            mvViews[slot] = sv;
             androidx.media3.datasource.DefaultHttpDataSource.Factory http =
                 new androidx.media3.datasource.DefaultHttpDataSource.Factory()
                     .setUserAgent(player != null ? player.currentUserAgent() : "Mozilla/5.0")
@@ -1785,15 +1829,20 @@ public class MainActivity extends Activity {
                 .setLoadControl(load)
                 .build();
             ep.setVolume(0f); // Only slot 0 (main Player) is audible at a time
+            mvPlayers[slot] = ep;
+            // No sound decoder either: on HDMI passthrough the volume does not silence the original bitstream
+            ep.setTrackSelectionParameters(ep.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, true).build());
             ep.setVideoSurfaceView(sv);
             ep.addListener(new androidx.media3.common.Player.Listener() {
                 @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                    String msg = error != null && error.getMessage() != null ? error.getMessage() : "decoder";
-                    VodTrace.log("MV", "slot " + slot + " error: " + msg);
+                    int code = error != null ? error.errorCode : 0;
+                    VodTrace.log("MV", "slot " + slot + " error: " + (error != null ? error.getErrorCodeName() : "unknown"));
                     mvStopNow(slot);
-                    if (web != null) {
-                        web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview._onTileError&&TV.multiview._onTileError(" + slot + "," + org.json.JSONObject.quote(msg) + ")", null);
-                    }
+                    mvTell("_onTileError", slot, mvNoRoom(code) ? "decoder" : "stream", url);
+                }
+                @Override public void onRenderedFirstFrame() {
+                    mvTell("_onTileReady", slot, null, url);
                 }
             });
             androidx.media3.common.MediaItem.Builder mb = new androidx.media3.common.MediaItem.Builder().setUri(android.net.Uri.parse(url));
@@ -1803,14 +1852,10 @@ public class MainActivity extends Activity {
             ep.setMediaItem(mb.build());
             ep.prepare();
             ep.setPlayWhenReady(true);
-            mvViews[slot] = sv;
-            mvPlayers[slot] = ep;
         } catch (Throwable t) {
-            VodTrace.log("MV", "slot " + slot + " init failed: " + t.getMessage());
+            VodTrace.log("MV", "slot " + slot + " init failed: " + t.getClass().getSimpleName());
             mvStopNow(slot);
-            if (web != null) {
-                web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview._onTileError&&TV.multiview._onTileError(" + slot + "," + org.json.JSONObject.quote(String.valueOf(t.getMessage())) + ")", null);
-            }
+            mvTell("_onTileError", slot, "decoder", url);
         }
     }
     private void mvStopNow(int slot) {

@@ -1948,7 +1948,7 @@
                 try { global.APLAndroid.toggleMiniPlayer(); } catch (e) {}
             });
             document.body.appendChild(mini);
-            global.__aplMiniChanged = syncMini;
+            global.__aplMiniChanged = function (on) { syncMini(on); if (TV.multiview) TV.multiview.relayout(); };
             syncMini(global.__auraMini === true);
         })();
     }

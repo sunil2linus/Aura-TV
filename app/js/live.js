@@ -893,7 +893,6 @@
                 cats = categories(); buildChips(); paintChips();
                 if (inFav) loadCategory(); else { cards.refresh(); showInfo(cards.current()); }
             } },
-            { label: T("Watch in Multiview"), icon: "grid", run: function () { TV.multiview.open([ch]); } },
             { label: "Sort Channels: " + ((TV.pref("chanOrder") || "default") === "az" ? "A–Z" : (TV.pref("chanOrder") || "default") === "za" ? "Z–A" : "Default"), icon: "list", run: function () { cycleChanSort(); } },
             { label: T("Full Screen"), icon: "tv", run: function () { fullScreen(ch); } }
         ];
@@ -905,6 +904,7 @@
                                       renamed(ch, v === (ch.orig || ch.name) ? "" : v);
                                   } });
                               } });
+        items.splice.apply(items, [4, 0].concat(TV.multiview.menuItem(function () { TV.multiview.open([ch]); })));
         if (ch.orig) items.splice(4, 0, { label: T("Provider's Name: {name}", { name: ch.orig }), icon: "restart", run: function () { renamed(ch, ""); } });
         var az = TV.pref("chanOrder") === "az";            // A to Z: no order of yours to change
         if (inFav && fav && !az) {

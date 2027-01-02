@@ -64,6 +64,7 @@ internal sealed class AuraShell : IDisposable
 
     private bool _isFullscreen;
     private bool _isMini;
+    private bool _tilesHidden;
     private bool _savedTopMost;
     private bool _closing;
     private FormWindowState _savedState = FormWindowState.Normal;
@@ -155,7 +156,13 @@ internal sealed class AuraShell : IDisposable
         _videoForm.DpiChanged += (_, _) => LayoutStage();
         _videoForm.Resize += (_, _) =>
         {
-            if (_videoForm.WindowState == FormWindowState.Minimized)
+            bool minimized = _videoForm.WindowState == FormWindowState.Minimized;
+            if (minimized != _tilesHidden)
+            {
+                _tilesHidden = minimized;
+                foreach (var tile in _tiles.Values) tile.Player?.Show(!minimized);
+            }
+            if (minimized)
                 _overlayForm.Hide();
             else
             {
@@ -244,6 +251,9 @@ internal sealed class AuraShell : IDisposable
         int pw = Math.Max(1, (int)Math.Round(_videoLogicalRect.Width * scale));
         int ph = Math.Max(1, (int)Math.Round(_videoLogicalRect.Height * scale));
         _videoPanel.Bounds = new Rectangle(px, py, pw, ph);
+        foreach (var tile in _tiles.Values)
+            tile.Panel.Bounds = new Rectangle(stageX + (int)Math.Round(tile.Place.X * scale), stageY + (int)Math.Round(tile.Place.Y * scale),
+                Math.Max(1, (int)Math.Round(tile.Place.Width * scale)), Math.Max(1, (int)Math.Round(tile.Place.Height * scale)));
 
         // Position DWM transparent WebView2 overlay over the exact 16:9 stage
         var origin = new WinPoint { X = 0, Y = 0 };
@@ -267,6 +277,96 @@ internal sealed class AuraShell : IDisposable
         _videoLogicalRect = (w > 0 && h > 0) ? new Rectangle(x, y, w, h) : new Rectangle(0, 0, 1920, 1080);
         if (_videoForm.IsHandleCreated)
             _videoForm.BeginInvoke(LayoutStage);
+    }
+
+    // ---- Multiview: the channels without sound (js/multiview.js) ----
+    private sealed class TileWindow
+    {
+        public required Panel Panel;
+        public required Rectangle Place;
+        public WindowsTile? Player;
+    }
+    private readonly Dictionary<int, TileWindow> _tiles = [];
+
+    /// <summary>Two channels to start with. The page needs the window's size too: it changes with every drag of an edge.</summary>
+    public string MultiviewCapacity()
+    {
+        double dpi = Math.Max(1, _videoForm.DeviceDpi / 96.0);
+        var size = _videoForm.ClientSize;
+        return JsonSerializer.Serialize(new { players = _player.IsAvailable ? 2 : 1, w = (int)(size.Width / dpi), h = (int)(size.Height / dpi) });
+    }
+
+    public bool PlayTile(int slot, string? url, int x, int y, int w, int h)
+    {
+        if (_closing || slot != 1 || !_player.IsAvailable || w < 1 || h < 1 || x < 0 || y < 0 || x + w > 1920 || y + h > 1080) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https")) return false;
+        _videoForm.BeginInvoke(() =>
+        {
+            CloseTile(slot);
+            if (_closing) return;
+            var tile = new TileWindow { Panel = new Panel { BackColor = Color.Black }, Place = new Rectangle(x, y, w, h) };
+            _tiles[slot] = tile;
+            _videoForm.Controls.Add(tile.Panel);
+            tile.Panel.BringToFront();
+            LayoutStage();
+            try
+            {
+                tile.Player = new WindowsTile(tile.Panel.Handle, url!, _player.Agent, _player.GpuInfo,
+                    why => TileSays(slot, tile, () =>
+                    {
+                        CloseTile(slot);
+                        TellTile("_onTileError", slot, $"'{why}',", url!);
+                    }),
+                    () => TileSays(slot, tile, () => TellTile("_onTileReady", slot, "", url!)));
+                if (_videoForm.WindowState == FormWindowState.Minimized) tile.Player.Show(false);
+            }
+            catch (Exception ex)
+            {
+                _bridge.vodLog("MV", "tile failed: " + ex.GetType().Name);
+                CloseTile(slot);
+                TellTile("_onTileError", slot, "'decoder',", url!);
+            }
+        });
+        return true;
+    }
+
+    // mpv's thread to the window's, and only while the tile is the one that is there
+    private void TileSays(int slot, TileWindow tile, Action run)
+    {
+        try { _videoForm.BeginInvoke(() => { if (_tiles.TryGetValue(slot, out var now) && now == tile) run(); }); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void TellTile(string what, int slot, string why, string url)
+        => EvalScript($"window.TV&&TV.multiview&&TV.multiview.{what}&&TV.multiview.{what}({slot},{why}{JsonSerializer.Serialize(url)});");
+
+    public void MoveTile(int slot, int x, int y, int w, int h)
+    {
+        if (_closing || w < 1 || h < 1 || x < 0 || y < 0 || x + w > 1920 || y + h > 1080) return;
+        _videoForm.BeginInvoke(() =>
+        {
+            if (!_tiles.TryGetValue(slot, out var tile)) return;
+            tile.Place = new Rectangle(x, y, w, h);
+            LayoutStage();
+        });
+    }
+
+    public void StopTiles(int slot = 0)
+    {
+        if (_closing || !_videoForm.IsHandleCreated) return;
+        _videoForm.BeginInvoke(() => { foreach (int s in slot > 0 ? [slot] : _tiles.Keys.ToArray()) CloseTile(s); });
+    }
+
+    private void CloseTile(int slot)
+    {
+        if (!_tiles.Remove(slot, out var tile)) return;
+        tile.Panel.Visible = false;
+        void Gone()
+        {
+            try { _videoForm.BeginInvoke(() => { _videoForm.Controls.Remove(tile.Panel); tile.Panel.Dispose(); }); }
+            catch (InvalidOperationException) { }          // the window went first, and its panels with it
+        }
+        if (tile.Player == null) Gone(); else tile.Player.Close(Gone);
     }
 
     private async Task InitWebViewAsync()
@@ -352,7 +452,7 @@ internal sealed class AuraShell : IDisposable
                 'toneSession','toneMode','adjustTone','supportsSdrBrightness','sdrFeatures','previewSdrSplit','getVolume','setVolume','getBrightness','setBrightness','resetBrightness',
                 'setFullscreen','toggleFullscreen','toggleMiniPlayer','setDisplayMode','setOrientation','setAutoPiPEnabled',
                 'viewportInfo','exit','background','openLink','openExternal','editing','leftEdge',
-                'audioVad','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',
+                'audioVad','mvCapacity','mvRect','mvPlay','mvStop','mvStopAll','setDebridKeys','debridStatus','setScrapersEnabled','setScraperIndexes',
                 'testDebridAsync','resolveDebridAsync','scrapeAsync','scrapeWithStatusAsync',
                 'canInstallApks','openUnknownSources','installApkUpdate','installPackageUpdate','readyApkVersion','reopenApkInstaller','showUpdatePackage','takeUndoneUpdate',
                 'vodLog','clearVodLog','exportVodLog','exportDiagLog','crashReport','crashDone'
@@ -501,6 +601,8 @@ internal sealed class AuraShell : IDisposable
 
     public void Dispose()
     {
+        foreach (var tile in _tiles.Values) tile.Player?.Dispose();
+        _tiles.Clear();
         try { _player.Dispose(); } catch { }
         try { _scraper.Dispose(); } catch { }
         try { _debrid.Dispose(); } catch { }

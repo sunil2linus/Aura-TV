@@ -80,6 +80,8 @@ internal sealed partial class MpvPlayer : IDisposable
     private long _lastTimeEmitTicks;
 
     public bool IsAvailable => _available;
+    /// <summary>What the channel with sound introduces itself as</summary>
+    public string Agent { get { lock (_lock) return _pendingHeaders.TryGetValue("User-Agent", out string? ua) && ua.Length > 0 ? ua : "AuraTV/1.5 (Windows)"; } }
     public string UnavailableReason => _unavailableReason;
     internal string LastShaderError => _lastShaderError;
     internal WindowsGpuProbe.GpuInfo GpuInfo => _gpuInfo;

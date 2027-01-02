@@ -229,4 +229,10 @@ enum VodTrace {
               let s = String(data: d, encoding: .utf8) else { return "{}" }
         return s
     }
+    /// A text as a JavaScript string, with its quotes
+    static func quoted(_ text: String) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed),
+              let s = String(data: d, encoding: .utf8) else { return "\"\"" }
+        return s.replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
 }

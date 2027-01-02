@@ -80,6 +80,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate, AVPlayerItemLegible
     private struct Kept { let wantPlay, suspended, subtitles: Bool; let audio, text: Int; let positionMs: Double }
     private var kept: Kept?
     private var currentUserAgent: String?
+    /// What the channel with sound introduces itself as; the silent Multiview tiles do the same.
+    var agent: String { currentUserAgent ?? "Aura TV (iOS)" }
 
     init(container: UIView,
          onEvent: @escaping (String, String?) -> Void,

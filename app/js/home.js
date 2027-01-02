@@ -351,10 +351,8 @@
             if (s.kindOf === "channel") {
                 var fav = D.isFav(it.id);
                 TV.menu(it.name, [
-                    { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } },
-                    { label: T("Watch in Multiview"), icon: "grid", run: function () { TV.multiview.open([it]); } },
-                    TV.channelHideItem(it)
-                ]);
+                    { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } }
+                ].concat(TV.multiview.menuItem(function () { TV.multiview.open([it]); }), [TV.channelHideItem(it)]));
             } else {
                 TV.titleMenu(it.item || it, function () { view.invalidate(); }, { continueRow: !!it.item });
             }

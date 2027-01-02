@@ -1414,5 +1414,10 @@ window.TV_LANG_ES = {
     "Left because of the sound delay": "Se dejó de usar por el retardo del sonido",
     "Any delay other than 0 turns Apple's player off, and with it the Atmos of MP4 and HLS films. At 0 it is used again from the next film on.": "Cualquier retardo distinto de 0 desactiva el reproductor de Apple y, con él, el Atmos de las películas MP4 y HLS. Con 0 se vuelve a usar a partir de la próxima película.",
     "Mini-Player": "Minirreproductor",
-    "Leave Mini-Player": "Salir del minirreproductor"
+    "Leave Mini-Player": "Salir del minirreproductor",
+    "This channel did not start.": "Este canal no se ha iniciado.",
+    "Still waiting for this channel…": "Esperando este canal…",
+    "Tap a channel for its sound · Hold for options": "Toca un canal para oírlo · Mantén pulsado para ver opciones",
+    "There is no room for two channels here. {name} plays on.": "Aquí no hay espacio para dos canales. {name} sigue.",
+    "Multiview needs a larger window.": "La multipantalla necesita una ventana más grande."
 };

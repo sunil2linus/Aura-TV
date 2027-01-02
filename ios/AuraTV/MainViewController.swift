@@ -13,6 +13,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var webView: WKWebView!
     private var bridge: WebBridge!
     private var playerEngine: KSPlayerEngine!
+    private var multiview: MultiviewTiles!
 
     private var displayMode = "auto"
     private var videoFullscreen = false
@@ -101,6 +102,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             // The window was closed while the app was away: what its video still needed stops now.
             if !on, UIApplication.shared.applicationState == .background { self?.stopForBackground() }
         }
+        multiview = MultiviewTiles(stage: stageView, above: playerContainer,
+                                   userAgent: { [weak pe] in pe?.agent ?? "Aura TV (iOS)" },
+                                   tell: { [weak self] script in self?.webView?.evaluateJavaScript(script, completionHandler: nil) })
+        br.multiview = multiview
         observeVolume()
 
         makeWebView()
@@ -165,6 +170,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             "debridStatus": DebridClient.statusJson(),
             "supportsPiP": AVPictureInPictureController.isPictureInPictureSupported(),
             "inPiP": playerEngine?.pipActive ?? false,
+            "mvPlayers": MultiviewTiles.players,
             "duration": 0,
             "position": 0,
             "tracks": "[]",
@@ -182,6 +188,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         pushViewportIfNeeded()
         playerEngine?.setSafeBottomInset(view.safeAreaInsets.bottom)
         playerEngine?.applyLayout(viewportW: stageView.bounds.width, viewportH: stageView.bounds.height)
+        multiview?.layout()
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -256,6 +263,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         webRestarts = (now - webRestartAt < 120) ? webRestarts + 1 : 1
         webRestartAt = now
         playerEngine?.close()
+        multiview?.stopAll()
         guard webRestarts <= 3 else { return }
         webView.configuration.userContentController.removeScriptMessageHandler(forName: WebBridge.handlerName)
         webView.removeFromSuperview()
@@ -534,6 +542,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         stopKeyRepeat()
         webView?.evaluateJavaScript("window.TV&&TV.shelfNow&&TV.shelfNow()", completionHandler: nil)
         resetBrightness()
+        multiview?.suspend()
         // The floating window and AirPlay go on, also with a video that comes through the helper.
         if playerEngine?.playsElsewhere == true { return }
         stopForBackground()
