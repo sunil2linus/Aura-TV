@@ -258,6 +258,14 @@ internal static class SelfTests
     {
         Assert(MpvPlayer.NormalizeAudioMode("OBJECTS") == "objects", "Object mode is opt-in");
         ObjectEvidenceTests.Run(Assert);
+        SurroundTests.Run(Assert);
+        SurroundEngineTests.Run(MpvNative.Default.Value, Assert);
+        // Eight underruns in ten seconds stop it; the same number over a longer time does not
+        var close = new Queue<long>();
+        for (int i = 1; i <= 7; i++) Assert(!MpvPlayer.CountUnderrun(close, i * 1000), "Seven underruns are tolerated");
+        Assert(MpvPlayer.CountUnderrun(close, 8000), "The eighth in ten seconds stops surround");
+        var apart = new Queue<long>();
+        for (int i = 1; i <= 40; i++) Assert(!MpvPlayer.CountUnderrun(apart, i * 2000), "Rare underruns are tolerated");
         const string profile = "Dolby TrueHD + Dolby Atmos · LFE+15 objects · DialNorm -31 dB";
         Assert(MpvPlayer.RenderedObjectCount("truehd", "orender", profile, 2) == 15, "TrueHD binaural object count");
         Assert(MpvPlayer.RenderedObjectCount("eac3", "orender", "Dolby Digital Plus · LFE+11 objects", 2) == 11, "DD+ JOC binaural object count");

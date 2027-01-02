@@ -29,6 +29,7 @@ internal sealed partial class MpvPlayer
     private void SelectAutomaticOutput()
     {
         var ep = WindowsAudioProbe.Probe(_audioDevice, queryFormats: true);
+        ReadSurroundRoute(ep);
         _compareAtmos = _compareAtmos && CanCompareAtmos(ep, _isLive);
         _autoMode = WindowsAudioProbe.AutomaticMode(ep, WindowsObjectAudio.State == "ready", _isLive);
         _autoFormats = ep.Bitstreams;
@@ -83,7 +84,7 @@ internal sealed partial class MpvPlayer
         if (!_objectEngine || !_prepared || !_available || _mpv == IntPtr.Zero) return false;
         string? track = _api.GetString(_mpv, "aid");
         if (string.IsNullOrEmpty(track) || track is "no" or "auto") return false;
-        lock (_lock) { _objects.Reset(); SetBassFilter(0); }
+        lock (_lock) { _objects.Reset(); SetBassFilter(0); RemoveSurround(); }
         ApplyAtmosDecoder();
         _api.mpv_set_property_string(_mpv, "aid", "no");
         return _api.mpv_set_property_string(_mpv, "aid", track) >= 0;
@@ -92,7 +93,8 @@ internal sealed partial class MpvPlayer
     private readonly WindowsObjectEvidence _objects = new();
     private static readonly string[] ObjectProperties =
     [
-        "current-tracks/audio/id", "current-tracks/audio/decoder", "current-tracks/audio/codec-profile", "audio-params/channel-count"
+        "current-tracks/audio/id", "current-tracks/audio/decoder", "current-tracks/audio/codec-profile", "audio-params/channel-count",
+        "audio-params/samplerate", "audio-params/channels"
     ];
 
     private (bool Ready, bool Confirmed, int? Count) ObjectState()
@@ -117,5 +119,11 @@ internal sealed partial class MpvPlayer
             ObjectState();
             SetBassFilter(_objects.Bass(_bass));
         }
+    }
+
+    private void UpdateAudioFilters()
+    {
+        UpdateBass();
+        UpdateSurround();
     }
 }
