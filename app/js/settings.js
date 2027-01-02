@@ -617,7 +617,23 @@
                     }, winAfr);
                 }
             });
-        } else if (TV.ANDROID && !TV.IOS) {
+        } else if (TV.IOS) {
+            // The web app can be newer than the installed iPhone app, which would ignore this setting.
+            var canConvert = !!(global.APLAndroid && global.APLAndroid.supportsSdrConversion && global.APLAndroid.supportsSdrConversion());
+            var hdrOutput = canConvert && TV.pref("iosHdrOutput") === "sdr" ? "sdr" : "native";
+            playbackRows.push({
+                label: "HDR Movies and Episodes",
+                value: hdrOutput === "sdr" ? "Convert to SDR (Experimental)" : "Original HDR (Default)",
+                acc: "chevron",
+                desc: canConvert ? "Original HDR lets iOS show HDR10, HLG and Dolby Vision. Convert to SDR maps HEVC HDR to Rec.709 with Apple's converter, for a steadier brightness or an SDR screen. Dolby Vision Profile 5 in MKV, AV1 and VP9 stay as they are. Applies on next play." :
+                    "Converting HDR to SDR requires the updated iPhone and iPad app.",
+                run: function () {
+                    var choices = [["native", "Original HDR (Default)"]];
+                    if (canConvert) choices.push(["sdr", "Convert to SDR (Experimental)"]);
+                    choose("HDR Movies and Episodes", "iosHdrOutput", choices, null, hdrOutput);
+                }
+            });
+        } else if (TV.ANDROID) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
             engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
             playbackRows.push({
@@ -963,11 +979,12 @@
             var andMode = TV.pref(modeKey) || "auto";
             var outputChoices = [["auto", "Automatic (Recommended)"], ["stereo", TV.IOS ? "Prefer stereo" : "Stereo PCM"]];
             if (!TV.IOS) outputChoices.push(["pcm", "Decode to PCM"]);
+            else if (global.APLAndroid.supportsSdrConversion) outputChoices.push(["compat", "Compatibility (No Atmos)"]);
             if (andObjReady) outputChoices.splice(1, 0, ["objects", "Atmos objects (Headphones · Binaural)"]);
             var outputChoice = outputChoices.filter(function (x) { return x[0] === andMode; })[0] || outputChoices[0];
             audioRows.push({
                 label: "Audio Output", value: outputChoice[1], acc: "chevron",
-                desc: TV.IOS ? "iOS chooses the route and channel count. Stereo requests two channels where supported. Applies on next play." :
+                desc: TV.IOS ? "Automatic plays Dolby Digital Plus and Atmos in MP4 and HLS with Apple's player. MKV Atmos plays as ordinary surround. Compatibility never uses Apple's player first. Stereo requests two channels where supported. Applies on next play." :
                     andObjReady ? "Automatic uses Atmos object binaural rendering on headphones and keeps surround passthrough over HDMI. Choose Atmos objects to force binaural rendering on any output, or PCM/Stereo for standard decoding." :
                     "Automatic allows supported surround formats over HDMI. Choose PCM for compatibility or stereo for two speakers. Applies on next play.",
                 run: function () {

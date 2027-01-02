@@ -37,7 +37,7 @@ REINSTALL = "1.0.1"  # minimum installed version: raise it when config.xml or se
 # intermediate versions. Devices already meeting this minimum can use the smaller web update.
 ANDROID_PACKAGE = "1.5.0.188"
 ANDROID_APK_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
-IOS_PACKAGE = "1.5.0.179"
+IOS_PACKAGE = "1.5.0.190"
 IOS_IPA_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
 WINDOWS_PACKAGE = "1.5.0.189"
 WINDOWS_ZIP_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-windows-latest/aura-tv-windows-x64.zip"

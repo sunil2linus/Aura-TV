@@ -76,6 +76,12 @@ const L = require('./lib');
             await page.waitForFunction(() => TV.player.state() === 'PLAYING');
             assert.equal(await page.evaluate(() => qa.props.AURA_AUDIO_MODE), 'stereo');
             if (platform === 'windows') assert.equal(await page.evaluate(() => qa.props.AURA_HEADPHONE_BASS), '3');
+            if (platform === 'ios') {
+                assert.equal(await page.evaluate(() => qa.props.AURA_IOS_SDR), '0', 'HDR stays native by default');
+                await page.evaluate(() => { TV.setPref('iosHdrOutput', 'sdr'); qa.props = {}; qa.openMovie(); });
+                await page.waitForFunction(() => TV.player.state() === 'PLAYING');
+                assert.equal(await page.evaluate(() => qa.props.AURA_IOS_SDR), '1');
+            } else assert.equal(await page.evaluate(() => 'AURA_IOS_SDR' in qa.props), false);
             assert.deepEqual(await page.evaluate(() => qa.errors), []);
             console.log('OK', platform, 'output mode and pause before Back');
         } finally { await ctx.close(); }

@@ -135,6 +135,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 toneSession: function () { return 0; },
                 adjustTone: function () { return false; },
                 supportsExoSdr: function () { return false; },
+                supportsSdrConversion: function () { return true; },
                 open: function (url) { post("open", [String(url || "")]); },
                 openSession: function (url, session) {
                     S.duration = S.position = 0;

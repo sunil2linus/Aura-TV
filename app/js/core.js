@@ -210,7 +210,7 @@
 
     var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, skipIntro: true, autoPip: true, autoUpdate: true, screenSaver: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
-                     winAudioMode: "auto", winAudioDevice: "auto", winBass: "0", androidAudioMode: "auto", iosAudioMode: "auto",
+                     winAudioMode: "auto", winAudioDevice: "auto", winBass: "0", androidAudioMode: "auto", iosAudioMode: "auto", iosHdrOutput: "native",
                      winAudioStagePreset: "cinema", winAudioStageWidth: "50", winAudioStageAmbience: "40", winAudioStageGeometry: "cube",
                      winAudioStageDialogue: "natural", winAudioStageDfEq: "0", winAudioStageRoom: "virtual" };
     var prefs = TV.load("prefs", {}) || {};

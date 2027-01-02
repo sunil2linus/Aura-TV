@@ -493,6 +493,7 @@
                         try { av.setStreamingProperty("AURA_HEADPHONE_BASS", String(TV.pref("winBass") || "0")); } catch (e) {}
                     }
                 }
+                if (TV.IOS) { try { av.setStreamingProperty("AURA_IOS_SDR", !opts.live && TV.pref("iosHdrOutput") === "sdr" ? "1" : "0"); } catch (e) {} }
                 if (opts && opts.title) { try { av.setStreamingProperty("AURA_TITLE", String(opts.title)); } catch (e) {} }
             }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
