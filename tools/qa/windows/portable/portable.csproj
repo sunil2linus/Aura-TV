@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\..\..\windows\HelperServer.cs;..\..\..\..\windows\HelperTests.cs;..\..\..\..\windows\UpdatePackage.cs;..\..\..\..\windows\UpdateSwap.cs;..\..\..\..\windows\WindowsUpdater.cs;..\..\..\..\windows\UpdateTests.cs" />
-    <Compile Include="..\..\..\..\windows\WindowsSdrPlan.cs;..\..\..\..\windows\WindowsSdrShader.cs;..\..\..\..\windows\WindowsDropGuard.cs;..\..\..\..\windows\WindowsHdrLut.cs;..\..\..\..\windows\SdrTests.cs" />
+    <Compile Include="..\..\..\..\windows\WindowsSdrPlan.cs;..\..\..\..\windows\WindowsSdrShader.cs;..\..\..\..\windows\WindowsDropGuard.cs;..\..\..\..\windows\WindowsHdrLut.cs;..\..\..\..\windows\SdrTests.cs;..\..\..\..\windows\WindowsObjectEvidence.cs;..\..\..\..\windows\ObjectEvidenceTests.cs" />
     <EmbeddedResource Include="..\..\..\sdr-reference.csv" LogicalName="AuraTV.SdrReference.csv" />
     <EmbeddedResource Include="..\..\..\sdr-color-reference.csv" LogicalName="AuraTV.SdrColorReference.csv" />
     <EmbeddedResource Include="..\..\..\..\windows\update-keys.json" LogicalName="AuraTV.UpdateKeys.json" />

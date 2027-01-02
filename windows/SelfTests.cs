@@ -257,6 +257,7 @@ internal static class SelfTests
     private static void TestWindowsAudioPipeline()
     {
         Assert(MpvPlayer.NormalizeAudioMode("OBJECTS") == "objects", "Object mode is opt-in");
+        ObjectEvidenceTests.Run(Assert);
         const string profile = "Dolby TrueHD + Dolby Atmos · LFE+15 objects · DialNorm -31 dB";
         Assert(MpvPlayer.RenderedObjectCount("truehd", "orender", profile, 2) == 15, "TrueHD binaural object count");
         Assert(MpvPlayer.RenderedObjectCount("eac3", "orender", "Dolby Digital Plus · LFE+11 objects", 2) == 11, "DD+ JOC binaural object count");

@@ -62,9 +62,9 @@ internal sealed partial class MpvPlayer
     private void SetBassFilter(int gain)
     {
         if (_activeBass == gain) return;
-        if (_activeBass != 0 && _api.Command(_mpv, "af", "remove", "@auraBass") < 0) return;
-        _activeBass = 0;
-        if (gain > 0 && _api.Command(_mpv, "af", "add", BassFilter(gain)) >= 0) _activeBass = gain;
+        // "add" puts a filter with the same label in the place of the old one: never two, and no moment without it
+        int result = gain > 0 ? _api.Command(_mpv, "af", "add", BassFilter(gain)) : _api.Command(_mpv, "af", "remove", "@auraBass");
+        if (result >= 0) _activeBass = gain;
     }
 
     // "Aura Atmos" On / Off. The object engine holds both decoders: only the audio track opens again, at the
@@ -83,23 +83,39 @@ internal sealed partial class MpvPlayer
         if (!_objectEngine || !_prepared || !_available || _mpv == IntPtr.Zero) return false;
         string? track = _api.GetString(_mpv, "aid");
         if (string.IsNullOrEmpty(track) || track is "no" or "auto") return false;
-        lock (_lock) SetBassFilter(0);
+        lock (_lock) { _objects.Reset(); SetBassFilter(0); }
         ApplyAtmosDecoder();
         _api.mpv_set_property_string(_mpv, "aid", "no");
         return _api.mpv_set_property_string(_mpv, "aid", track) >= 0;
     }
 
-    private int ActiveObjects() => RenderedObjectCount(_api.GetString(_mpv, "audio-codec-name") ?? "",
-            _api.GetString(_mpv, "current-tracks/audio/decoder"),
-            _api.GetString(_mpv, "current-tracks/audio/codec-profile"),
-            (int)_api.GetInt64(_mpv, "audio-params/channel-count"));
+    private readonly WindowsObjectEvidence _objects = new();
+    private static readonly string[] ObjectProperties =
+    [
+        "current-tracks/audio/id", "current-tracks/audio/decoder", "current-tracks/audio/codec-profile", "audio-params/channel-count"
+    ];
+
+    private (bool Ready, bool Confirmed, int? Count) ObjectState()
+    {
+        lock (_lock)
+        {
+            if (!_prepared || !_objectEngine || !_available || _mpv == IntPtr.Zero || !_auraAtmos) _objects.Reset();
+            else _objects.Observe(_session, _api.GetString(_mpv, "current-tracks/audio/id"),
+                _api.GetString(_mpv, "audio-codec-name"),
+                _api.GetString(_mpv, "current-tracks/audio/decoder"),
+                _api.GetString(_mpv, "current-tracks/audio/codec-profile"),
+                (int)_api.GetInt64(_mpv, "audio-params/channel-count"));
+            return (_objects.RendererReady, _objects.Confirmed, _objects.Count);
+        }
+    }
 
     private void UpdateBass()
     {
         lock (_lock)
         {
-            if (!_prepared || !_objectEngine || !_available || _mpv == IntPtr.Zero || (_bass == 0 && _activeBass == 0)) return;
-            SetBassFilter(ActiveObjects() > 0 ? _bass : 0);
+            if (!_prepared || !_objectEngine || !_available || _mpv == IntPtr.Zero) return;
+            ObjectState();
+            SetBassFilter(_objects.Bass(_bass));
         }
     }
 }
