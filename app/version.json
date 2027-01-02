@@ -2,7 +2,7 @@
  "version": "1.5.0.200",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.200: work in progress.",
+ "notes": "Windows gains the TV guide, IMDb ratings, subtitle search, pausing of channels, playlist editing on your phone, subtitle Auto Sync and a Mini-Player button. iPhone and iPad gain picture-in-picture and open more films in Apple's player. Multiview shows two channels on tablets, unfolded phones, iPad and Windows. SDR picture controls for iPhone and iPad are off until you turn them on.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
