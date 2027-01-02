@@ -774,7 +774,7 @@ internal static class SelfTests
                 FormBorderStyle = FormBorderStyle.None,
                 StartPosition = FormStartPosition.Manual,
                 Location = new System.Drawing.Point(-32000, -32000),
-                ClientSize = new System.Drawing.Size(64, 64),
+                ClientSize = new System.Drawing.Size(256, 256),
                 Opacity = 0.0
             };
             form.CreateControl();
@@ -887,7 +887,7 @@ internal static class SelfTests
     /// remembers the frame before. Everything else about these shaders is checked without a GPU.</summary>
     private static void TestSdrPicture(MpvPlayer player, ManualResetEventSlim prepared, string dir)
     {
-        const int size = 64;
+        const int size = 256;  // Windows does not make a window narrower than about 136
         string Clip(string name, int frames, Func<int, int, byte> luma)
         {
             string path = Path.Combine(dir, name + ".y4m");
@@ -929,13 +929,13 @@ internal static class SelfTests
             Assert(player.TestCommand("screenshot-to-file", png, "window") >= 0, "mpv captures its output");
             using var image = new System.Drawing.Bitmap(png);
             Assert(image.Width == size, "Captured at source size: " + image.Width);
-            return Enumerable.Range(0, 16).Select(i => (int)image.GetPixel(i * 4 + 2, size / 2).G).ToArray();
+            return Enumerable.Range(0, 16).Select(i => (int)image.GetPixel(i * 16 + 8, size / 2).G).ToArray();
         }
 
         // Sixteen gray bars from black to white. Each must come out as the code it went in as.
         byte Bar(int i) => (byte)Math.Round(16 + 219 * i / 15.0);
         int[] want = Enumerable.Range(0, 16).Select(i => (int)Math.Round((Bar(i) - 16) * 255 / 219.0)).ToArray();
-        string bars = Clip("bars", 48, (_, x) => Bar(x / 4));
+        string bars = Clip("bars", 48, (_, x) => Bar(x / 16));
         Open(bars, 2, "auto,75,0,22,0,0");
         int[] neutral = Row();
         Console.WriteLine("SDR neutral: " + string.Join(" ", neutral) + " source: " + string.Join(" ", want));
@@ -952,7 +952,7 @@ internal static class SelfTests
             string Stat(string key) => st.RootElement.TryGetProperty(key, out var v) ? v.GetString() ?? "" : "";
             Console.WriteLine($"SDR stats: {Stat("sdrQuality")} | {Stat("sdrScene")} | {Stat("sdrSize")} | {Stat("sdrRange")} error=\"{player.LastShaderError}\"");
             Assert(Stat("sdrScene") == "Auto · running", "The scene meter runs on this mpv build: " + player.LastShaderError);
-            Assert(Stat("sdrQuality").Contains("High (Tier 2)") && Stat("sdrSize") == "64 × 64 → 64 × 64" && Stat("sdrRange").Length > 0, "Stream Info names size, range and quality");
+            Assert(Stat("sdrQuality").Contains("High (Tier 2)") && Stat("sdrSize") == "256 × 256 → 256 × 256" && Stat("sdrRange").Length > 0, "Stream Info names size, range and quality");
         }
         Assert(player.AdjustTone(player.ToneSession(), "auto,75,0,22,0,0,0,50,0,0,high,60,fixed") &&
             player.StatsJson().Contains("\"sdrScene\":\"Fixed\""), "Fixed turns the meter off");
